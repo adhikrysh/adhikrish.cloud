@@ -1,7 +1,7 @@
 // Render checked-in write-ups into static html. Requires Bun and Pandoc 3.8 or newer.
 //   bun public/scripts/render-projects.ts
-// Writes public/site/src.html (the index), public/site/src/<slug>.html, the legacy mirror
-// public/site/projects/<slug>.html, and the hand-written pages (index, txt, 404) from public/templates/.
+// Writes public/site/src.html (the index), public/site/src/<slug>.html, and the hand-written pages (index, txt, 404)
+// from public/templates/. Old /projects/ urls are redirects in site/_redirects, not files.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -218,9 +218,7 @@ ${body}      </div>
 </body>
 </html>
 `);
-  for (const directory of ["src", "projects"]) {
-    mkdirSync(join(SITE, directory), { recursive: true });
-    writeFileSync(join(SITE, directory, `${slug}.html`), page);
-  }
+  mkdirSync(join(SITE, "src"), { recursive: true });
+  writeFileSync(join(SITE, "src", `${slug}.html`), page);
   console.log(`rendered src/${slug}.html`);
 }

@@ -15,7 +15,7 @@ every page below home starts with a `←` back to its parent. legacy `/etc`, `/e
 
 ## building
 
-`bun public/scripts/render-projects.ts` (bun, and pandoc 3.8 or newer) writes everything generated: `site/index.html`, `site/txt.html`, `site/404.html` and `site/src.html` from the templates, and `site/src/<slug>.html` plus a legacy copy in `site/projects/` from the markdown. the templates pull `design/base.css` and `design/list.css` in through `/* @design <file> */` lines, so a design change reaches every page on the next render. edit the templates, never their copies in `site/`, and commit the generated html with its source.
+`bun public/scripts/render-projects.ts` (bun, and pandoc 3.8 or newer) writes everything generated: `site/index.html`, `site/txt.html`, `site/404.html` and `site/src.html` from the templates, and `site/src/<slug>.html` from the markdown. the templates pull `design/base.css` and `design/list.css` in through `/* @design <file> */` lines, so a design change reaches every page on the next render. edit the templates, never their copies in `site/`, and commit the generated html with its source.
 
 run it locally with `npx serve public/site`. that server has no extensionless routes or cache headers, so visit `/txt.html` there.
 
