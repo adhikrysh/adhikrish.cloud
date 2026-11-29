@@ -55,6 +55,11 @@ export const VIEW_CSS = `
   .rowlist small.good { color: var(--good); } .rowlist small.bad { color: var(--bad); }
   .metrics { display: grid; gap: 22px; }
   .metric { display: grid; grid-template-columns: minmax(0, 1fr) auto 120px; grid-template-rows: auto auto; column-gap: 16px; align-items: baseline; color: inherit; text-decoration: none; }
+  /* records: one horizontal line of cards, scrolling sideways when they don't fit */
+  .metrics.records { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; }
+  .records .metric { flex: 0 0 160px; display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; background: var(--surface); scroll-snap-align: start; }
+  .records .metric .val { text-align: left; font-size: var(--fs-title); }
+  .records .metric .why { flex-direction: column; gap: 2px; font-size: var(--fs-tiny); }
   .metric .name { color: var(--bright); }
   a.metric .name { text-decoration: underline; text-underline-offset: 2px; }
   a.metric:hover .name { color: var(--hover); }
@@ -586,7 +591,7 @@ function records(v: Extract<View, { kind: "records" }>, { tab, rows, today }: Ct
     return `<a class="metric" href="/${tab.slug}/${shown.row.id}"><span class="name">${escape(r.label)}</span><span class="val${isBest ? " good" : ""}">${escape(amount(f, shown.y))}</span><span class="why">${words.join("")}</span><span></span></a>`;
   }).filter(Boolean);
   if (!html.length) return null;
-  return result("records", v.label ?? "records", { days, records: out }, `<div class="metrics">${html.join("")}</div>`);
+  return result("records", v.label ?? "records", { days, records: out }, `<div class="metrics records">${html.join("")}</div>`);
 }
 
 /** The rows and the tabs their refs reach as a graph: its nodes and edges are the data, drawn by src/graph.ts. */
