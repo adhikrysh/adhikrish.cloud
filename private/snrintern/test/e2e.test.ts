@@ -978,7 +978,9 @@ test("daily: every task a full ticket with its chain to a vision; today by block
   expect(week).toContain('<a class="bottleneck" href="#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a>');
   expect(titles(week, "carried")).toEqual(["learn flip turns"]);
   expect(titles(week, "goals")).toEqual(["no protected deep work time", "two 3-hour mornings on the prototype", "4 zone 2 runs", "finish chapter 3"]);
-  expect(week.split('id="two-3-hour-mornings-on-the-prototype"')[1].split("</article>")[0]).toContain('<a class="lk hot" href="#no-protected-deep-work-time">bottleneck</a><i>›</i><a class="lk vision" href="/daily/visions">founding a decacorn</a>');
+  expect(week.split('id="two-3-hour-mornings-on-the-prototype"')[1].split("</article>")[0]).toContain('<span class="links"><a class="lk vision" href="/daily/visions">founding a decacorn</a></span>');
+  // the word bottleneck once, in the top line: no label on its ticket or on what attacks it
+  expect(week.split(">bottleneck<")).toHaveLength(2);
   // each goal lists the days that worked on it, the dropped one with its result
   const runs = week.split('id="4-zone-2-runs"')[1].split("</article>")[0];
   expect([...runs.matchAll(/<span>zone 2 run<\/span>/g)]).toHaveLength(2);

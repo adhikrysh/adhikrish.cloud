@@ -67,7 +67,8 @@ const dayBlock = (r: db.Row) => { const i = BLOCKS.indexOf(String(r.block ?? "")
 const dot = (status: unknown) => `<span class="dot ${escape(status ?? "open")}" title="${escape(status ?? "open")}"></span>`;
 const weekHref = (c: Ctx, date: string) => (weekAround(c, date).start === weekAround(c, c.today).start ? `/${c.tab.slug}/week` : `/${c.tab.slug}/week/${date}`);
 
-/** top right of a ticket: the weekly goal it feeds (outlined when it is or attacks the bottleneck), then the vision */
+/** top right of a ticket: the weekly goal it feeds (outlined when it is or attacks the bottleneck), then the vision. the word
+ * bottleneck is written once, in the top line: its ticket comes first among the goals, what attacks it right after */
 function links(c: Ctx, row: db.Row): string {
   const up = chain(c, row), base = `/${c.tab.slug}`;
   const hot = up.some((x) => x.bottleneck === "yes");
@@ -75,9 +76,10 @@ function links(c: Ctx, row: db.Row): string {
   const vision = up.find((x) => x.level === "life");
   const parts = [
     goal ? `<a class="lk${hot ? " hot" : ""}" href="${weekHref(c, dateOf(goal) || c.today)}#${anchor(title(c, goal))}">${escape(title(c, goal))}</a>` : "",
-    row.level === "week" && hot ? `<a class="lk hot" href="#${anchor(title(c, up.find((x) => x.bottleneck === "yes")!))}">bottleneck</a>` : "",
     vision ? `<a class="lk vision" href="${base}/visions">${escape(title(c, vision))}</a>` : "",
   ].filter(Boolean);
+  // a week item attacking the bottleneck feeds it: it sits right under it, so it needs no link of its own
+  if (!parts.length && row.level === "week" && hot) return "";
   return parts.length ? `<span class="links">${parts.join("<i>›</i>")}</span>` : `<span class="links none">feeds nothing</span>`;
 }
 /** a link's text: the site and path, without the scheme or a trailing slash */
@@ -149,7 +151,7 @@ function weekBody(c: Ctx, date: string): string {
     const mine = days.filter((r) => r.serves === title(c, g));
     return mine.length ? `<ul class="fed">${mine.map((r) => `<li>${dot(r.status)}<a href="${base}/${dateOf(r)}">${escape(weekday(dateOf(r)))}</a><span>${escape(title(c, r))}</span>${r.result ? `<small>${escape(r.result)}</small>` : ""}</li>`).join("")}</ul>` : "";
   };
-  const left = (g: db.Row) => (g.bottleneck === "yes" ? `<span class="tag">bottleneck</span>` : carried.includes(g) ? `<span class="late">carried</span>` : "");
+  const left = (g: db.Row) => (carried.includes(g) ? `<span class="late">carried</span>` : "");
   return header(c, "week", { prev: `${base}/week/${shift(week.start, -1)}`, next: `${base}/week/${shift(week.end, 1)}`, label, back: isNow ? undefined : ["back to this week", `${base}/week`] },
     bn ? { row: bn, href: `#${anchor(title(c, bn))}` } : undefined)
     + (carried.length ? section("carried", carried.map((g) => ticket(c, g, left(g), fed(g))).join("")) : "")
@@ -207,7 +209,6 @@ export const DAILY_CSS = `
   .ticket .when { display: flex; flex-direction: column; padding-top: 1px; }
   .ticket .when .big { color: var(--bright); line-height: 1.25; }
   .ticket .when .small { font-size: var(--fs-tiny); color: var(--faint); font-variant-numeric: tabular-nums; }
-  .ticket .when .tag { font-size: var(--fs-tiny); color: var(--text); }
   .late { font-size: var(--fs-tiny); color: var(--bad); }
   .ticket .body { display: grid; gap: 5px; min-width: 0; }
   .ticket .top { display: grid; grid-template-columns: 13px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
