@@ -69,9 +69,9 @@ export async function counts(db: D1Database): Promise<Map<string, number>> {
 
 /** A field's value in sql, its path written literally so sqlite can use an index on it (migrations/0004: `date` and `at`; a
  * bound path is never matched to an index). Field names are checked here as well as in the schema, since they're written in. */
-const field = (name: string) => {
+const field = (name: string, column = "data") => {
   if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) throw new Error(`not a field name: ${name}`);
-  return `json_extract(data, '$.${name}')`;
+  return `json_extract(${column}, '$.${name}')`;
 };
 
 /** Rows of a tab, sorted by the tab's sort field (newest or largest first, empty last). q matches any value.
@@ -187,8 +187,9 @@ export async function history(db: D1Database, t: Tab, dateField: string, fields:
 
 /** The newest `n` days of a tab that have series, newest first, with their streams. */
 export async function recentSeries(db: D1Database, slug: string, dateField: string, n: number): Promise<{ id: number; date: string; series: Series }[]> {
-  const r = await db.prepare(`SELECT rows.id AS id, json_extract(rows.data, ?) AS date, series.data AS data FROM rows JOIN series ON series.row_id = rows.id
-    WHERE rows.tab = ? AND series.data != '{}' ORDER BY date DESC LIMIT ?`).bind(`$.${dateField}`, slug, n).all<{ id: number; date: string; data: string }>();
+  const date = field(dateField, "rows.data");
+  const r = await db.prepare(`SELECT rows.id AS id, ${date} AS date, series.data AS data FROM rows JOIN series ON series.row_id = rows.id
+    WHERE rows.tab = ? AND series.data != '{}' ORDER BY ${date} DESC, rows.id DESC LIMIT ?`).bind(slug, n).all<{ id: number; date: string; data: string }>();
   return r.results.map((x) => ({ id: x.id, date: x.date, series: JSON.parse(x.data) }));
 }
 
@@ -203,9 +204,10 @@ export async function latest(db: D1Database, t: Tab, dateField: string, fields: 
 
 /** Rows of a tab that have no series yet, dated on or after `from`, newest first (the days a sync still owes their detail). */
 export async function missingSeries(db: D1Database, slug: string, dateField: string, from: string, limit: number): Promise<{ id: number; date: string }[]> {
-  return (await db.prepare(`SELECT rows.id AS id, json_extract(rows.data, ?) AS date FROM rows LEFT JOIN series ON series.row_id = rows.id
-    WHERE rows.tab = ? AND series.row_id IS NULL AND date >= ? ORDER BY date DESC LIMIT ?`)
-    .bind(`$.${dateField}`, slug, from, limit).all<{ id: number; date: string }>()).results;
+  const date = field(dateField, "rows.data");
+  return (await db.prepare(`SELECT rows.id AS id, ${date} AS date FROM rows LEFT JOIN series ON series.row_id = rows.id
+    WHERE rows.tab = ? AND series.row_id IS NULL AND ${date} >= ? ORDER BY ${date} DESC LIMIT ?`)
+    .bind(slug, from, limit).all<{ id: number; date: string }>()).results;
 }
 
 // ---- statements a sync batches ----

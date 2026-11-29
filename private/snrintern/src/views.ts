@@ -76,7 +76,18 @@ export const VIEW_CSS = `
 
 const DAY = 86_400_000;
 // `today` everywhere below is the date where you are (src/here.ts), as a utc midnight, never the utc clock
-const dayOf = (v: unknown) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? "")); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; };
+// dates are parsed many times per page (every view reads every row), always to the same answer, so each string is parsed once
+// per isolate; the caches are cleared if they ever grow past a few years of distinct dates
+const DAYS_SEEN = new Map<string, number | null>(), INSTANTS_SEEN = new Map<string, number>();
+const remember = <T>(cache: Map<string, T>, key: string, make: () => T): T => {
+  let v = cache.get(key);
+  if (v === undefined && !cache.has(key)) { if (cache.size > 20_000) cache.clear(); cache.set(key, (v = make())); }
+  return v as T;
+};
+/** A date's utc midnight from its first ten characters (yyyy-mm-dd), or null. */
+const dayOf = (v: unknown) => { const s = String(v ?? ""); return remember(DAYS_SEEN, s, () => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; }); };
+/** Date.parse, remembered. */
+const instantOf = (v: unknown) => { const s = String(v); return remember(INSTANTS_SEEN, s, () => Date.parse(s)); };
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const short = (t: number) => { const d = new Date(t); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
@@ -495,7 +506,7 @@ type Session = { t: number; at: number; y: number; row: db.Row };
 /** Rows matching `where` with a number in `field`, by local day (and instant, for order within a day), oldest first. */
 function sessions(rows: db.Row[], dateF: string, field: string, where?: Record<string, string>): Session[] {
   return rows.filter((r) => matches(where, r) && filled(r[field]) && finite(Number(r[field])))
-    .map((r) => ({ t: dayOf(r[dateF]), at: Date.parse(String(r[dateF])), y: Number(r[field]), row: r }))
+    .map((r) => ({ t: dayOf(r[dateF]), at: instantOf(r[dateF]), y: Number(r[field]), row: r }))
     .filter((s): s is Session => s.t !== null).map((s) => ({ ...s, at: finite(s.at) ? s.at : s.t })).sort((a, b) => a.at - b.at);
 }
 const total = (ss: Session[], from: number, to: number) => ss.filter((s) => s.t >= from && s.t <= to).reduce((a, s) => a + s.y, 0);
