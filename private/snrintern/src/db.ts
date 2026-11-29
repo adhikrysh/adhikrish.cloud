@@ -67,13 +67,21 @@ export async function counts(db: D1Database): Promise<Map<string, number>> {
   return new Map(r.results.map((x) => [x.tab, x.n]));
 }
 
+/** A field's value in sql, its path written literally so sqlite can use an index on it (migrations/0004: `date` and `at`; a
+ * bound path is never matched to an index). Field names are checked here as well as in the schema, since they're written in. */
+const field = (name: string) => {
+  if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) throw new Error(`not a field name: ${name}`);
+  return `json_extract(data, '$.${name}')`;
+};
+
 /** Rows of a tab, sorted by the tab's sort field (newest or largest first, empty last). q matches any value.
  * No limit means every row: views and charts must see all of them, however many years of rows there are. */
 export async function list(db: D1Database, t: Tab, { q, limit, offset = 0 }: { q?: string; limit?: number; offset?: number } = {}): Promise<Row[]> {
-  const order = t.sort === "id" ? "id DESC" : "json_extract(data, ?) IS NULL, json_extract(data, ?) DESC, id DESC";
-  const sortBinds = t.sort === "id" ? [] : [`$.${t.sort}`, `$.${t.sort}`];
+  // empty last: sqlite sorts null below every value, so a descending sort already puts rows without the field at the end,
+  // and the index can then hand rows over in order and stop at the page's last one
+  const order = t.sort === "id" ? "id DESC" : `${field(t.sort)} DESC, id DESC`;
   const where = q ? "AND EXISTS (SELECT 1 FROM json_each(rows.data) WHERE CAST(json_each.value AS TEXT) LIKE ?)" : "";
-  const binds = [t.slug, ...(q ? [`%${q}%`] : []), ...sortBinds, limit ?? -1, offset]; // LIMIT -1: no limit in sqlite
+  const binds = [t.slug, ...(q ? [`%${q}%`] : []), limit ?? -1, offset]; // LIMIT -1: no limit in sqlite
   const sql = `SELECT id, data, created_at, updated_at, updated_by FROM rows WHERE tab = ? ${where} ORDER BY ${order} LIMIT ? OFFSET ?`;
   return (await db.prepare(sql).bind(...binds).all<RowRecord>()).results.map(toRow);
 }
@@ -164,16 +172,16 @@ export const mergeInto = (db: D1Database, id: number, data: Data, by: string, at
 
 /** Rows whose date field is on or after `since` (yyyy-mm-dd), oldest first. */
 export async function since(db: D1Database, t: Tab, dateField: string, from: string): Promise<Row[]> {
-  return (await db.prepare("SELECT id, data, created_at, updated_at, updated_by FROM rows WHERE tab = ? AND json_extract(data, ?) >= ? ORDER BY json_extract(data, ?)")
-    .bind(t.slug, `$.${dateField}`, from, `$.${dateField}`).all<RowRecord>()).results.map(toRow);
+  return (await db.prepare(`SELECT id, data, created_at, updated_at, updated_by FROM rows WHERE tab = ? AND ${field(dateField)} >= ? ORDER BY ${field(dateField)}`)
+    .bind(t.slug, from).all<RowRecord>()).results.map(toRow);
 }
 
 /** Several numbers' whole history, one entry per row that has the first of them, oldest first: sqlite picks the values out, so
  * years of rows cost no json parsing here. values[i] is fields[i] (null where the row lacks it). */
 export async function history(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<{ id: number; date: string; values: (number | null)[] }[]> {
-  const cols = fields.map((_, i) => `json_extract(data, ?${i + 3}) AS v${i}`).join(", ");
-  const r = await db.prepare(`SELECT id, json_extract(data, ?1) AS date, ${cols} FROM rows WHERE tab = ?2 AND v0 IS NOT NULL AND date IS NOT NULL ORDER BY date`)
-    .bind(`$.${dateField}`, t.slug, ...fields.map((f) => `$.${f}`)).all<Record<string, number | string | null>>();
+  const cols = fields.map((_, i) => `json_extract(data, ?${i + 2}) AS v${i}`).join(", ");
+  const r = await db.prepare(`SELECT id, ${field(dateField)} AS date, ${cols} FROM rows WHERE tab = ?1 AND v0 IS NOT NULL AND date IS NOT NULL ORDER BY date`)
+    .bind(t.slug, ...fields.map((f) => `$.${f}`)).all<Record<string, number | string | null>>();
   return r.results.map((x) => ({ id: Number(x.id), date: String(x.date), values: fields.map((_, i) => (x[`v${i}`] === null ? null : Number(x[`v${i}`]))) }));
 }
 
@@ -188,8 +196,8 @@ export async function recentSeries(db: D1Database, slug: string, dateField: stri
 export async function latest(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<({ value: number; date: string } | null)[]> {
   if (!fields.length) return [];
   const results = await db.batch<{ value: number; date: string }>(fields.map((f) =>
-    db.prepare("SELECT json_extract(data, ?) AS value, json_extract(data, ?) AS date FROM rows WHERE tab = ? AND value IS NOT NULL ORDER BY date DESC LIMIT 1")
-      .bind(`$.${f}`, `$.${dateField}`, t.slug)));
+    db.prepare(`SELECT json_extract(data, ?) AS value, ${field(dateField)} AS date FROM rows WHERE tab = ? AND value IS NOT NULL ORDER BY date DESC LIMIT 1`)
+      .bind(`$.${f}`, t.slug)));
   return results.map((r) => r.results[0] ?? null);
 }
 
