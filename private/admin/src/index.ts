@@ -39,13 +39,14 @@ async function uptime(db: D1Database, now: number): Promise<Map<string, Uptime>>
   return out;
 }
 
-/** The newest stored probe of each service, or a placeholder until the first timer run. */
+/** The newest stored probe of each service, or a placeholder until the first timer run. One index seek per service, all in
+ * one batch: the old single query ran a max() per row and read about twice the table (44,000 rows) on every visit. */
 async function latest(db: D1Database): Promise<Map<string, ProbeResult>> {
-  const rows = await db.prepare(
-    "SELECT service, at, up, status, ms, error FROM probes p WHERE at = (SELECT MAX(at) FROM probes WHERE service = p.service)",
-  ).all<{ service: string; at: number; up: number; status: number | null; ms: number | null; error: string | null }>();
+  const newest = db.prepare("SELECT service, at, up, status, ms, error FROM probes WHERE service = ? ORDER BY at DESC LIMIT 1");
+  const found = await db.batch<{ service: string; at: number; up: number; status: number | null; ms: number | null; error: string | null }>(
+    [...publicSites, ...privateSites].map((s) => newest.bind(s.name)));
   const out = new Map<string, ProbeResult>();
-  for (const r of rows.results) out.set(r.service, { ...r, up: r.up === 1 });
+  for (const r of found.flatMap((f) => f.results)) out.set(r.service, { ...r, up: r.up === 1 });
   return out;
 }
 const waiting = (service: string): ProbeResult => ({ service, at: 0, up: false, status: null, ms: null, error: "no probe yet" });
