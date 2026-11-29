@@ -1,0 +1,22 @@
+# daily
+
+what adhi lives for, what this stretch must move, and what he does each day: one item shape at three levels. the daily planner skill (`GET /api/_skills/daily-planner`) is how to plan with it.
+
+- `title`, `level`: `life` (what he lives for), `week` (what a stretch must move), `day` (a task).
+- `start`, `end`: a day task's `date` (or, to place it on his calendar, a `datetime` with its time); a week item's first and last `date`; a life item may have none. the week items covering a date set that week's span, so a week starts whenever one is started.
+- `block`: when in the day a task happens: `morning`, `afternoon`, `evening`, `night`. days are planned in blocks, not to the minute.
+- `serves`: the exact title of the item it feeds, one level up. leave it empty when it feeds nothing; never invent a link.
+- `status`: `open`, `done`, `partly`, `dropped`. `result`: what actually happened, in his words or from the data.
+- `description`: what to do, in plain words. a line written `[ ] ...` is a checklist item and `[x] ...` a done one; tick them as the work goes.
+- `done_when`: what makes it done, checkable by anyone: the acceptance criterion.
+- `links`: where the work lives, one url per line.
+- `why`: the reason, where it isn't obvious; on a bottleneck, the evidence for it.
+- `bottleneck: yes`: the one week item that is the current limit, stated as what's missing. the week's other items attack it by feeding it.
+- `source: calendar`: a meeting copied from his calendar, kept so the day's record is whole.
+
+rules:
+
+- never rewrite what happened. when a plan changes, mark the old item `dropped` with a `result` saying where it went, and write the new one.
+- close every day task by the end of its day: `done`, `partly` or `dropped`, with a `result`.
+- an item still `open` after its day, or its week's end, is carried: bring it up at the next plan until it's done or he drops it.
+- life items change only when he says so.

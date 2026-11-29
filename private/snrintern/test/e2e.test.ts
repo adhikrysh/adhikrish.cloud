@@ -105,7 +105,7 @@ beforeAll(async () => {
     if (r.status >= 300) throw new Error(`${slug}: ${JSON.stringify(r.body)}`);
   }
   // home's order, set the way production's was: each tab right after the one before it
-  const home = ["obsessions", "training", "health", "people", "predictions", "recommendations"];
+  const home = ["daily", "training", "health", "people", "predictions", "recommendations"];
   for (let i = 1; i < home.length; i++) await send(token, `/api/_tabs/${home[i]}`, { ...(fixtures as any)[home[i]], after: home[i - 1] }, "PUT");
   for (const old of ["outbound", "gym", "forecasts"]) await call(`drop seed tab ${old}`, `/api/_tabs/${old}`, { method: "DELETE", token });
 
@@ -142,7 +142,7 @@ afterAll(async () => {
 
 test("the schema and rows are in place", async () => {
   const { body } = await call("list tabs", "/api", { token: await me() });
-  expect(Object.fromEntries(body.tabs.map((t: any) => [t.slug, t.rows]))).toEqual({ people: 3, companies: 2, events: 1, predictions: 4, training: 4, body: 2, recommendations: 0, health: 0, obsessions: 0, notes: 0 });
+  expect(Object.fromEntries(body.tabs.map((t: any) => [t.slug, t.rows]))).toEqual({ people: 3, companies: 2, events: 1, predictions: 4, training: 4, body: 2, recommendations: 0, health: 0, daily: 0, notes: 0 });
   expect(body.api.field_types.join(" ")).toContain("lifts");
 });
 
@@ -272,14 +272,14 @@ test("the contract is served by the api itself, split so an agent reads only wha
   const core = await call("docs core", "/api/_docs", { token: agent });
   expect(core.status).toBe(200);
   expect(core.body).toBe(file("core"));
-  for (const name of ["training", "health", "people", "predictions", "recommendations", "obsessions", "notes", "schema"])
+  for (const name of ["training", "health", "people", "predictions", "recommendations", "daily", "notes", "schema"])
     expect((await call(`docs ${name}`, `/api/_docs/${name}`, { token: agent })).body).toBe(file(name));
   // every visible tab has its rules; a missing page lists the real ones
   const tabs = (await call("api index", "/api", { token: agent })).body;
   for (const t of tabs.tabs.filter((t: any) => !t.hidden)) expect((await call(`docs for ${t.slug}`, `/api/_docs/${t.slug}`, { token: agent })).status).toBe(200);
   const missing = await call("docs missing", "/api/_docs/nope", { token: agent });
   expect(missing.status).toBe(404);
-  expect(missing.body.error).toBe("no such page; there are: health, notes, obsessions, people, predictions, recommendations, schema, training");
+  expect(missing.body.error).toBe("no such page; there are: daily, health, notes, people, predictions, recommendations, schema, training");
   expect(tabs.api.agents).toStartWith("GET /api/_agents");
   // core.md names exactly the visible tabs, each with its own page, so the agent's instructions never miss one or name a gone one
   const fixtures = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/tabs.json"), "utf8"));
@@ -295,18 +295,24 @@ test("skills are served by the api and named in the agent's instructions, so it 
   const agent = await dots();
   const file = readFileSync(join(import.meta.dir, "../skills/fitness-coach.md"), "utf8");
   const list = (await call("skills", "/api/_skills", { token: agent })).body.skills;
-  expect(list).toEqual([{ name: "fitness-coach", read: "GET /api/_skills/fitness-coach" }]);
+  expect(list).toEqual([{ name: "daily-planner", read: "GET /api/_skills/daily-planner" }, { name: "fitness-coach", read: "GET /api/_skills/fitness-coach" }]);
   // every skill file is named in core.md, which every agent reads, so none is ever unfindable
   const core = readFileSync(join(import.meta.dir, "../docs/core.md"), "utf8");
   for (const f of readdirSync(join(import.meta.dir, "../skills"))) expect(core).toContain(`- **${f.replace(/\.md$/, "")}**: `);
   expect((await call("fitness coach skill", "/api/_skills/fitness-coach", { token: agent })).body).toBe(file);
   // the skill reads what senior intern computes, and the pages that point to it are served too
-  for (const path of ["/api/health/_views", "/api/training/_views", "/api/training", "/api/obsessions"]) expect(file).toContain(path);
+  for (const path of ["/api/health/_views", "/api/training/_views", "/api/training", "/api/daily/_views", "/api/_skills/daily-planner"]) expect(file).toContain(path);
   expect((await call("training rules", "/api/_docs/training", { token: agent })).body).toContain("GET /api/_skills/fitness-coach");
-  expect((await call("api lists skills", "/api", { token: agent })).body.skills).toEqual(["fitness-coach"]);
+  expect((await call("api lists skills", "/api", { token: agent })).body.skills).toEqual(["daily-planner", "fitness-coach"]);
+  // the planner is served as written, reads the tab's rules and every record it names, and owns the check-ins
+  const planner = readFileSync(join(import.meta.dir, "../skills/daily-planner.md"), "utf8");
+  expect((await call("daily planner skill", "/api/_skills/daily-planner", { token: agent })).body).toBe(planner);
+  for (const path of ["/api/_docs/daily", "/api/daily/_views", "/api/training/_views", "/api/health/_views", "/api/_skills/fitness-coach", "/api/notes?q=daily planner", "GET /api"]) expect(planner).toContain(path);
+  expect(core).toContain("- **daily-planner**: ");
+  expect(core).not.toMatch(/fitness-coach\*\*:[^\n]*check-ins/);
   const missing = await call("no such skill", "/api/_skills/nope", { token: agent });
   expect(missing.status).toBe(404);
-  expect(missing.body.error).toBe("no such skill; there are: fitness-coach");
+  expect(missing.body.error).toBe("no such skill; there are: daily-planner, fitness-coach");
   expect((await call("skills are read-only", "/api/_skills/fitness-coach", { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
 });
 
@@ -881,34 +887,117 @@ test("people link to companies, events and each other by name, and their page op
   writeFileSync(join(artifacts, "page-people.html"), standalone(page));
 });
 
-test("tabs keep fixed titles; obsessions' and health's descriptions are live, worked out from the birthday secret; home goes obsessions first", async () => {
+test("tabs keep fixed titles; daily's and health's descriptions are live, worked out from the birthday secret; home goes daily first", async () => {
   const token = await me();
   await findHere();
   const home = (await call("home names", "/", { token })).body as string;
-  // fixed titles over their descriptions, in this order: what you live for first, then the body, then everyone else
-  const order = [["obsessions", feltLeft()], ["training", "entropy"], ["health", weeksLeft()], ["people", "sonder"], ["predictions", "receipts"], ["recommendations", "conversations with the dead"]];
+  // fixed titles over their descriptions, in this order: your days first, then the body, then everyone else
+  const order = [["daily", feltLeft()], ["training", "entropy"], ["health", weeksLeft()], ["people", "sonder"], ["predictions", "receipts"], ["recommendations", "conversations with the dead"]];
   for (const [slug, about] of order) expect(home).toContain(`<a href="/${slug}"><span>${slug}</span></a>\n            <p>${about}</p>`);
   const at = order.map(([slug]) => home.indexOf(`href="/${slug}"`));
   expect(at).toEqual([...at].sort((x, y) => x - y));
-  expect((await call("old path", "/forecasts", { token })).status).toBe(404); // renamed, no alias
-  expect((await call("old path reccos", "/reccos", { token })).status).toBe(404);
+  for (const old of ["/forecasts", "/reccos", "/obsessions"]) expect((await call(`old path ${old}`, old, { token })).status).toBe(404); // renamed, no alias
   // the agents see the same in GET /api; the definition keeps what was written and says it's live
   const tabs = Object.fromEntries((await call("api names", "/api", { token: await instinct() })).body.tabs.map((t: any) => [t.slug, t]));
-  expect(tabs.obsessions).toMatchObject({ label: "obsessions", about: feltLeft() });
+  expect(tabs.daily).toMatchObject({ label: "daily", about: feltLeft() });
   expect(tabs.health).toMatchObject({ label: "health", about: weeksLeft() });
   expect(tabs.training).toMatchObject({ label: "training", about: "entropy" });
-  expect((await call("obsessions definition", "/api/_tabs/obsessions", { token })).body.tab).toMatchObject({ label: "obsessions", about: "what i live for", live: "felt_time_left" });
-  // one row per obsession, the why under it; the page keeps its plain title
-  const agent = await dots();
-  await send(agent, "/api/obsessions", { obsession: "build things people use every day", why: "the feeling when a stranger depends on it" });
-  await send(agent, "/api/obsessions", { obsession: "the annapurna circuit" });
-  expect((await send(agent, "/api/obsessions", { why: "no obsession" })).body.error).toStartWith('"obsession" is required');
-  const page = (await call("obsessions page", "/obsessions", { token })).body as string;
-  expect(page).toContain("<h1>obsessions</h1>");
-  for (const t of ["build things people use every day", "the annapurna circuit", "the feeling when a stranger depends on it"]) expect(page).toContain(t);
+  expect((await call("daily definition", "/api/_tabs/daily", { token })).body.tab).toMatchObject({ label: "daily", live: "felt_time_left" });
   writeFileSync(join(artifacts, "page-home.html"), home);
-  writeFileSync(join(artifacts, "page-obsessions.html"), page);
   expect((await send(token, "/api/_tabs/scratch2", { label: "x", about: "", live: "years_left", fields: [{ name: "a", type: "text" }] }, "PUT")).body.error).toContain('"live" must be one of weeks_left, felt_time_left');
+});
+
+test("daily: every task a full ticket with its chain to a vision; today by block with the bottleneck and the backlog, the week by goal, visions a list", async () => {
+  const token = await me(), agent = await instinct();
+  const add = async (row: Record<string, unknown>) => {
+    const r = await send(agent, "/api/daily", row);
+    if (r.status >= 300) throw new Error(JSON.stringify(r.body));
+    return r.body.row;
+  };
+  // the visions, in the order they were written
+  for (const title of ["ironmans", "triathlons", "founding a decacorn"]) await add({ title, level: "life" });
+  // last week: a goal never closed, so it's carried into this one
+  await add({ title: "learn flip turns", level: "week", start: day(-11), end: day(-5), status: "open", serves: "triathlons" });
+  await add({ title: "pool, flip turns", level: "day", start: day(-9), block: "morning", serves: "learn flip turns", status: "dropped", result: "pool closed" });
+  // this week, started on a monday by the agent: the bottleneck, what attacks it, the rest
+  await add({ title: "no protected deep work time", level: "week", start: day(-4), end: day(2), serves: "founding a decacorn", bottleneck: "yes", status: "open", why: "the prototype only moved on days with three clear hours" });
+  await add({ title: "two 3-hour mornings on the prototype", level: "week", start: day(-4), end: day(2), serves: "no protected deep work time", status: "open", description: "[x] auth flow\n[ ] billing stub" });
+  await add({ title: "4 zone 2 runs", level: "week", start: day(-4), end: day(2), serves: "triathlons", status: "open" });
+  await add({ title: "finish chapter 3", level: "week", start: day(-4), end: day(2), status: "open", description: "induction is the sticking point" });
+  await add({ title: "zone 2 run", level: "day", start: day(-3), block: "morning", serves: "4 zone 2 runs", status: "dropped", result: "slept through it" });
+  await add({ title: "renew passport", level: "day", start: day(-2), block: "afternoon", status: "open", why: "expires in march" });
+  // today, in blocks; one with a calendar time
+  const proto = await add({ title: "prototype: auth flow", level: "day", start: `${day(0)}T08:00-08:00`, end: `${day(0)}T11:00-08:00`, block: "morning",
+    serves: "two 3-hour mornings on the prototype", status: "partly", description: "sign in by email link, no passwords.\n[x] magic link login\n[x] session cookie\n[ ] logout",
+    done_when: "a new user signs in and out on staging", links: "https://example.com/pr/12\nnot a link", result: "login works, logout left" });
+  await add({ title: "zone 2 run", level: "day", start: day(0), block: "morning", serves: "4 zone 2 runs", status: "done", result: "62 minutes, steady" });
+  await add({ title: "chapter 3, exercises", level: "day", start: day(0), block: "afternoon", serves: "finish chapter 3", status: "partly", result: "stuck on the third" });
+  await add({ title: "groceries", level: "day", start: day(0), block: "evening", status: "open", description: "oats, bananas" });
+  await add({ title: "standup", level: "day", start: `${day(0)}T09:30-08:00`, end: `${day(0)}T10:00-08:00`, source: "calendar" });
+  expect((await send(agent, "/api/daily", { title: "x", level: "day", block: "midday" })).body.error).toStartWith('"block" must be one of: morning, afternoon, evening, night');
+  // a horizons view needs its fields
+  expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck, source");
+
+  const titles = (html: string, sec: string) => [...(html.split(`<span class="pill">${sec}</span></h2>`)[1] ?? "").split('<h2 class="sec">')[0].matchAll(/<a class="t" href="[^"]+">([^<]+)<\/a>/g)].map((m) => m[1]);
+  const ticketOf = (html: string, id: number) => html.split(`href="/daily/${id}"`)[1].split("</article>")[0];
+
+  // today: the switch, the arrows at both ends with the bottleneck written plainly between them, the backlog, then today by block
+  const today = (await call("daily today", "/daily", { token })).body as string;
+  expect(today).toContain('<a class="on" href="/daily" aria-current="page">daily</a><a class="" href="/daily/week">weekly</a><a class="" href="/daily/visions">visions</a>');
+  expect(today).toContain(`<div class="topline"><a class="arrow" href="/daily/${day(-1)}" aria-label="earlier">‹</a><b class="here">today</b><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a><a class="arrow" href="/daily/${day(1)}" aria-label="later">›</a></div>`);
+  expect(titles(today, "backlog")).toEqual(["renew passport"]);
+  expect(today).toContain('<span class="late">from ');
+  expect(titles(today, "today")).toEqual(["prototype: auth flow", "zone 2 run", "chapter 3, exercises", "groceries"]); // by block, the timed one first in its block
+  expect(today).not.toContain("standup"); // meetings are the calendar's to show
+  const p = ticketOf(today, proto.id);
+  expect(today).toContain('<span class="big">morning</span><span class="small">08:00 to 11:00</span>');
+  // its chain top right: the weekly goal it feeds, outlined because that goal attacks the bottleneck, then the vision
+  expect(p).toContain('<a class="lk hot" href="/daily/week#two-3-hour-mornings-on-the-prototype">two 3-hour mornings on the prototype</a><i>›</i><a class="lk vision" href="/daily/visions">founding a decacorn</a>');
+  // the ticket, without opening it: the description, its checklist showing what's done, when it's done, its links, the result
+  expect(p).toContain('<p class="desc">sign in by email link, no passwords.</p><ul class="check"><li class="ok">magic link login</li><li class="ok">session cookie</li><li class="">logout</li></ul>');
+  expect(p).toContain('<p class="ln"><em>done when</em>a new user signs in and out on staging</p>');
+  expect(p).toContain('<p class="ln"><em>links</em><a href="https://example.com/pr/12" target="_blank" rel="noopener noreferrer">example.com/pr/12</a></p>'); // only real urls
+  expect(p).toContain('<p class="ln result"><em>result</em>login works, logout left</p>');
+  expect(today.split(">groceries<")[1].split("</article>")[0]).toContain('<span class="links none">feeds nothing</span>');
+  expect(today.split(">chapter 3, exercises<")[1].split("</article>")[0]).toContain('href="/daily/week#finish-chapter-3">finish chapter 3</a></span>'); // a goal with no vision: the chain stops there
+  // any day: its own address, a way back to today, no backlog
+  const before = (await call("daily earlier day", `/daily/${day(-3)}`, { token })).body as string;
+  expect(before).toContain('<a href="/daily">back to today</a>');
+  expect(before).toContain("slept through it");
+  expect(before).not.toContain('<span class="pill">backlog</span>');
+
+  // the week: the same tickets for its goals, the bottleneck beside the dates and first, then what attacks it, then the rest
+  const week = (await call("daily week", "/daily/week", { token })).body as string;
+  expect(week).toContain(`<b class="here">this week: `);
+  expect(week).toContain('<a class="bottleneck" href="#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a>');
+  expect(titles(week, "carried")).toEqual(["learn flip turns"]);
+  expect(titles(week, "goals")).toEqual(["no protected deep work time", "two 3-hour mornings on the prototype", "4 zone 2 runs", "finish chapter 3"]);
+  expect(week.split('id="two-3-hour-mornings-on-the-prototype"')[1].split("</article>")[0]).toContain('<a class="lk hot" href="#no-protected-deep-work-time">bottleneck</a><i>›</i><a class="lk vision" href="/daily/visions">founding a decacorn</a>');
+  // each goal lists the days that worked on it, the dropped one with its result
+  const runs = week.split('id="4-zone-2-runs"')[1].split("</article>")[0];
+  expect([...runs.matchAll(/<span>zone 2 run<\/span>/g)]).toHaveLength(2);
+  expect(runs).toContain("<small>slept through it</small>");
+  // last week, a step back
+  const last = (await call("daily last week", `/daily/week/${day(-5)}`, { token })).body as string;
+  expect(last).toContain('<b class="here">last week: ');
+  expect(last).toContain('<a href="/daily/week">back to this week</a>');
+  expect(titles(last, "goals")).toEqual(["learn flip turns"]);
+  expect(last).toContain("pool closed");
+
+  // visions: just the list, in the order written
+  const visions = (await call("daily visions", "/daily/visions", { token })).body as string;
+  expect([...visions.matchAll(/<li id="[^"]+"><a href="\/daily\/\d+">([^<]+)<\/a><\/li>/g)].map((m) => m[1])).toEqual(["ironmans", "triathlons", "founding a decacorn"]);
+
+  // a number is still a row's own page; the agent reads the same as numbers
+  expect((await call("daily row", `/daily/${proto.id}`, { token })).body).toContain("a new user signs in and out on staging");
+  const views = (await call("daily views", "/api/daily/_views", { token: agent })).body.views[0];
+  expect(views).toMatchObject({ kind: "horizons", today: day(0), week: { start: day(-4), end: day(2) }, bottleneck: { title: "no protected deep work time" } });
+  expect(views.carried.map((r: any) => r.title).sort()).toEqual(["learn flip turns", "renew passport"]);
+  expect(views.life.map((r: any) => r.title)).toEqual(["ironmans", "triathlons", "founding a decacorn"]);
+  expect(views.today_items.find((r: any) => r.id === proto.id)).toMatchObject({ block: "morning", done_when: "a new user signs in and out on staging" });
+  writeFileSync(join(artifacts, "page-daily-day.html"), today);
+  writeFileSync(join(artifacts, "page-daily-week.html"), week);
+  writeFileSync(join(artifacts, "page-daily-visions.html"), visions);
 });
 
 test("home is just the visible tabs, no numbers", async () => {

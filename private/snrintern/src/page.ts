@@ -2,6 +2,7 @@
 // Everything comes from the tab definition, so a tab added through the api gets the same layout.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { CHART_CSS, withCharts } from "./charts.ts";
+import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
 import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
@@ -231,6 +232,15 @@ const NOTES_CSS = `
   .notes p { white-space: pre-wrap; }
   @media (max-width: 520px) { .notes li { grid-template-columns: 1fr; row-gap: 4px; } }
 `;
+
+/** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
+export async function dailyPage(design: Design, database: D1Database, tab: Tab, route: Route, birthday?: string): Promise<string> {
+  const [rows, today] = await Promise.all([db.list(database, tab), todayHere(database)]);
+  const day = new Date(today).toISOString().slice(0, 10);
+  const shown = described(tab, birthday, today);
+  const body = `      <h1>${escape(shown.label)}</h1>\n${dailyBody(tab, rows, day, route)}`;
+  return page({ design, title: `${shown.label} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + DAILY_CSS });
+}
 
 export async function homePage(design: Design, database: D1Database, birthday?: string): Promise<string> {
   const [all, today, coachList] = await Promise.all([db.tabs(database), todayHere(database), coaches(database)]);

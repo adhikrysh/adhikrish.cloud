@@ -61,24 +61,112 @@
    }
   ]
  },
- "obsessions": {
-  "label": "obsessions",
-  "about": "what i live for",
-  "title": "obsession",
-  "aside": [],
-  "line": [],
+ "daily": {
+  "label": "daily",
+  "about": "what i live for, this week, today",
+  "title": "title",
+  "aside": [
+   "status"
+  ],
+  "line": [
+   "level",
+   "block"
+  ],
   "sort": "id",
-  "snippet": "why",
+  "snippet": "result",
   "live": "felt_time_left",
+  "views": [
+   {
+    "kind": "horizons"
+   }
+  ],
   "fields": [
    {
-    "name": "obsession",
+    "name": "title",
     "type": "text",
     "required": true
    },
    {
+    "name": "level",
+    "type": "enum",
+    "options": [
+     "life",
+     "week",
+     "day"
+    ],
+    "required": true
+   },
+   {
+    "name": "start",
+    "type": "datetime"
+   },
+   {
+    "name": "end",
+    "type": "datetime"
+   },
+   {
+    "name": "block",
+    "type": "enum",
+    "options": [
+     "morning",
+     "afternoon",
+     "evening",
+     "night"
+    ]
+   },
+   {
+    "name": "status",
+    "type": "enum",
+    "options": [
+     "open",
+     "done",
+     "partly",
+     "dropped"
+    ],
+    "colors": {
+     "open": "outline",
+     "done": "good",
+     "partly": "outline",
+     "dropped": "bad"
+    }
+   },
+   {
+    "name": "serves",
+    "type": "text"
+   },
+   {
+    "name": "description",
+    "type": "text"
+   },
+   {
+    "name": "done_when",
+    "type": "text"
+   },
+   {
+    "name": "links",
+    "type": "text"
+   },
+   {
     "name": "why",
     "type": "text"
+   },
+   {
+    "name": "result",
+    "type": "text"
+   },
+   {
+    "name": "bottleneck",
+    "type": "enum",
+    "options": [
+     "yes"
+    ]
+   },
+   {
+    "name": "source",
+    "type": "enum",
+    "options": [
+     "calendar"
+    ]
    }
   ]
  },

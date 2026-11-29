@@ -66,7 +66,7 @@ every conversation
   GET /api/_skills/fitness-coach   the procedure
         │
         ├─► reads health and training /_views, the last
-        │   sessions, the obsessions
+        │   sessions, what he lives for (daily)
         ├─► decides the day (easy, back off, push), never
         │   past the run limit
         ├─► asks only what data can't know (soreness,
@@ -92,7 +92,6 @@ every conversation
 
 ## open questions
 
-- **goals.** the skill reads obsessions today. a lower layer of measurable targets and weekly constraints is being designed; the skill will read it once it exists.
-- **the morning check-in.** it needs the agent's own scheduler. which platform the agent runs on, and whether it can run on a timer, isn't settled.
+- **the morning check-in** now belongs to the daily planner ([`daily-planner.md`](daily-planner.md)), which places this coach's sessions in his days. it needs the agent's own scheduler. which platform the agent runs on, and whether it can run on a timer, isn't settled.
 - **whether the agent's platform has native skills.** the api-served skill works for any agent; a native one would only matter if it's meaningfully better there.
 - **is it used?** worker logs would show `GET /api/_skills/fitness-coach`; nobody has checked a week of them yet.

@@ -13,7 +13,8 @@ import * as db from "./db.ts";
 import { CHARTS_PATH, chartsAsset } from "./charts.ts";
 import { GRAPH_PATH, graphAsset } from "./graph.ts";
 import { sync } from "./garmin.ts";
-import { coachPage, exercisePage, homePage, metricHistoryPage, rowPage, tabPage } from "./page.ts";
+import { dailyRoute } from "./daily.ts";
+import { coachPage, dailyPage, exercisePage, homePage, metricHistoryPage, rowPage, tabPage } from "./page.ts";
 
 type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string };
 
@@ -59,6 +60,11 @@ export default {
     }
     const tab = await db.tab(env.DB, slug);
     if (!tab) return html("not found", 404);
+    if (tab.views?.some((v) => v.kind === "horizons")) {
+      // day, week and visions pages; a number is still a row's own page
+      const route = dailyRoute(id, name);
+      if (route) return html(await dailyPage(design, env.DB, tab, route, env.BIRTHDAY));
+    }
     if (!id) return html(await tabPage(design, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1)));
     if (id === "metrics" && name) {
       const metric = await metricHistoryPage(design, env.DB, tab, decodeURIComponent(name));

@@ -6,6 +6,7 @@
 import { escape } from "../../../design/html.ts";
 import { chart, type ChartPoint, type ChartStream } from "./charts.ts";
 import * as db from "./db.ts";
+import { dailyData } from "./daily.ts";
 import { graphBox } from "./graph.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
@@ -54,12 +55,12 @@ export const VIEW_CSS = `
   .rowlist small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
   .rowlist small.good { color: var(--good); } .rowlist small.bad { color: var(--bad); }
   .metrics { display: grid; gap: 22px; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) auto 120px; grid-template-rows: auto auto; column-gap: 16px; align-items: baseline; color: inherit; text-decoration: none; }
   /* records: one horizontal line of cards, scrolling sideways when they don't fit */
   .metrics.records { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; }
   .records .metric { flex: 0 0 160px; display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; background: var(--surface); scroll-snap-align: start; }
   .records .metric .val { text-align: left; font-size: var(--fs-title); }
   .records .metric .why { flex-direction: column; gap: 2px; font-size: var(--fs-tiny); }
+  .metric { display: grid; grid-template-columns: minmax(0, 1fr) auto 120px; grid-template-rows: auto auto; column-gap: 16px; align-items: baseline; color: inherit; text-decoration: none; }
   .metric .name { color: var(--bright); }
   a.metric .name { text-decoration: underline; text-underline-offset: 2px; }
   a.metric:hover .name { color: var(--hover); }
@@ -649,6 +650,7 @@ export async function computeViews(tab: Tab, database: D1Database): Promise<View
       case "records": return records(v, ctx);
       case "graph": return graphView(v, ctx);
       case "cards": return cards(v, ctx);
+      case "horizons": return { kind: "horizons" as const, label: "daily", data: dailyData(tab, rows, isoDay(today)), html: "" };
     }
   }));
   const out: ViewResult[] = [];

@@ -32,5 +32,6 @@ Plain words, short sentences, lowercase prose like the rest of the private docs,
 - [`latency.md`](latency.md): measuring each request phase before tuning anything.
 - [`health.md`](health.md): garmin into senior intern: the hourly cron, its request budget and backfill, rows and streams, and how the health page judges a day.
 - [`people.md`](people.md): links between rows by name (`ref` fields): how a name finds or creates its row, unique titles, renames, deletes, and the graph people opens on.
+- [`daily-planner.md`](daily-planner.md): the daily tab (one item at three levels: life, week, day), its day, week and visions pages, and the planner skill's logic: the bottleneck and slack.
 - [`fitness-coach.md`](fitness-coach.md): the fitness coach: why it exists, the three layers (ingest, numbers, the coaching skill senior intern serves at `/api/_skills`), what's decided, and what's open.
 - [`training.md`](training.md): garmin activities and the agent's sessions as one training log: who owns which field, how a session is matched both ways, the one delete, and what the page and `/_views` compute (load, run limit, weeks, records).
