@@ -7,6 +7,7 @@ import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
 import { NOTES } from "./memory.ts";
+import { SKILL_COACHES } from "./skills.ts";
 import { GRAPH_CSS, withGraph } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
 import { amount, dayWords, LIFT_CSS, liftPage, matches, metricName, metricPage, renderViews, VIEW_CSS } from "./views.ts";
@@ -205,18 +206,20 @@ const schemaLink = (tab: Tab) => `<a class="schema" href="/api/_tabs/${tab.slug}
 
 // ---- coaches: each coach's memory (the hidden notes tab), on its own page. a coach reads many tabs, so it sits above them ----
 const coachSlug = (coach: string) => coach.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** every coach: each skill's, the moment it exists, and any other that has written notes; alphabetical */
 async function coaches(database: D1Database): Promise<string[]> {
   const notes = await db.tab(database, NOTES);
-  if (!notes) return [];
-  return [...new Set((await db.list(database, notes)).map((r) => String(r.coach ?? "")).filter(Boolean))].sort();
+  const writers = notes ? (await db.list(database, notes)).map((r) => String(r.coach ?? "")).filter(Boolean) : [];
+  return [...new Set([...SKILL_COACHES, ...writers])].sort();
 }
 
 /** One coach's notes, newest first: when it wrote each, readable and in the time it was written, on the left; the thought on the right. */
 export async function coachPage(design: Design, database: D1Database, slug: string): Promise<string | null> {
   const notes = await db.tab(database, NOTES);
-  if (!notes) return null;
-  const rows = (await db.list(database, notes)).filter((r) => coachSlug(String(r.coach ?? "")) === slug);
-  if (!rows.length) return null;
+  const rows = notes ? (await db.list(database, notes)).filter((r) => coachSlug(String(r.coach ?? "")) === slug) : [];
+  const named = SKILL_COACHES.find((c) => coachSlug(c) === slug);
+  if (!rows.length && !named) return null;
+  if (!rows.length) return page({ design, title: `${named} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body: `      <h1>${escape(named)}</h1>\n      <p class="empty">nothing remembered yet.</p>`, css: CSS + NOTES_CSS });
   const when = (v: unknown) => { const p = parse(String(v ?? "")); return p ? `${day(p, "short")}${clock(p) ? `, ${clock(p)}` : ""}` : ""; };
   const items = rows.map((r) => `        <li><time>${escape(when(r.at))}</time><p>${escape(String(r.note ?? ""))}</p></li>`);
   const body = `      <h1>${escape(String(rows[0].coach))}</h1>

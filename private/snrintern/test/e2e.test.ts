@@ -318,16 +318,22 @@ test("skills are served by the api and named in the agent's instructions, so it 
 
 test("a coach keeps its memory as notes; each coach gets a link in the top bar, left of uptime, and a page of its thoughts, newest first", async () => {
   const token = await me(), agent = await dots();
-  expect((await call("home before any notes", "/", { token })).body).toContain('<nav aria-label="site"><a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>');
+  // every coach is on the top bar the moment its skill exists, before it has written anything; its page says so
+  const before = (await call("home before notes", "/", { token })).body as string;
+  expect(before).toContain('<nav aria-label="site"><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a class="external"');
+  const empty = (await call("planner with no notes", "/coaches/daily-planner", { token })).body as string;
+  expect(empty).toContain("<h1>daily planner</h1>");
+  expect(empty).toContain("nothing remembered yet.");
   const note = (at: string, coach: string, text: string) => send(agent, "/api/notes", { at, coach, note: text });
   await note("2026-11-20T07:05-08:00", "fitness coach", "access: gym and pool, no bike.");
   await note("2026-11-27T18:42-08:00", "fitness coach", "shins sore after the long run. holding run volume, more calf and tibialis work.\nrecheck in a week.");
-  await note("2026-11-26T09:00-08:00", "daily coach", "this week's constraint: sleep.");
+  await note("2026-11-26T09:00-08:00", "daily planner", "this week's constraint: sleep.");
+  await note("2026-11-26T09:30-08:00", "a coach with no skill", "still listed, because it has notes.");
   expect((await note("2026-11-27", "fitness coach", "no time")).body.error).toContain("time"); // a note says when, to the minute
   expect((await send(agent, "/api/notes", { at: "2026-11-27T10:00-08:00", note: "who wrote this?" })).body.error).toStartWith('"coach" is required');
   // home: each coach in the top bar on the left, the same kind of link as uptime on the right
   const home = (await call("home with coaches", "/", { token })).body as string;
-  expect(home).toContain('<nav aria-label="site"><a href="/coaches/daily-coach">daily coach</a><a href="/coaches/fitness-coach">fitness coach</a><a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>');
+  expect(home).toContain('<nav aria-label="site"><a href="/coaches/a-coach-with-no-skill">a coach with no skill</a><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>');
   expect(home).not.toContain('href="/notes"'); // the tab itself stays hidden
   // a coach's page: readable time on the left, the thought on the right, newest first, only that coach
   const page = (await call("fitness coach notes", "/coaches/fitness-coach", { token })).body as string;

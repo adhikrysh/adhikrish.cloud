@@ -18,12 +18,11 @@
 // the contract, bundled at deploy so it always matches the running code: core.md, then a page per tab and schema.md
 const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs/*.md", { query: "?raw", import: "default", eager: true }))
   .map(([path, text]) => [path.slice("../docs/".length, -".md".length), text]));
-// skills: procedures an agent follows (the fitness coach), one file each, read when one applies. core.md lists them by name and
-// when to use each, so the agent knows they exist from its instructions; a test fails if a skill is missing from that list
-const SKILLS = Object.fromEntries(Object.entries(import.meta.glob<string>("../skills/*.md", { query: "?raw", import: "default", eager: true }))
-  .map(([path, text]) => [path.slice("../skills/".length, -".md".length), text]));
+// skills (src/skills.ts): core.md lists them by name and when to use each, so the agent knows they exist from its instructions;
+// a test fails if a skill is missing from that list
 const markdown = (text: string) => new Response(text, { headers: { "content-type": "text/markdown; charset=utf-8" } });
 import { claim, TRAINING } from "./activities.ts";
+import { SKILLS } from "./skills.ts";
 import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
