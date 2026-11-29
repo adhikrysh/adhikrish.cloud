@@ -74,7 +74,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
   }
 
   if (first === "_agents") {
-    // the source of truth is adhi's drive (obsidian/ai-configs/built); scripts/push-agents.sh copies it here.
+    // the source of truth is adhi's drive (obsidian/ai-configs/built); scripts/push-agents.ts copies it here.
     // an agent may read its instructions but never rewrite them, so only a signed-in person can PUT
     if (second !== undefined) return fail(404, "use /api/_agents");
     if (request.method === "GET") {

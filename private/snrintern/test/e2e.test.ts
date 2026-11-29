@@ -42,7 +42,7 @@ const findHere = async () => {
   here = (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]));
 };
 const todayHere = () => { const d = new Date(Date.now() + here * 60_000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
-const lived = () => Math.round((todayHere() - Date.UTC(1990, 0, 1)) / 86_400_000);
+const lived = () => Math.round((todayHere() - Date.parse(`${BIRTHDAY}T00:00:00Z`)) / 86_400_000);
 const weeksLeft = () => `${((28_000 - lived()) / 7).toFixed(2)} weeks`;
 const feltLeft = () => `${((1 - Math.log(lived() / 365.25 / 7) / Math.log(28_000 / 365.25 / 7)) * 100).toFixed(2)}% of perceptive time`;
 

@@ -64,11 +64,6 @@ function chain(c: Ctx, row: db.Row): db.Row[] {
 }
 const dayBlock = (r: db.Row) => { const i = BLOCKS.indexOf(String(r.block ?? "")); return i < 0 ? BLOCKS.length : i; };
 
-function pill(c: Ctx, value: unknown): string {
-  if (value === undefined || value === null || value === "") return "";
-  const tone = c.tab.fields.find((f) => f.name === "status")?.colors?.[String(value)];
-  return `<span class="pill${tone ? ` ${tone}` : ""}">${escape(value)}</span>`;
-}
 const dot = (status: unknown) => `<span class="dot ${escape(status ?? "open")}" title="${escape(status ?? "open")}"></span>`;
 const weekHref = (c: Ctx, date: string) => (weekAround(c, date).start === weekAround(c, c.today).start ? `/${c.tab.slug}/week` : `/${c.tab.slug}/week/${date}`);
 
