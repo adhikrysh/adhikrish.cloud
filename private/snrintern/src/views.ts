@@ -247,6 +247,9 @@ const RECENT = 125; // rows a metrics view reads: 90 days for "highest in 3 mont
 const BOX = 14; // days in a row's box
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
+/** A whole number with commas every three digits, as toLocaleString("en-US") writes it, without the cost of a locale lookup
+ * on every call (it was the largest single cost of the health page). */
+const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 /** A value in its unit, as precise as the field: whole numbers for int fields, one decimal otherwise; minutes past an hour read "7h 40m". */
 export function amount(f: Field | undefined, v: number): string {
   if (f?.unit === "s" && Math.abs(v) >= 60) { // a time: 28:22, 1:02:05
@@ -254,7 +257,7 @@ export function amount(f: Field | undefined, v: number): string {
     return `${v < 0 ? "-" : ""}${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${sec}`;
   }
   if (f?.unit === "min" && Math.abs(v) >= 60) return `${Math.floor(Math.abs(v) / 60) * Math.sign(v)}h${Math.round(Math.abs(v) % 60) ? ` ${Math.round(Math.abs(v) % 60)}m` : ""}`;
-  const n = Math.abs(v) >= 100 || f?.type === "int" ? Math.round(v).toLocaleString("en-US") : fmt(Math.round(v * 10) / 10);
+  const n = Math.abs(v) >= 100 || f?.type === "int" ? grouped(Math.round(v)) : fmt(Math.round(v * 10) / 10);
   return f?.unit ? `${n}${f.unit === "%" ? "" : " "}${f.unit}` : n;
 }
 /** "resting_hr" -> "resting hr", "hrv_ms" -> "hrv": the unit is shown with the value. */
@@ -270,9 +273,21 @@ function quantile(xs: number[], q: number): number {
 export type Verdict = { day: db.Row; value: number; word: string; tone: "" | "good" | "bad"; band: [number, number] | null; box: { t: number; y: number }[]; soFar?: number };
 
 /** Judges one metric's newest day (or newest finished day), or the day `on`, by the first rule it has. rows: oldest first. */
+/** A metric's points from a set of rows, parsed once per rows array and metric: the health list judges every metric on every
+ * day it shows, from the same rows, so without this each call re-parsed the whole window (about 500 calls a page). */
+const pointCache = new WeakMap<db.Row[], Map<string, (Pt & { row: db.Row })[]>>();
+function points(rows: db.Row[], dateF: string, field: string): (Pt & { row: db.Row })[] {
+  let byField = pointCache.get(rows);
+  if (!byField) pointCache.set(rows, (byField = new Map()));
+  const key = `${dateF}\u0000${field}`;
+  let pts = byField.get(key);
+  if (!pts) byField.set(key, (pts = rows.map((r) => ({ t: dayOf(r[dateF]), y: Number(r[field]), row: r })).filter((p): p is Pt & { row: db.Row } => p.t !== null && filled(p.row[field]) && finite(p.y))));
+  return pts;
+}
+
 export function judge(tab: Tab, m: Metric, rows: db.Row[], newestDate: string | null, today: number, on?: string): Verdict | null {
   const dateF = dateField(tab), f = tab.fields.find((x) => x.name === m.field);
-  const pts = rows.map((r) => ({ t: dayOf(r[dateF]), y: Number(r[m.field]), row: r })).filter((p): p is Pt & { row: db.Row } => p.t !== null && filled(p.row[m.field]) && finite(p.y));
+  const pts = points(rows, dateF, m.field);
   if (!pts.length) return null;
   let at = pts.length - 1, soFar: number | undefined;
   if (on !== undefined) { at = pts.findIndex((p) => String(p.row[dateF]).slice(0, 10) === on); if (at < 0) return null; }
