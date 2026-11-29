@@ -8,9 +8,12 @@ const OFFSET = /([+-])(\d{2}):(\d{2})$/;
 
 /** Minutes east of utc where you last trained (-480 in california in winter), or 0. */
 export async function offsetHere(database: D1Database): Promise<number> {
-  // newest by the instant, not the text: sqlite's julianday reads the offset, so 00:30-12:00 sorts after 07:00-08:00 the same date
-  const r = await database.prepare("SELECT json_extract(data, '$.at') AS at FROM rows WHERE tab = ? AND json_extract(data, '$.at') LIKE '%T%' ORDER BY julianday(json_extract(data, '$.at')) DESC LIMIT 1")
-    .bind(TRAINING).first<{ at: string }>();
+  // newest by the instant, not the text: sqlite's julianday reads the offset, so 00:30-12:00 sorts after 07:00-08:00 the same date.
+  // only the last two days of text can hold it (offsets differ by at most 26 hours), so the date index (migrations/0004) finds
+  // the newest text and the instants are compared among those few rows, not every session ever logged
+  const r = await database.prepare(`SELECT json_extract(data, '$.at') AS at FROM rows WHERE tab = ?1 AND json_extract(data, '$.at') LIKE '%T%'
+    AND json_extract(data, '$.at') >= date((SELECT max(json_extract(data, '$.at')) FROM rows WHERE tab = ?1 AND json_extract(data, '$.at') LIKE '%T%'), '-2 days')
+    ORDER BY julianday(json_extract(data, '$.at')) DESC LIMIT 1`).bind(TRAINING).first<{ at: string }>();
   const m = r && OFFSET.exec(r.at);
   return m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
 }
