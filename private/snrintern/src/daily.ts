@@ -1,7 +1,7 @@
 // The daily tab: one item shape at three levels (life, week, day), shown as three pages behind one switch (daily, weekly,
 // visions). Every item is a full ticket with nothing to open: what it is, its context in short lines, and top right the
 // chain it feeds, [weekly goal] › [vision], so a day traces to a life on the line itself.
-//   /daily                  today: the bottleneck beside the date, the backlog, then today's tasks by block
+//   /daily                  today: the bottleneck under the date, the backlog, then today's tasks by block
 //   /daily/<yyyy-mm-dd>     any day, the same without the backlog
 //   /daily/week             the week around today: its goals, each with the days that worked on it
 //   /daily/week/<date>      the week around a date
@@ -113,13 +113,13 @@ const blockCol = (row: db.Row) => {
   return `<span class="big">${escape(row.block ?? "")}</span>${from ? `<span class="small">${from}${to ? ` to ${to}` : ""}</span>` : ""}`;
 };
 
-/** the switch and the top line every page shares: ‹ where you are ›, and the bottleneck beside it */
+/** the switch and the top line every page shares: ‹ where you are ›, and the bottleneck under it */
 function header(c: Ctx, on: Route["kind"], step?: { prev: string; next: string; label: string; back?: [string, string] }, bn?: { row: db.Row; href: string }): string {
   const base = `/${c.tab.slug}`;
   const sw = `<nav class="horizons">${([["daily", "day", base], ["weekly", "week", `${base}/week`], ["visions", "visions", `${base}/visions`]] as const)
     .map(([label, k, href]) => `<a class="${k === on ? "on" : ""}" href="${href}"${k === on ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
   if (!step) return sw;
-  // ‹ and › at the two ends of the line; between them where you are, and the bottleneck as plain text that may wrap
+  // ‹ and › at the two ends of the line, where you are between them, and the bottleneck as plain text on the line under it
   return `${sw}<div class="topline"><a class="arrow" href="${step.prev}" aria-label="earlier">‹</a><b class="here">${escape(step.label)}</b>`
     + (bn ? `<a class="bottleneck" href="${bn.href}"><span>bottleneck</span> ${escape(title(c, bn.row))}</a>` : "<span></span>") + `<a class="arrow" href="${step.next}" aria-label="later">›</a></div>`
     + (step.back ? `<p class="back-now"><a href="${step.back[1]}">${escape(step.back[0])}</a></p>` : "");
@@ -197,28 +197,36 @@ export const DAILY_CSS = `
   .horizons { display: flex; gap: 6px; margin-top: 20px; }
   .horizons a { text-decoration: none; padding: 2px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-small); }
   .horizons a.on { background: var(--text); color: var(--bg); box-shadow: none; }
-  .topline { display: grid; grid-template-columns: 24px auto minmax(0, 1fr) 24px; align-items: center; gap: 16px; margin-top: 22px; }
+  /* one layout at every width: ‹ where you are › on the first line, the bottleneck under where you are. the title wraps
+     instead of pushing the arrows off the screen */
+  .topline { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; gap: 4px 16px; margin-top: 22px; }
   .topline .arrow { text-decoration: none; color: var(--muted); font-size: var(--fs-title); line-height: 1; }
-  .topline .arrow:last-child { text-align: right; }
-  .topline .here { font-weight: 450; font-size: var(--fs-title); color: var(--bright); white-space: nowrap; }
-  .bottleneck { text-decoration: none; text-align: right; color: var(--text); font-size: var(--fs-small); line-height: 1.35; }
+  .topline .arrow:last-child { grid-column: 3; grid-row: 1; text-align: right; }
+  .topline > :nth-child(3) { grid-column: 2; grid-row: 2; }
+  .topline > span:empty { display: none; }
+  .topline .here { font-weight: 450; font-size: var(--fs-title); color: var(--bright); line-height: 1.3; }
+  .bottleneck { text-decoration: none; color: var(--text); font-size: var(--fs-small); line-height: 1.35; }
   .bottleneck span { font-size: var(--fs-tiny); color: var(--faint); }
   .back-now { margin-top: 6px; font-size: var(--fs-tiny); } .back-now a { color: var(--faint); }
   .sec { margin: 30px 0 4px; }
-  .ticket { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 14px; padding: 12px 0; margin: 0; border-bottom: 1px solid var(--line); }
-  .ticket .when { display: flex; flex-direction: column; padding-top: 1px; }
-  .ticket .when .big { color: var(--bright); line-height: 1.25; }
+  /* one layout at every width: an item's block and time (or why it's here) on a line above it, then its dot and title, its
+     links under the title, and everything else under those. nothing sits beside the title that could squeeze it */
+  .ticket { display: grid; gap: 4px; padding: 12px 0; margin: 0; border-bottom: 1px solid var(--line); }
+  .ticket .when { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+  .ticket .when:empty { display: none; }
+  .ticket .when .big { color: var(--text); font-size: var(--fs-small); }
   .ticket .when .small { font-size: var(--fs-tiny); color: var(--faint); font-variant-numeric: tabular-nums; }
   .late { font-size: var(--fs-tiny); color: var(--bad); }
   .ticket .body { display: grid; gap: 5px; min-width: 0; }
-  .ticket .top { display: grid; grid-template-columns: 13px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .ticket .top { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 2px 10px; align-items: center; }
+  .ticket .top .links { grid-column: 2; }
   .ticket .top a.t { color: var(--text); }
   .ticket.bn .top a.t { color: var(--bright); }
   .dot { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted); }
   .dot.done { background: var(--good); box-shadow: none; }
   .dot.partly { background: linear-gradient(90deg, var(--muted) 50%, transparent 50%); }
   .dot.dropped { box-shadow: inset 0 0 0 1.5px var(--bad); }
-  .links { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 2px 6px; font-size: var(--fs-tiny); text-align: right; max-width: 260px; }
+  .links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: var(--fs-tiny); }
   .links i { font-style: normal; color: var(--ghost); }
   .links.none { color: var(--faint); }
   .lk { color: var(--muted); }
@@ -241,9 +249,4 @@ export const DAILY_CSS = `
   .visions li::marker { color: var(--faint); font-size: var(--fs-small); }
   .visions a { color: var(--text); }
   .empty { margin-top: 16px; color: var(--faint); }
-  @media (max-width: 560px) {
-    .ticket { grid-template-columns: 60px minmax(0, 1fr); gap: 10px; }
-    .ticket .top { grid-template-columns: 13px minmax(0, 1fr); }
-    .ticket .top .links { grid-column: 2; justify-content: flex-start; }
-  }
 `;

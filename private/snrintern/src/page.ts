@@ -44,9 +44,12 @@ const CSS = `
   .prose { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
   .steps { margin-top: 8px; list-style: none; line-height: 1.8; }
   .steps .ex { color: var(--muted); display: inline-block; min-width: 180px; }
-  dl { margin-top: 32px; display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; }
-  dt { color: var(--muted); }
-  dd { overflow-wrap: anywhere; }
+  /* the one way to show labels and their values, on every page: two columns at any width. the label column takes what its
+     longest label needs, up to 40%; past that a label wraps, and a long value wraps inside its column */
+  .pairs { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 24px; margin: 0; }
+  .pairs dt { color: var(--muted); }
+  .pairs dd { margin: 0; overflow-wrap: anywhere; }
+  dl.pairs { margin-top: 32px; }
   .views + .search { margin-top: 40px; }
   .searching .views { display: none; }
   .empty { color: var(--muted); margin-top: 32px; }
@@ -230,10 +233,10 @@ ${items.join("\n")}
 }
 const NOTES_CSS = `
   .notes { list-style: none; margin-top: 32px; display: grid; gap: 18px; }
-  .notes li { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); column-gap: 24px; align-items: baseline; }
-  .notes time { color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
-  .notes p { white-space: pre-wrap; }
-  @media (max-width: 520px) { .notes li { grid-template-columns: 1fr; row-gap: 4px; } }
+  /* the time over its note, at every width */
+  .notes li { display: grid; row-gap: 4px; }
+  .notes time { color: var(--muted); font-size: var(--fs-small); }
+  .notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
 `;
 
 /** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
@@ -390,7 +393,7 @@ function sectioned(tab: Tab, row: db.Row, series: db.Series | null, today: numbe
     const parts = (tab.parts ?? []).filter((p) => p.fields.some((n) => fs.some((f) => f.name === n))).map((p) => part(tab, row, p)).join("");
     const dl = fs.filter((f) => !inParts.has(f.name)).map((f) => `<dt>${escape(metricName(f.name))}</dt><dd>${detailValue(f, row[f.name] as Value, today)}</dd>`);
     if (!dl.length && !parts) return "";
-    return `<section class="section">${name ? `<h2><span class="pill">${escape(name)}</span></h2>` : ""}${parts}${dl.length ? `<dl>${dl.join("")}</dl>` : ""}</section>`;
+    return `<section class="section">${name ? `<h2><span class="pill">${escape(name)}</span></h2>` : ""}${parts}${dl.length ? `<dl class="pairs">${dl.join("")}</dl>` : ""}</section>`;
   });
   const charts = Object.entries(series ?? {}).map(([name, s]) => timeline(name, s));
   return [...sections, ...charts].filter(Boolean).join("\n");
@@ -421,7 +424,7 @@ export function rowPage(design: Design, tab: Tab, row: db.Row, series: db.Series
   });
   // the remaining fields: those without a section first, then each section under its heading (a run: effort, pace, zones)
   const restFields = tab.fields.filter((f) => !shown.has(f.name) && !f.hidden && f.type !== "url" && f.type !== "lifts" && !long(f) && present(row[f.name]));
-  const dlOf = (fs: Field[]) => `<dl>${fs.map((f) => `<dt>${escape(metricName(f.name))}</dt><dd>${f.type === "date" || f.type === "datetime" ? show(f, row[f.name] as Value, "detail", today) : detailValue(f, row[f.name] as Value, today)}</dd>`).join("")}</dl>`;
+  const dlOf = (fs: Field[]) => `<dl class="pairs">${fs.map((f) => `<dt>${escape(metricName(f.name))}</dt><dd>${f.type === "date" || f.type === "datetime" ? show(f, row[f.name] as Value, "detail", today) : detailValue(f, row[f.name] as Value, today)}</dd>`).join("")}</dl>`;
   const rest = [...new Set(restFields.map((f) => f.section ?? ""))].map((name) => {
     const fs = restFields.filter((f) => (f.section ?? "") === name);
     return name ? `<section class="section"><h2><span class="pill">${escape(name)}</span></h2>${dlOf(fs)}</section>` : dlOf(fs);

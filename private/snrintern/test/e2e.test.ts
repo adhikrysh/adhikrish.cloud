@@ -1,13 +1,15 @@
 // End to end: d1 migrations applied by cf, the worker running in workerd (cloudflare's runtime), tabs defined
 // from test/fixtures/tabs.json the way production is (PUT /api/_tabs), rows written through the api the way
 // the agent writes them, and every page read back. A fake cloudflare access signs the jwts.
-// Writes test/artifacts/e2e-report.json and the rendered pages.
+// Writes test/artifacts/e2e-report.json and the rendered pages, then opens every page in a browser at a phone's width and
+// a desktop's and fails if any layout breaks (test/layout.ts), with a screenshot of each in test/artifacts/layout/.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { HISTORY, NOT_WORN, numbers, startFakeGarmin } from "./fake-garmin.ts";
+import { checkLayout } from "./layout.ts";
 
 const root = join(import.meta.dir, "..");
 const artifacts = join(import.meta.dir, "artifacts");
@@ -1110,3 +1112,8 @@ test("today is where you are, not in utc: a session minutes ago, in a place whos
     await call("remove the midnight lift", `/api/training/${r.body.row.id}`, { method: "DELETE", token: agent });
   }
 });
+
+// last, so every page above has been written: one layout for every screen means none of them breaks on either
+test("every page fits a phone and a desktop: nothing scrolls sideways, sits past the edge, or spills out of its box", async () => {
+  expect(await checkLayout(artifacts)).toEqual([]);
+}, 120_000);

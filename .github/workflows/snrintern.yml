@@ -24,6 +24,8 @@ jobs:
           bun-version: 1.3.11
       - run: npm ci
       - run: npm run check
+      # bun test ends by opening every page in chromium at a phone's width and a desktop's (test/layout.ts)
+      - run: npx playwright install --with-deps chromium
       - run: bun test
       - uses: 1password/load-secrets-action@v2
         with:

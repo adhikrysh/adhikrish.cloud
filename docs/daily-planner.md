@@ -22,9 +22,9 @@ the field rules agents follow: [`private/snrintern/docs/daily.md`](../private/sn
 
 ## the pages
 
-`src/daily.ts` draws three pages from the rows, behind the `horizons` view: daily (`/daily`, `/daily/<date>`), weekly (`/daily/week`, `/daily/week/<date>`) and visions (`/daily/visions`). every item is a full ticket, nothing to open: its block on the left, its title, its chain top right as `[weekly goal] › [vision]`, and its body like an issue tracker's: the description (its `[ ]` lines a checklist showing what's done), when it counts as done, its links, why where given, and the result.
+`src/daily.ts` draws three pages from the rows, behind the `horizons` view: daily (`/daily`, `/daily/<date>`), weekly (`/daily/week`, `/daily/week/<date>`) and visions (`/daily/visions`). every item is a full ticket, nothing to open: its block on a line above it, its title, its chain under the title as `[weekly goal] › [vision]`, and its body like an issue tracker's: the description (its `[ ]` lines a checklist showing what's done), when it counts as done, its links, why where given, and the result.
 
-- **the top line** has the arrows at both ends, where you are between them, and the bottleneck written plainly beside it.
+- **the top line** has the arrows at both ends, where you are between them, and the bottleneck written plainly under it.
 - **daily** shows the backlog first (open tasks from earlier days), then today's tasks by block. **weekly** shows the week's goals, the bottleneck first, then what attacks it, each with the days that worked on it. **visions** is the list as written.
 - **blocks, not clock times.** days are planned in morning, afternoon, evening and night. a time is optional, for the calendar, and shows small under the block. meetings are stored (`source: calendar`) but not drawn: the calendar shows them.
 - **weeks have no fixed start.** the week items covering a date set its span, so the planner starts a week whenever it makes sense. with none, a week is monday to sunday.

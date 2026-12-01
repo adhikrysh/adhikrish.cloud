@@ -13,7 +13,7 @@ import { graph } from "./refs.ts";
 import { parseLifts, type Field, type Metric, type Tab, type View } from "./schema.ts";
 
 export const VIEW_CSS = `
-  .views { margin-top: 32px; display: grid; gap: 40px; }
+  .views { margin-top: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .view h2 { line-height: 1; margin-bottom: 14px; }
   .view .big { font-size: var(--fs-title); color: var(--bright); letter-spacing: -0.02em; line-height: 1.2; }
   .view .sub { color: var(--muted); font-size: var(--fs-small); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -27,7 +27,7 @@ export const VIEW_CSS = `
   .strip-ends { display: flex; justify-content: space-between; color: var(--faint); font-size: var(--fs-tiny); margin-top: 6px; }
   .score { display: flex; flex-wrap: wrap; gap: 8px 48px; align-items: flex-end; }
   .score .said { color: var(--muted); }
-  .score + .facts { margin-top: 16px; }
+  .score + .pairs { margin-top: 16px; }
   .countdown { list-style: none; display: grid; gap: 14px; }
   .countdown li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 6px; align-items: baseline; }
   .countdown.led li { grid-template-columns: 3.2em minmax(0, 1fr) auto; }
@@ -48,9 +48,6 @@ export const VIEW_CSS = `
   .lift .sub { grid-column: 1; margin-top: 2px; }
   .lift svg.box { grid-column: 2; grid-row: 1 / span 2; }
   .rowlist { list-style: none; display: grid; gap: 10px; }
-  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 0; }
-  .facts dt { color: var(--muted); }
-  .facts dd { margin: 0; }
   .rowlist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: baseline; }
   .rowlist small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
   .rowlist small.good { color: var(--good); } .rowlist small.bad { color: var(--bad); }
@@ -459,7 +456,7 @@ function calibration(v: Extract<View, { kind: "calibration" }>, { rows }: Ctx): 
   // with `min` scored, each confidence level's record under it. no heading: it's the page's headline
   const bands = items.slice(2);
   const body = `<div class="score"><div><p class="big">${right(scored)} of ${scored.length}</p><p class="sub">came true</p></div><div><p class="big said">${said}%</p><p class="sub">you said, on average</p></div></div>`
-    + (bands.length ? `<dl class="facts">${bands.map(([k, val]) => `<dt>${escape(k)}</dt><dd>${escape(val)}</dd>`).join("")}</dl>` : "");
+    + (bands.length ? `<dl class="pairs">${bands.map(([k, val]) => `<dt>${escape(k)}</dt><dd>${escape(val)}</dd>`).join("")}</dl>` : "");
   return { ...result("calibration", "calibration", Object.fromEntries(items), ""), html: `<section class="view">${body}</section>` };
 }
 
