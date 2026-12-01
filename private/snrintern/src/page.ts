@@ -8,6 +8,7 @@ import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
 import { NOTES } from "./memory.ts";
 import { marked } from "marked";
+import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { GRAPH_CSS, withGraph } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
@@ -19,6 +20,8 @@ const page = (p: Parameters<typeof shell>[0]) => shell({ ...p, body: withGraph(w
 
 const CSS = `
   nav { flex-wrap: wrap; row-gap: 6px; }
+  /* home's title opens what the agents are told; a title stays a title, so no underline, only the hover dim */
+  h1 a { text-decoration: none; }
   nav .external { margin-left: auto; }
   .search { position: relative; margin-top: 28px; }
   .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; stroke: var(--faint); fill: none; stroke-width: 1.6; pointer-events: none; }
@@ -235,6 +238,12 @@ ${items.join("\n")}
   return page({ design, title: `${String(rows[0].coach)} | senior intern`, nav: top, body, css: CSS + NOTES_CSS });
 }
 
+/** What every agent is told, exactly as GET /api/_agents returns it (his AGENTS.md, then how to use senior intern), rendered. */
+export async function agentsPage(design: Design, database: D1Database): Promise<string> {
+  const body = `      <article class="skill">\n${marked.parse(await instructions(database), { async: false })}      </article>`;
+  return page({ design, title: "what the agents are told | senior intern", nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + SKILL_CSS });
+}
+
 /** A coach's skill, the markdown file agents read at /api/_skills/<name>, rendered as a page; back goes to the coach. */
 export function skillPage(design: Design, slug: string): string | null {
   const coach = SKILL_COACHES.find((c) => coachSlug(c) === slug);
@@ -249,6 +258,8 @@ const SKILL_CSS = `
   .skill ul, .skill ol { padding-left: 20px; display: grid; gap: 8px; }
   .skill li::marker { color: var(--faint); }
   .skill strong { font-weight: 450; color: var(--bright); }
+  .skill hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+  .skill h1 + * { margin-top: 16px; }
   .skill code { font: var(--fs-small) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 `;
 const NOTES_CSS = `
@@ -276,7 +287,8 @@ export async function homePage(design: Design, database: D1Database, birthday?: 
             <p>${escape(tab.about)}</p>
           </li>`);
   const coachLinks = coachList.map((c) => `<a href="/coaches/${coachSlug(c)}">${escape(c)}</a>`).join("");
-  const body = `      <h1>senior intern</h1>
+  // the title opens what every agent is told, so nothing it follows is hidden from him
+  const body = `      <h1><a href="/agents">senior intern</a></h1>
       <ul class="project-list">
 ${items.join("\n")}
       </ul>`;

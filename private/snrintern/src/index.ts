@@ -1,7 +1,7 @@
 // seniorintern.adhikrish.cloud
 //   /_health         readiness for the uptime page (underscored like every system path, so no tab slug can shadow it)
 //   /api/...         json api (src/api.ts): dots and scripts
-//   /, /<tab>, /<tab>/<id>, /<tab>/lifts/<exercise>, /<tab>/metrics/<field>, /coaches/<coach>, /coaches/<coach>/skill  read-only pages (src/page.ts). all writes go through the api,
+//   /, /<tab>, /<tab>/<id>, /<tab>/lifts/<exercise>, /<tab>/metrics/<field>, /coaches/<coach>, /coaches/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
 //   except the hourly garmin sync (src/garmin.ts), which writes the health, training and body tabs directly.
 // Every request except /_health must carry the jwt cloudflare access signs for requests it let in.
 import base from "../../../design/base.css?raw";
@@ -14,7 +14,7 @@ import { CHARTS_PATH, chartsAsset } from "./charts.ts";
 import { GRAPH_PATH, graphAsset } from "./graph.ts";
 import { sync } from "./garmin.ts";
 import { dailyRoute } from "./daily.ts";
-import { coachPage, dailyPage, exercisePage, homePage, metricHistoryPage, rowPage, skillPage, tabPage } from "./page.ts";
+import { agentsPage, coachPage, dailyPage, exercisePage, homePage, metricHistoryPage, rowPage, skillPage, tabPage } from "./page.ts";
 
 type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string };
 
@@ -54,6 +54,7 @@ export default {
 
     const [, slug, id, name] = url.pathname.split("/");
     if (!slug) return html(await homePage(design, env.DB, env.BIRTHDAY));
+    if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(design, env.DB)); // what every agent is told
     if (slug === "coaches") {
       const found = id && !name ? await coachPage(design, env.DB, id) : id && name === "skill" ? skillPage(design, id) : null;
       return found ? html(found) : html("not found", 404);

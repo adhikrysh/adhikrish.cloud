@@ -32,6 +32,12 @@ import { checkDefinition, checkRow, SLUG } from "./schema.ts";
 import { computeViews } from "./views.ts";
 
 const AGENTS = "agents.md"; // the meta key holding the agent's instructions
+/** everything an agent starts with: who it is (adhi's AGENTS.md), then how to use senior intern. one read, so the api is part
+ * of its instructions, not a lookup; the home page renders the same text, so what agents are told can always be seen */
+export async function instructions(database: D1Database): Promise<string> {
+  const mine = await db.getMeta(database, AGENTS);
+  return mine === null ? DOCS.core : `${mine.trimEnd()}\n\n---\n\n${DOCS.core}`;
+}
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const API = {
@@ -78,9 +84,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
     // an agent may read its instructions but never rewrite them, so only a signed-in person can PUT
     if (second !== undefined) return fail(404, "use /api/_agents");
     if (request.method === "GET") {
-      // who the agent is, then how to use senior intern: one read, so the api is part of its instructions, not a lookup
-      const mine = await db.getMeta(database, AGENTS);
-      return markdown(mine === null ? DOCS.core : `${mine.trimEnd()}\n\n---\n\n${DOCS.core}`);
+      return markdown(await instructions(database));
     }
     if (request.method !== "PUT") return fail(405, "use GET or PUT");
     if (who.startsWith("service:")) return fail(403, "agents can read their instructions, not change them");

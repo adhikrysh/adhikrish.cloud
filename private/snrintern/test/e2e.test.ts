@@ -405,6 +405,15 @@ test("the agent reads its own instructions from senior intern; only adhi can cha
   expect(reread).toContain("## voice\n\nlowercase.\n\n---\n\n# your records");
   expect(reread.match(/# your records\n/g)).toHaveLength(1);
   expect((await call("agents subpath", "/api/_agents/x", { token: agent })).status).toBe(404);
+  // home's title opens the same text, rendered: everything the agents are told can be read on the site
+  expect((await call("home links the instructions", "/", { token })).body).toContain('<h1><a href="/agents">senior intern</a></h1>');
+  const shown = (await call("what the agents are told", "/agents", { token })).body as string;
+  expect(shown).toContain("<h1>AGENTS.md (senior intern)</h1>");
+  expect(shown).toContain("<h2>voice</h2>");
+  expect(shown).toContain("<h1>your records</h1>");
+  expect(shown).toContain("<strong>this service is the most important thing you hold.</strong>");
+  expect((await call("agents page subpath", "/agents/x", { token })).status).toBe(404);
+  writeFileSync(join(artifacts, "page-agents.html"), shown);
 });
 
 test("ten years of rows: pages of 50, search over all of them, the api and the charts see past 1000", async () => {
