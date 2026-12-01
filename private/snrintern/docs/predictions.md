@@ -1,6 +1,6 @@
 # predictions
 
-bets adhi wants to be scored on.
+bets adhi wants to be scored on. how to find, ask for and settle them: `GET /api/_skills/forecaster`.
 
 - always set `decision`, `confidence` (0-100) and `review_date`; `rationale` and `expected` when he gives them, `date` as today.
 - when he says how one turned out: PATCH `outcome`, `verdict` (right, wrong) and `status: closed`. only he decides the verdict.

@@ -7,7 +7,8 @@ import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
 import { NOTES } from "./memory.ts";
-import { SKILL_COACHES } from "./skills.ts";
+import { marked } from "marked";
+import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { GRAPH_CSS, withGraph } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
 import { amount, dayWords, LIFT_CSS, liftPage, matches, metricName, metricPage, renderViews, VIEW_CSS } from "./views.ts";
@@ -200,10 +201,10 @@ const titleOf = (tab: Tab, row: db.Row, where: "aside" | "detail") => {
 };
 
 /** Uptime top right on every page; below home, an arrow back to the parent on the left (a tab goes home, a row or lift goes to its tab);
- * on home, the coaches on the left instead, as plain nav links like uptime. */
+ * on home, the coaches on the left instead, as plain nav links like uptime. `left` sits beside the arrow (a coach's skill). */
 function nav(parent?: { href: string; label: string }, left = ""): string {
   const uptime = `<a class="external" href="https://uptime.adhikrish.cloud/">uptime</a>`;
-  return parent ? `<a class="back" href="${parent.href}" aria-label="back to ${escape(parent.label)}">←</a>${uptime}` : `${left}${uptime}`;
+  return parent ? `<a class="back" href="${parent.href}" aria-label="back to ${escape(parent.label)}">←</a>${left}${uptime}` : `${left}${uptime}`;
 }
 const schemaLink = (tab: Tab) => `<a class="schema" href="/api/_tabs/${tab.slug}">schema</a>`;
 
@@ -222,15 +223,34 @@ export async function coachPage(design: Design, database: D1Database, slug: stri
   const rows = notes ? (await db.list(database, notes)).filter((r) => coachSlug(String(r.coach ?? "")) === slug) : [];
   const named = SKILL_COACHES.find((c) => coachSlug(c) === slug);
   if (!rows.length && !named) return null;
-  if (!rows.length) return page({ design, title: `${named} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body: `      <h1>${escape(named)}</h1>\n      <p class="empty">nothing remembered yet.</p>`, css: CSS + NOTES_CSS });
+  // a coach with a skill links to it beside the arrow: the instructions it follows, rendered, so he can read what it was told
+  const top = nav({ href: "/", label: "senior intern" }, named ? `<a href="/coaches/${slug}/skill">skill</a>` : "");
+  if (!rows.length) return page({ design, title: `${named} | senior intern`, nav: top, body: `      <h1>${escape(named)}</h1>\n      <p class="empty">nothing remembered yet.</p>`, css: CSS + NOTES_CSS });
   const when = (v: unknown) => { const p = parse(String(v ?? "")); return p ? `${day(p, "short")}${clock(p) ? `, ${clock(p)}` : ""}` : ""; };
   const items = rows.map((r) => `        <li><time>${escape(when(r.at))}</time><p>${escape(String(r.note ?? ""))}</p></li>`);
   const body = `      <h1>${escape(String(rows[0].coach))}</h1>
       <ul class="notes">
 ${items.join("\n")}
       </ul>`;
-  return page({ design, title: `${String(rows[0].coach)} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + NOTES_CSS });
+  return page({ design, title: `${String(rows[0].coach)} | senior intern`, nav: top, body, css: CSS + NOTES_CSS });
 }
+
+/** A coach's skill, the markdown file agents read at /api/_skills/<name>, rendered as a page; back goes to the coach. */
+export function skillPage(design: Design, slug: string): string | null {
+  const coach = SKILL_COACHES.find((c) => coachSlug(c) === slug);
+  if (!coach) return null;
+  const body = `      <article class="skill">\n${marked.parse(SKILLS[SKILL_OF[coach]], { async: false })}      </article>`;
+  return page({ design, title: `${coach}'s skill | senior intern`, nav: nav({ href: `/coaches/${slug}`, label: coach }), body, css: CSS + SKILL_CSS });
+}
+const SKILL_CSS = `
+  .skill { margin-top: 0; overflow-wrap: anywhere; }
+  .skill h2 { font-size: var(--fs-body); font-weight: 450; color: var(--bright); margin-top: 36px; }
+  .skill p, .skill ul, .skill ol { margin-top: 12px; }
+  .skill ul, .skill ol { padding-left: 20px; display: grid; gap: 8px; }
+  .skill li::marker { color: var(--faint); }
+  .skill strong { font-weight: 450; color: var(--bright); }
+  .skill code { font: var(--fs-small) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+`;
 const NOTES_CSS = `
   .notes { list-style: none; margin-top: 32px; display: grid; gap: 18px; }
   /* the time over its note, at every width */

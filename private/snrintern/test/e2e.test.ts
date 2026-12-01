@@ -296,7 +296,7 @@ test("skills are served by the api and named in the agent's instructions, so it 
   const agent = await dots();
   const file = readFileSync(join(import.meta.dir, "../skills/fitness-coach.md"), "utf8");
   const list = (await call("skills", "/api/_skills", { token: agent })).body.skills;
-  expect(list).toEqual([{ name: "daily-planner", read: "GET /api/_skills/daily-planner" }, { name: "fitness-coach", read: "GET /api/_skills/fitness-coach" }]);
+  expect(list).toEqual([{ name: "daily-planner", read: "GET /api/_skills/daily-planner" }, { name: "fitness-coach", read: "GET /api/_skills/fitness-coach" }, { name: "forecaster", read: "GET /api/_skills/forecaster" }]);
   // every skill file is named in core.md, which every agent reads, so none is ever unfindable
   const core = readFileSync(join(import.meta.dir, "../docs/core.md"), "utf8");
   for (const f of readdirSync(join(import.meta.dir, "../skills"))) expect(core).toContain(`- **${f.replace(/\.md$/, "")}**: `);
@@ -304,7 +304,7 @@ test("skills are served by the api and named in the agent's instructions, so it 
   // the skill reads what senior intern computes, and the pages that point to it are served too
   for (const path of ["/api/health/_views", "/api/training/_views", "/api/training", "/api/daily/_views", "/api/_skills/daily-planner"]) expect(file).toContain(path);
   expect((await call("training rules", "/api/_docs/training", { token: agent })).body).toContain("GET /api/_skills/fitness-coach");
-  expect((await call("api lists skills", "/api", { token: agent })).body.skills).toEqual(["daily-planner", "fitness-coach"]);
+  expect((await call("api lists skills", "/api", { token: agent })).body.skills).toEqual(["daily-planner", "fitness-coach", "forecaster"]);
   // the planner is served as written, reads the tab's rules and every record it names, and owns the check-ins
   const planner = readFileSync(join(import.meta.dir, "../skills/daily-planner.md"), "utf8");
   expect((await call("daily planner skill", "/api/_skills/daily-planner", { token: agent })).body).toBe(planner);
@@ -313,7 +313,7 @@ test("skills are served by the api and named in the agent's instructions, so it 
   expect(core).not.toMatch(/fitness-coach\*\*:[^\n]*check-ins/);
   const missing = await call("no such skill", "/api/_skills/nope", { token: agent });
   expect(missing.status).toBe(404);
-  expect(missing.body.error).toBe("no such skill; there are: daily-planner, fitness-coach");
+  expect(missing.body.error).toBe("no such skill; there are: daily-planner, fitness-coach, forecaster");
   expect((await call("skills are read-only", "/api/_skills/fitness-coach", { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
 });
 
@@ -321,10 +321,19 @@ test("a coach keeps its memory as notes; each coach gets a link in the top bar, 
   const token = await me(), agent = await dots();
   // every coach is on the top bar the moment its skill exists, before it has written anything; its page says so
   const before = (await call("home before notes", "/", { token })).body as string;
-  expect(before).toContain('<nav aria-label="site"><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a class="external"');
+  expect(before).toContain('<nav aria-label="site"><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a href="/coaches/forecaster">forecaster</a><a class="external"');
   const empty = (await call("planner with no notes", "/coaches/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
   expect(empty).toContain("nothing remembered yet.");
+  // a coach with a skill links to it beside the arrow, and the skill renders as a page: the same file agents read
+  expect(empty).toContain('<a class="back" href="/" aria-label="back to senior intern">←</a><a href="/coaches/daily-planner/skill">skill</a>');
+  const skill = (await call("planner's skill page", "/coaches/daily-planner/skill", { token })).body as string;
+  expect(skill).toContain('<a class="back" href="/coaches/daily-planner" aria-label="back to daily planner">←</a>');
+  expect(skill).toContain("<h1>daily planner</h1>");
+  expect(skill).toContain("<h2>the bottleneck</h2>");
+  expect(skill).toContain("<strong>bets</strong> are the forecaster&#39;s");
+  expect((await call("no skill page for a coach without one", "/coaches/a-coach-with-no-skill/skill", { token })).status).toBe(404);
+  writeFileSync(join(artifacts, "page-skill.html"), skill);
   const note = (at: string, coach: string, text: string) => send(agent, "/api/notes", { at, coach, note: text });
   await note("2026-11-20T07:05-08:00", "fitness coach", "access: gym and pool, no bike.");
   await note("2026-11-27T18:42-08:00", "fitness coach", "shins sore after the long run. holding run volume, more calf and tibialis work.\nrecheck in a week.");
@@ -334,7 +343,7 @@ test("a coach keeps its memory as notes; each coach gets a link in the top bar, 
   expect((await send(agent, "/api/notes", { at: "2026-11-27T10:00-08:00", note: "who wrote this?" })).body.error).toStartWith('"coach" is required');
   // home: each coach in the top bar on the left, the same kind of link as uptime on the right
   const home = (await call("home with coaches", "/", { token })).body as string;
-  expect(home).toContain('<nav aria-label="site"><a href="/coaches/a-coach-with-no-skill">a coach with no skill</a><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>');
+  expect(home).toContain('<nav aria-label="site"><a href="/coaches/a-coach-with-no-skill">a coach with no skill</a><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a href="/coaches/forecaster">forecaster</a><a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>');
   expect(home).not.toContain('href="/notes"'); // the tab itself stays hidden
   // a coach's page: readable time on the left, the thought on the right, newest first, only that coach
   const page = (await call("fitness coach notes", "/coaches/fitness-coach", { token })).body as string;

@@ -30,3 +30,4 @@ skills you can use. when one applies, read it (`GET /api/_skills/<name>`) and fo
 
 - **daily-planner**: when he talks about what he lives for, plans or reviews a week or a day, asks what to do today, and for the morning and night check-ins.
 - **fitness-coach**: when training, health, sleep, soreness or how he feels comes up, and when he asks for a training plan.
+- **forecaster**: when anything uncertain about the future comes up, in his work, his life or the world; when a bet comes due; when a week closes.
