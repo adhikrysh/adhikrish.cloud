@@ -1,15 +1,14 @@
 // End to end: d1 migrations applied by cf, the worker running in workerd (cloudflare's runtime), tabs defined
 // from test/fixtures/tabs.json the way production is (PUT /api/_tabs), rows written through the api the way
 // the agent writes them, and every page read back. A fake cloudflare access signs the jwts.
-// Writes test/artifacts/e2e-report.json and the rendered pages, then opens every page in a browser at a phone's width and
-// a desktop's and fails if any layout breaks (test/layout.ts), with a screenshot of each in test/artifacts/layout/.
+// Writes test/artifacts/e2e-report.json and the rendered pages, then follows every link from home in an iphone and a desktop
+// browser and fails if a page breaks on either (test/layout.ts), with screenshots in test/artifacts/layout/.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { HISTORY, NOT_WORN, numbers, startFakeGarmin } from "./fake-garmin.ts";
-import { checkLayout } from "./layout.ts";
 
 const root = join(import.meta.dir, "..");
 const artifacts = join(import.meta.dir, "artifacts");
@@ -947,7 +946,8 @@ test("daily: every task a full ticket with its chain to a vision; today by block
   expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck, source");
 
   const titles = (html: string, sec: string) => [...(html.split(`<span class="pill">${sec}</span></h2>`)[1] ?? "").split('<h2 class="sec">')[0].matchAll(/<a class="t" href="[^"]+">([^<]+)<\/a>/g)].map((m) => m[1]);
-  const ticketOf = (html: string, id: number) => html.split(`href="/daily/${id}"`)[1].split("</article>")[0];
+  const ticketOf = (html: string, id: number) => html.split("<article").find((a) => a.includes(`href="/daily/${id}"`))!.split("</article>")[0];
+  const articleWith = (html: string, title: string) => html.split("<article").find((a) => a.includes(`>${title}</a>`))!.split("</article>")[0];
 
   // today: the switch, the arrows at both ends with the bottleneck written plainly between them, the backlog, then today by block
   const today = (await call("daily today", "/daily", { token })).body as string;
@@ -966,8 +966,8 @@ test("daily: every task a full ticket with its chain to a vision; today by block
   expect(p).toContain('<p class="ln"><em>done when</em>a new user signs in and out on staging</p>');
   expect(p).toContain('<p class="ln"><em>links</em><a href="https://example.com/pr/12" target="_blank" rel="noopener noreferrer">example.com/pr/12</a></p>'); // only real urls
   expect(p).toContain('<p class="ln result"><em>result</em>login works, logout left</p>');
-  expect(today.split(">groceries<")[1].split("</article>")[0]).toContain('<span class="links none">feeds nothing</span>');
-  expect(today.split(">chapter 3, exercises<")[1].split("</article>")[0]).toContain('href="/daily/week#finish-chapter-3">finish chapter 3</a></span>'); // a goal with no vision: the chain stops there
+  expect(articleWith(today, "groceries")).toContain('<span class="links none">feeds nothing</span>');
+  expect(articleWith(today, "chapter 3, exercises")).toContain('href="/daily/week#finish-chapter-3">finish chapter 3</a></span>'); // a goal with no vision: the chain stops there
   // any day: its own address, a way back to today, no backlog
   const before = (await call("daily earlier day", `/daily/${day(-3)}`, { token })).body as string;
   expect(before).toContain('<a href="/daily">back to today</a>');
@@ -1113,7 +1113,10 @@ test("today is where you are, not in utc: a session minutes ago, in a place whos
   }
 });
 
-// last, so every page above has been written: one layout for every screen means none of them breaks on either
-test("every page fits a phone and a desktop: nothing scrolls sideways, sits past the edge, or spills out of its box", async () => {
-  expect(await checkLayout(artifacts)).toEqual([]);
-}, 120_000);
+// last, so every tab above has its rows: every page, found by following links from home, on an iphone and a desktop
+test("every page loads, fits and draws on a phone and a desktop: nothing fails to load or scrolls sideways, every chart and graph shows", async () => {
+  const crawl = Bun.spawn(["node", join(import.meta.dir, "crawl.ts"), `http://localhost:${port}`, await me(), artifacts], { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(crawl.stdout).text(), new Response(crawl.stderr).text(), crawl.exited]);
+  if (code !== 0) throw new Error(`the crawl crashed:\n${err}`);
+  expect(JSON.parse(out)).toEqual([]);
+}, 300_000);

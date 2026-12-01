@@ -5,7 +5,7 @@ what adhi lives for, what this stretch must move, and what he does each day: one
 - `title`, `level`: `life` (what he lives for), `week` (what a stretch must move), `day` (a task).
 - `start`, `end`: a day task's `date` (or, to place it on his calendar, a `datetime` with its time); a week item's first and last `date`; a life item may have none. the week items covering a date set that week's span, so a week starts whenever one is started.
 - `block`: when in the day a task happens: `morning`, `afternoon`, `evening`, `night`. days are planned in blocks, not to the minute.
-- `serves`: the exact title of the item it feeds: a day task feeds a week item; a week item feeds a vision, or the week's bottleneck when it attacks it. link whenever doing it moves that item, however indirectly; leave it empty only when it can't reach any goal: it feeds nothing.
+- `serves`: the exact title of the item it feeds: a day task feeds a week item; a week item feeds a vision, or the week's bottleneck when it attacks it. link only when doing it plainly moves that item, a connection seen from the two titles alone; never force a fit. with no plain connection, leave it empty: it feeds nothing.
 - `status`: `open`, `done`, `partly`, `dropped`. `result`: what actually happened, in his words or from the data.
 - `description`: what to do, in plain words. a line written `[ ] ...` is a checklist item and `[x] ...` a done one; tick them as the work goes.
 - `done_when`: what makes it done, checkable by anyone: the acceptance criterion.

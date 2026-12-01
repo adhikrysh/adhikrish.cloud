@@ -70,7 +70,7 @@ const dark=()=>cy.batch(()=>cy.elements().removeClass("faded near"));
 const pick=node=>{held=node;light(node);const n=byId.get(node.id());
 const fields=Object.entries(n.data).map(([k,v])=>"<dt>"+esc(k.replaceAll("_"," "))+"</dt><dd>"+value(v)+"</dd>").join("");
 const linked=node.neighborhood("node").map(m=>'<a data-id="'+esc(m.id())+'">'+esc(m.data("label"))+"</a>").join("");
-info.innerHTML='<h3><a href="/'+esc(n.tab)+"/"+n.row+'">'+esc(n.label)+'</a><span class="pill">'+esc(label[n.tab])+"</span></h3>"+(fields?"<dl class=\"pairs\">"+fields+"</dl>":"")+(linked?'<p class="linked"><span>linked</span>'+linked+"</p>":"");
+info.innerHTML='<h3><a href="/'+esc(n.tab)+"/"+n.row+'">'+esc(n.label)+'</a><span class="pill">'+esc(label[n.tab])+"</span></h3>"+(fields?'<dl class="pairs">'+fields+"</dl>":"")+(linked?'<p class="linked"><span>linked</span>'+linked+"</p>":"");
 info.hidden=false;};
 cy.on("mouseover","node",e=>{if(!held)light(e.target);});
 cy.on("mouseout","node",()=>{if(!held)dark();});

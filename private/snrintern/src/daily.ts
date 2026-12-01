@@ -105,9 +105,10 @@ function context(row: db.Row): string {
     line("why", row.why), line("result", row.result, " result"),
   ].join("");
 }
-/** one ticket: what's on the left (its block, its day, or why it's here), its title, links and context, and anything after */
+/** one ticket: a small first line with its block, day or why it's here on the left and what it feeds on the right, then its
+ * title, its context, and anything after */
 const ticket = (c: Ctx, row: db.Row, left: string, after = "") =>
-  `<article class="ticket${row.bottleneck === "yes" ? " bn" : ""}" id="${anchor(title(c, row))}"><div class="when">${left}</div><div class="body"><div class="top">${dot(row.status)}<a class="t" href="/${c.tab.slug}/${row.id}">${escape(title(c, row))}</a>${links(c, row)}</div>${context(row)}${after}</div></article>`;
+  `<article class="ticket${row.bottleneck === "yes" ? " bn" : ""}" id="${anchor(title(c, row))}"><div class="head"><div class="when">${left}</div>${links(c, row)}</div><div class="body"><div class="top">${dot(row.status)}<a class="t" href="/${c.tab.slug}/${row.id}">${escape(title(c, row))}</a></div>${context(row)}${after}</div></article>`;
 const blockCol = (row: db.Row) => {
   const from = clockOf(row.start), to = clockOf(row.end);
   return `<span class="big">${escape(row.block ?? "")}</span>${from ? `<span class="small">${from}${to ? ` to ${to}` : ""}</span>` : ""}`;
@@ -209,28 +210,27 @@ export const DAILY_CSS = `
   .bottleneck span { font-size: var(--fs-tiny); color: var(--faint); }
   .back-now { margin-top: 6px; font-size: var(--fs-tiny); } .back-now a { color: var(--faint); }
   .sec { margin: 30px 0 4px; }
-  /* one layout at every width: an item's block and time (or why it's here) on a line above it, then its dot and title, its
-     links under the title, and everything else under those. nothing sits beside the title that could squeeze it */
+  /* one layout at every width: a small first line, its block and time (or why it's here) on the left and what it feeds at the
+     top right, faint and tiny, then its dot and title, and everything else under those. nothing sits beside the title */
   .ticket { display: grid; gap: 4px; padding: 12px 0; margin: 0; border-bottom: 1px solid var(--line); }
+  .ticket .head { display: flex; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+  .ticket .head:has(> .when:empty):not(:has(> .links)) { display: none; }
   .ticket .when { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
-  .ticket .when:empty { display: none; }
   .ticket .when .big { color: var(--text); font-size: var(--fs-small); }
   .ticket .when .small { font-size: var(--fs-tiny); color: var(--faint); font-variant-numeric: tabular-nums; }
   .late { font-size: var(--fs-tiny); color: var(--bad); }
   .ticket .body { display: grid; gap: 5px; min-width: 0; }
-  .ticket .top { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 2px 10px; align-items: center; }
-  .ticket .top .links { grid-column: 2; }
+  .ticket .top { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 10px; align-items: center; }
   .ticket .top a.t { color: var(--text); }
   .ticket.bn .top a.t { color: var(--bright); }
   .dot { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted); }
   .dot.done { background: var(--good); box-shadow: none; }
   .dot.partly { background: linear-gradient(90deg, var(--muted) 50%, transparent 50%); }
   .dot.dropped { box-shadow: inset 0 0 0 1.5px var(--bad); }
-  .links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: var(--fs-tiny); }
+  .links { margin-left: auto; min-width: 0; max-width: 60%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 6px; font-size: var(--fs-tiny); line-height: 1.4; text-align: right; color: var(--faint); }
   .links i { font-style: normal; color: var(--ghost); }
-  .links.none { color: var(--faint); }
-  .lk { color: var(--muted); }
-  .lk.hot { color: var(--text); }
+  .lk { color: var(--faint); overflow-wrap: anywhere; }
+  .lk.hot { color: var(--muted); }
   .desc { margin-left: 23px; font-size: var(--fs-small); color: var(--text); }
   .check { list-style: none; margin-left: 23px; display: grid; gap: 2px; font-size: var(--fs-small); color: var(--muted); }
   .check li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; align-items: baseline; }
