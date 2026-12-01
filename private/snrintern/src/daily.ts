@@ -227,7 +227,7 @@ export const DAILY_CSS = `
   .dot.done { background: var(--good); box-shadow: none; }
   .dot.partly { background: linear-gradient(90deg, var(--muted) 50%, transparent 50%); }
   .dot.dropped { box-shadow: inset 0 0 0 1.5px var(--bad); }
-  .links { margin-left: auto; min-width: 0; max-width: 60%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 6px; font-size: var(--fs-tiny); line-height: 1.4; text-align: right; color: var(--faint); }
+  .links { margin-left: auto; min-width: 0; max-width: 60%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 5px; font-size: var(--fs-micro); line-height: 1.4; text-align: right; color: var(--faint); }
   .links i { font-style: normal; color: var(--ghost); }
   .lk { color: var(--faint); overflow-wrap: anywhere; }
   .lk.hot { color: var(--muted); }
