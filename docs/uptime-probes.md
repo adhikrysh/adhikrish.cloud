@@ -136,6 +136,21 @@ fetch handler, /_probe (near singapore)
 
 the thinkpad isn't on cloudflare, so the only road is the public one through access and the tunnel. that's also the road real users take, so it's the right thing to measure. see [`access.md`](access.md).
 
+### 4. a job that reports in: heartbeats
+
+some things worth watching have nothing to probe: a job that runs once a day on the thinkpad, like the meeting backup (`private/infra/scripts/wispr-meetings.ts`), and no open port. so the road runs the other way. the job reports when it finishes, and the timer notices when the reports stop.
+
+```text
+job on the thinkpad finishes
+    -> POST https://uptime.adhikrish.cloud/_heartbeat/<name>, with HEARTBEAT_KEY
+    -> fetch handler: right key, known name -> heartbeats row: when it reported
+timer, every 5 minutes
+    -> reads heartbeats: is the last report newer than the service's `heartbeat` hours?
+    -> one probe row like any other: up, or "no report in 30h" / "never reported"
+```
+
+a service in `services.json` with `"heartbeat": <hours>` is never probed: its `url` is only the link on the page. pick the hours as the job's interval plus slack (a daily job gets 36), so one late run isn't an outage but a missed one is. a job that crashes, a box that's off, a lost sign-in and an env file that was never written all look the same here: the reports stop and the row turns red. that's the point: the job doesn't have to know how it failed.
+
 ### how a failure is told apart
 
 the probe never follows redirects, and it gives up after 5 seconds. so what comes back says where the road broke:
@@ -163,6 +178,7 @@ it used to probe every service on every visit. that's fine for a private page, b
 
 - **the uptime worker's `/_probe`** runs only if the request carries the header `x-probe-key` with the prober's secret. that secret lives in cloudflare's secret storage and never reaches a browser, and only the timer sends it. from outside, `/_probe` returns 404.
 - **senior intern's `/_health`** sits behind access like every other path: only your google login, the agent's token and the prober's token get through. it needs no login of its own after that, and all it can do is answer "1". the prober's token can't read data: senior intern only accepts the agent's token for that.
+- **`/_heartbeat/<name>`** is a POST that needs `authorization: Bearer <HEARTBEAT_KEY>` and a name that `services.json` marks as a heartbeat; anything else gets 404. the key is compared in constant time. the most a stolen key can do is mark a job as having run when it hasn't, which hides one failure until the key is rotated.
 - **the prober's token** goes only to private services, where access checks it. the public site gets no token.
 
 ## the dead ends, and what they taught

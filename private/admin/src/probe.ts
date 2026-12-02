@@ -2,7 +2,9 @@
 // continues through the tunnel to the thinkpad; a `cloudflare` service is a worker that answers at the edge.
 import services from "../../../services.json";
 
-export type Service = { name: string; url: string; health?: string; cloudflare?: boolean; about?: string };
+// `heartbeat`: a job that reports when it finishes (POST /_heartbeat/<name>) instead of being probed; it's up while its
+// last report is newer than this many hours.
+export type Service = { name: string; url: string; health?: string; cloudflare?: boolean; heartbeat?: number; about?: string };
 export type ProbeResult = { service: string; at: number; up: boolean; status: number | null; ms: number | null; error: string | null };
 
 export const publicSites: Service[] = services.public;

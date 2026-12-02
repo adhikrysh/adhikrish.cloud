@@ -1,0 +1,12 @@
+# Runs wispr-meetings.service once a day. Wispr keeps 30 days of meetings, so a daily run leaves a month of slack.
+# Persistent: a run missed while the box was off happens as soon as it's back.
+[Unit]
+Description=Daily Wispr Flow meetings into the vault
+
+[Timer]
+OnCalendar=*-*-* 06:00 America/Los_Angeles
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

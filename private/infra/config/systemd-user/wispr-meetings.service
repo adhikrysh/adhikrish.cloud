@@ -1,0 +1,22 @@
+# Copies wispr flow meetings into the obsidian vault (scripts/wispr-meetings.ts). Started daily by wispr-meetings.timer.
+# Install: copy scripts/wispr-meetings.ts to ~/ (like the other scripts), these two files to ~/.config/systemd/user/, then `systemctl --user daemon-reload && systemctl --user enable --now wispr-meetings.timer`.
+# Sign in once first: `node ~/wispr-meetings.ts login`.
+# Logs: `journalctl --user -u wispr-meetings`.
+[Unit]
+Description=Wispr Flow meetings into the vault
+# the vault is on the rclone mount
+Requires=second-brain-drive.service
+After=second-brain-drive.service network-online.target
+# a failed run (wispr or the network down for a moment) tries again every 15 minutes, at most 4 times in 6 hours
+StartLimitIntervalSec=6h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+# HEARTBEAT_URL and HEARTBEAT_KEY, so uptime knows the run finished. Never in git. Without it the run still saves meetings,
+# uptime just never hears, so its row turns red: a missing file is visible, not silent.
+EnvironmentFile=-%h/.config/wispr-meetings.env
+ExecStart=/usr/bin/node %h/wispr-meetings.ts
+TimeoutStartSec=15min
+Restart=on-failure
+RestartSec=15min

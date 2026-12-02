@@ -10,6 +10,8 @@ browser / agent
   -> one docker network per app
        immich · filebrowser · backrest · beszel · adguard
 
+daily
+  06:00 pacific  wispr flow meetings -> vault, heartbeat to uptime
 nightly (utc)
   01:30  config bundle (pg_dumpall, root-only configs via docker exec, sqlite online backup)
   02:00  restic via backrest -> backblaze b2, encrypted
@@ -23,6 +25,7 @@ nightly (utc)
 | [`scripts/apply-tcp-tuning.sh`](scripts/apply-tcp-tuning.sh) | installs [`config/sysctl/99-network-latency.conf`](config/sysctl/99-network-latency.conf) |
 | [`config/nginx/custom-http.conf`](config/nginx/custom-http.conf) | gzip for nginx proxy manager |
 | [`config/systemd-user/second-brain-drive.service`](config/systemd-user/second-brain-drive.service) | rclone mount of the obsidian vaults on google drive |
+| [`scripts/wispr-meetings.ts`](scripts/wispr-meetings.ts) + [`config/systemd-user/wispr-meetings.timer`](config/systemd-user/wispr-meetings.timer) | daily at 06:00 pacific: every wispr flow meeting (summary, typed notes, full transcript) into the vault's `meeting-notes/`, then a heartbeat to uptime. wispr keeps only 30 days, so this is the only lasting copy. install steps are in [`wispr-meetings.service`](config/systemd-user/wispr-meetings.service); if wispr's sign-in lapses, the uptime row turns red: run `node ~/wispr-meetings.ts login` on the box |
 | [`docs/add-a-service.md`](../../docs/add-a-service.md) | the runbook for adding an app behind the tunnel |
 | [`docs/latency.md`](../../docs/latency.md) | measuring each request phase before tuning anything |
 

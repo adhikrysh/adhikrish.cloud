@@ -31,6 +31,8 @@ export default defineConfig({
       // An access service token, so probes get through access to each service.
       ACCESS_CLIENT_ID: bindings.secret(),
       ACCESS_CLIENT_SECRET: bindings.secret(),
+      // What a job on the thinkpad sends to POST /_heartbeat/<name> (1password: uptime-heartbeat).
+      HEARTBEAT_KEY: bindings.secret(),
     },
   },
 });

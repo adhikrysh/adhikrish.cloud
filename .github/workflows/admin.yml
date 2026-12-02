@@ -30,6 +30,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: op://adhikrish.cloud-ci/cloudflare-deploy/credential
           ACCESS_CLIENT_ID: op://adhikrish.cloud-ci/access-uptime-prober/client-id
           ACCESS_CLIENT_SECRET: op://adhikrish.cloud-ci/access-uptime-prober/client-secret
+          HEARTBEAT_KEY: op://adhikrish.cloud-ci/uptime-heartbeat/credential
       # Retry only the deploy: a network blip should not need a human. Checks above are deterministic, so they never retry.
       # Safe to repeat: the upload is the same files and applied d1 migrations are skipped.
       - name: deploy (up to 3 tries, 15s then 30s apart)
