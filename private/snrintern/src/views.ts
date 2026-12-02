@@ -35,7 +35,7 @@ export const VIEW_CSS = `
   .countdown small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
   .countdown small.bad { color: var(--bad); }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-  .card { aspect-ratio: 2 / 3; border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; text-decoration: none; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; text-decoration: none; }
   .card:hover { background: var(--surface); }
   .card.first { border-color: var(--text); }
   .card b { font-weight: 450; line-height: 1.25; display: block; color: var(--text); }
