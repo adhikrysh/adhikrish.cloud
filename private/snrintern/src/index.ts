@@ -13,7 +13,7 @@ import * as db from "./db.ts";
 import { CHARTS_PATH, chartsAsset } from "./charts.ts";
 import { GRAPH_PATH, graphAsset } from "./graph.ts";
 import { sync } from "./garmin.ts";
-import { dailyRoute } from "./daily.ts";
+import { DAY_PATH, dayAsset, dailyRoute } from "./daily.ts";
 import { agentsPage, coachPage, dailyPage, exercisePage, homePage, metricHistoryPage, rowPage, skillPage, tabPage } from "./page.ts";
 
 type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string };
@@ -47,9 +47,15 @@ export default {
       return Response.json({ error: "this service token may only call /_health" }, { status: 403 });
     }
 
+    // You are signed in by cookie, and the daily page writes. A browser names the site a write came from; refuse any but this
+    // one, or a page elsewhere could write as you. Agents and scripts aren't browsers and send no origin.
+    const origin = request.headers.get("origin");
+    if (request.method !== "GET" && origin !== null && origin !== url.origin) return Response.json({ error: "writes from another site are refused" }, { status: 403 });
+
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return handleApi(request, env.DB, who.who, env.BIRTHDAY);
     if (url.pathname === CHARTS_PATH) return chartsAsset(); // the chart library, cached forever (its version is in the path)
     if (url.pathname === GRAPH_PATH) return graphAsset(); // the graph library, the same way
+    if (url.pathname === DAY_PATH) return dayAsset(); // the daily page's own code, the same way
     if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
 
     const [, slug, id, name] = url.pathname.split("/");
@@ -63,7 +69,7 @@ export default {
     if (!tab) return html("not found", 404);
     if (tab.views?.some((v) => v.kind === "horizons")) {
       // day, week and visions pages; a number is still a row's own page
-      const route = dailyRoute(id, name);
+      const route = dailyRoute(id, name, url.searchParams);
       if (route) return html(await dailyPage(design, env.DB, tab, route, env.BIRTHDAY));
     }
     if (!id) return html(await tabPage(design, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1)));

@@ -1,48 +1,34 @@
-// The daily tab: one item shape at three levels (life, week, day), shown as three pages behind one switch (daily, weekly,
-// visions). Every item is a full ticket with nothing to open: what it is, its context in short lines, and top right the
-// chain it feeds, [weekly goal] › [vision], so a day traces to a life on the line itself.
-//   /daily                  today: the bottleneck under the date, the backlog, then today's tasks by block
-//   /daily/<yyyy-mm-dd>     any day, the same without the backlog
-//   /daily/week             the week around today: its goals, each with the days that worked on it
-//   /daily/week/<date>      the week around a date
+// The daily tab: one item shape at three levels (life, week, day), shown as three pages behind one switch (daily, weekly, visions).
+//   /daily                  today: the bottleneck under the date, then the board (with what was carried) beside the day by the hour
+//   /daily/<yyyy-mm-dd>     any day, the same
+//   ...?calendar=week|month the calendar on its own, around that day; &from=<date> is the day it goes back to
+//   /daily/week[/<date>]    the week around today or a date: its goals, each with the days that worked on it
 //   /daily/visions          the life items, as written
-// Days are planned in blocks (morning, afternoon, evening, night), not to the minute; a clock time, when the agent sets
-// one to put the block on the calendar, shows small under the block. A tab opts in with the `horizons` view, which needs
-// the fields below. The agent decides everything (when a week starts, what the bottleneck is); this file only shows it:
+// The day page is adhi's to change: this file sends it as data (dayModel) and src/day draws and edits it in the browser, through
+// the same api the agents use. The weekly page and visions are read-only html from here. A tab opts in with the `horizons` view,
+// which needs the fields below. What the agent decides, this file only shows:
 //   week       the week items covering a date set its span, so a week starts whenever one is started (else monday)
-//   bottleneck the week item marked bottleneck: yes; beside the date on both pages, first among the goals
-//   carried    an item still open after its day (or its week's end): shown on today and this week until it's closed
-// Meetings (source: calendar) are kept for the record but not drawn: the calendar shows them.
+//   bottleneck the week item marked bottleneck: yes; under the date on both pages, first among the goals
+//   carried    an item still open, or in progress, after its day (or its week's end): shown on today and this week until it's closed
 import { escape } from "../../../design/html.ts";
 import type * as db from "./db.ts";
+import { at, BLOCKS, dateOf, dayMonth, isCarried, isMeeting, isOpen, monday, monthOf, nice, shift, weekday, type DayModel, type Goal, type Task } from "./day/model.ts";
+import dayCss from "./day/day.css?raw";
 import type { Tab } from "./schema.ts";
+import { code, path } from "virtual:day";
 
 export const HORIZON_FIELDS = ["level", "start", "end", "block", "status", "serves", "result", "bottleneck", "source"] as const;
-export type Route = { kind: "day" | "week"; date?: string } | { kind: "visions" }; // no date: today
-const BLOCKS = ["morning", "afternoon", "evening", "night"];
+export type Route = { kind: "day"; date?: string; calendar?: "week" | "month"; from?: string } | { kind: "week"; date?: string } | { kind: "visions" }; // no date: today
+/** The day page's browser code (src/day), its path named after its contents, so browsers may keep it forever. */
+export const DAY_PATH = path;
+export const dayAsset = () => new Response(code, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" } });
 
-const DAY = 86_400_000;
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-const at = (d: string) => Date.parse(`${d}T00:00:00Z`);
-const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
-const shift = (d: string, n: number) => isoDay(at(d) + n * DAY);
-const monday = (d: string) => shift(d, -((new Date(at(d)).getUTCDay() + 6) % 7));
-const nice = (d: string) => { const x = new Date(at(d)); return `${DAYS[x.getUTCDay()]} ${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]}`; };
-const weekday = (d: string) => DAYS[new Date(at(d)).getUTCDay()];
-const span = (a: string, b: string) => {
-  const x = new Date(at(a)), y = new Date(at(b));
-  return `${x.getUTCDate()}${x.getUTCMonth() === y.getUTCMonth() ? "" : ` ${MONTHS[x.getUTCMonth()]}`} to ${y.getUTCDate()} ${MONTHS[y.getUTCMonth()]}`;
-};
-/** an item's day: the date part of its start */
-const dateOf = (row: db.Row) => String(row.start ?? "").slice(0, 10);
-const clockOf = (v: unknown) => (String(v ?? "").includes("T") ? String(v).slice(11, 16) : "");
+const span = (a: string, b: string) => `${a.slice(0, 7) === b.slice(0, 7) ? Number(a.slice(8)) : dayMonth(a)} to ${dayMonth(b)}`;
 const anchor = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 type Ctx = { tab: Tab; rows: db.Row[]; today: string };
 const title = (c: Ctx, row: db.Row) => String(row[c.tab.title] ?? "untitled");
 const level = (c: Ctx, l: string) => c.rows.filter((r) => r.level === l);
-const isMeeting = (row: db.Row) => row.source === "calendar";
 const byTitle = (c: Ctx, t: unknown) => c.rows.find((r) => title(c, r) === t);
 
 /** The week around a date: the week items covering it set the span; with none, monday to sunday. */
@@ -62,9 +48,9 @@ function chain(c: Ctx, row: db.Row): db.Row[] {
   for (let at = byTitle(c, row.serves); at && !out.includes(at) && out.length < 4; at = byTitle(c, at.serves)) out.push(at);
   return out;
 }
-const dayBlock = (r: db.Row) => { const i = BLOCKS.indexOf(String(r.block ?? "")); return i < 0 ? BLOCKS.length : i; };
+const dayBlock = (r: db.Row) => { const i = BLOCKS.findIndex(([name]) => name === r.block); return i < 0 ? BLOCKS.length : i; };
 
-const dot = (status: unknown) => `<span class="dot ${escape(status ?? "open")}" title="${escape(status ?? "open")}"></span>`;
+const dot = (status: unknown) => `<span class="dot ${escape(String(status ?? "open").replace(" ", "-"))}" title="${escape(status ?? "open")}"></span>`;
 const weekHref = (c: Ctx, date: string) => (weekAround(c, date).start === weekAround(c, c.today).start ? `/${c.tab.slug}/week` : `/${c.tab.slug}/week/${date}`);
 
 /** top right of a ticket: the weekly goal it feeds (outlined when it is or attacks the bottleneck), then the vision. the word
@@ -109,34 +95,39 @@ function context(row: db.Row): string {
  * title, its context, and anything after */
 const ticket = (c: Ctx, row: db.Row, left: string, after = "") =>
   `<article class="ticket${row.bottleneck === "yes" ? " bn" : ""}" id="${anchor(title(c, row))}"><div class="head"><div class="when">${left}</div>${links(c, row)}</div><div class="body"><div class="top">${dot(row.status)}<a class="t" href="/${c.tab.slug}/${row.id}">${escape(title(c, row))}</a></div>${context(row)}${after}</div></article>`;
-const blockCol = (row: db.Row) => {
-  const from = clockOf(row.start), to = clockOf(row.end);
-  return `<span class="big">${escape(row.block ?? "")}</span>${from ? `<span class="small">${from}${to ? ` to ${to}` : ""}</span>` : ""}`;
-};
 
 /** the switch and the top line every page shares: ‹ where you are ›, and the bottleneck under it */
-function header(c: Ctx, on: Route["kind"], step?: { prev: string; next: string; label: string; back?: [string, string] }, bn?: { row: db.Row; href: string }): string {
+function header(c: Ctx, on: Route["kind"], step?: { prev: string; next: string; label: string; links: [string, string][] }, bn?: { row: db.Row; href: string }): string {
   const base = `/${c.tab.slug}`;
   const sw = `<nav class="horizons">${([["daily", "day", base], ["weekly", "week", `${base}/week`], ["visions", "visions", `${base}/visions`]] as const)
     .map(([label, k, href]) => `<a class="${k === on ? "on" : ""}" href="${href}"${k === on ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
   if (!step) return sw;
-  // ‹ and › at the two ends of the line, where you are between them, and the bottleneck as plain text on the line under it
-  return `${sw}<div class="topline"><a class="arrow" href="${step.prev}" aria-label="earlier">‹</a><b class="here">${escape(step.label)}</b>`
-    + (bn ? `<a class="bottleneck" href="${bn.href}"><span>bottleneck</span> ${escape(title(c, bn.row))}</a>` : "<span></span>") + `<a class="arrow" href="${step.next}" aria-label="later">›</a></div>`
-    + (step.back ? `<p class="back-now"><a href="${step.back[1]}">${escape(step.back[0])}</a></p>` : "");
+  // ‹ and › at the two ends of the line; between them where you are, the bottleneck and the ways on, all centred
+  return `${sw}<div class="topline"><a class="arrow" href="${step.prev}" aria-label="earlier">‹</a><div><b class="here">${escape(step.label)}</b>`
+    + (bn ? `<a class="bottleneck" href="${bn.href}"><span>bottleneck</span> ${escape(title(c, bn.row))}</a>` : "")
+    + (step.links.length ? `<p class="acts">${step.links.map(([label, href]) => `<a href="${href}">${escape(label)}</a>`).join("")}</p>` : "")
+    + `</div><a class="arrow" href="${step.next}" aria-label="later">›</a></div>`;
 }
 const section = (label: string, body: string) => `<h2 class="sec"><span class="pill">${escape(label)}</span></h2>${body}`;
 
-function dayBody(c: Ctx, date: string): string {
-  const base = `/${c.tab.slug}`, isToday = date === c.today;
-  const bn = bottleneckOf(weekAround(c, date).items);
-  const items = level(c, "day").filter((r) => dateOf(r) === date && !isMeeting(r))
-    .sort((a, b) => dayBlock(a) - dayBlock(b) || (clockOf(a.start) && clockOf(b.start) ? clockOf(a.start).localeCompare(clockOf(b.start)) : 0) || a.id - b.id);
-  const backlog = isToday ? level(c, "day").filter((r) => !isMeeting(r) && r.status === "open" && dateOf(r) && dateOf(r) < date) : [];
-  return header(c, "day", { prev: `${base}/${shift(date, -1)}`, next: `${base}/${shift(date, 1)}`, label: isToday ? "today" : nice(date), back: isToday ? undefined : ["back to today", base] },
-    bn ? { row: bn, href: `${weekHref(c, date)}#${anchor(title(c, bn))}` } : undefined)
-    + (backlog.length ? section("backlog", backlog.map((r) => ticket(c, r, `<span class="late">from ${escape(weekday(dateOf(r)))}</span>`)).join("")) : "")
-    + section(isToday ? "today" : "the day", items.map((r) => ticket(c, r, blockCol(r))).join("") || `<p class="empty">nothing planned.</p>`);
+/** what the day page is drawn from: the items of every week its month touches, whatever is carried, and the goals to feed */
+function dayModel(c: Ctx, route: Extract<Route, { kind: "day" }>): DayModel {
+  const date = route.date ?? c.today, { first, last } = monthOf(date), now = weekAround(c, date).items;
+  const tasks = level(c, "day").filter((r) => (dateOf(r) >= first && dateOf(r) <= last) || isCarried(r, c.today)) as unknown as Task[];
+  const fed = new Set(tasks.map((t) => t.serves)), goals = new Map<string, Goal>();
+  for (const g of level(c, "week")) if (now.includes(g) || fed.has(title(c, g))) {
+    const up = chain(c, g), was = goals.get(title(c, g)); // a goal's title can come back in another week
+    goals.set(title(c, g), { title: title(c, g), vision: up.filter((x) => x.level === "life").map((x) => title(c, x))[0], now: now.includes(g) || !!was?.now });
+  }
+  return { slug: c.tab.slug, date, today: c.today, calendar: route.calendar, from: route.from, tasks, goals: [...goals.values()] };
+}
+/** the day page: the top line from here, everything under it drawn in the browser from the model (src/day) */
+function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>): string {
+  const base = `/${c.tab.slug}`, date = route.date ?? c.today, isToday = date === c.today, bn = bottleneckOf(weekAround(c, date).items);
+  const data = JSON.stringify(dayModel(c, route)).replaceAll("<", "\\u003c"); // a "</script>" written in a task can't end this one
+  return `${route.calendar ? "" : `<div id="day-search"></div>${header(c, "day", { prev: `${base}/${shift(date, -1)}`, next: `${base}/${shift(date, 1)}`, label: isToday ? "today" : nice(date),
+    links: [["calendar", `${base}/${date}?calendar=week&amp;from=${date}`], ...(isToday ? [] : [["today", base] as [string, string]])] },
+    bn ? { row: bn, href: `${weekHref(c, date)}#${anchor(title(c, bn))}` } : undefined)}`}<div id="day"></div><script type="application/json" id="day-data">${data}</script><script src="${DAY_PATH}"></script>`;
 }
 
 function weekBody(c: Ctx, date: string): string {
@@ -145,7 +136,7 @@ function weekBody(c: Ctx, date: string): string {
   const label = `${isNow ? "this week" : wasLast ? "last week" : "week"}: ${span(week.start, week.end)}`;
   const days = level(c, "day").filter((r) => !isMeeting(r) && dateOf(r) >= week.start && dateOf(r) <= week.end)
     .sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || dayBlock(a) - dayBlock(b));
-  const carried = isNow ? level(c, "week").filter((w) => w.status === "open" && dateOf(w) && weekEnd(w) < week.start) : [];
+  const carried = isNow ? level(c, "week").filter((w) => isOpen(w) && dateOf(w) && weekEnd(w) < week.start) : [];
   const attacks = bn ? week.items.filter((w) => w !== bn && w.serves === title(c, bn)) : [];
   const goals = [...(bn ? [bn] : []), ...attacks, ...week.items.filter((w) => w !== bn && !attacks.includes(w))];
   const fed = (g: db.Row) => {
@@ -153,7 +144,7 @@ function weekBody(c: Ctx, date: string): string {
     return mine.length ? `<ul class="fed">${mine.map((r) => `<li>${dot(r.status)}<a href="${base}/${dateOf(r)}">${escape(weekday(dateOf(r)))}</a><span>${escape(title(c, r))}</span>${r.result ? `<small>${escape(r.result)}</small>` : ""}</li>`).join("")}</ul>` : "";
   };
   const left = (g: db.Row) => (carried.includes(g) ? `<span class="late">carried</span>` : "");
-  return header(c, "week", { prev: `${base}/week/${shift(week.start, -1)}`, next: `${base}/week/${shift(week.end, 1)}`, label, back: isNow ? undefined : ["back to this week", `${base}/week`] },
+  return header(c, "week", { prev: `${base}/week/${shift(week.start, -1)}`, next: `${base}/week/${shift(week.end, 1)}`, label, links: isNow ? [] : [["back to this week", `${base}/week`]] },
     bn ? { row: bn, href: `#${anchor(title(c, bn))}` } : undefined)
     + (carried.length ? section("carried", carried.map((g) => ticket(c, g, left(g), fed(g))).join("")) : "")
     + section("goals", goals.map((g) => ticket(c, g, left(g), fed(g))).join("") || `<p class="empty">nothing planned.</p>`);
@@ -166,7 +157,7 @@ function visionsBody(c: Ctx): string {
 
 export function dailyBody(tab: Tab, rows: db.Row[], today: string, route: Route): string {
   const c = { tab, rows, today };
-  return route.kind === "visions" ? visionsBody(c) : route.kind === "week" ? weekBody(c, route.date ?? today) : dayBody(c, route.date ?? today);
+  return route.kind === "visions" ? visionsBody(c) : route.kind === "week" ? weekBody(c, route.date ?? today) : dayBody(c, route);
 }
 
 /** The same as numbers, for GET /api/<tab>/_views: the visions, today's tasks, the week and its bottleneck, and what's carried. */
@@ -179,16 +170,16 @@ export function dailyData(tab: Tab, rows: db.Row[], today: string): Record<strin
     week: { start: week.start, end: week.end, items: week.items.map(brief) },
     bottleneck: bn ? { ...brief(bn), why: bn.why ?? null } : null,
     today_items: level(c, "day").filter((r) => dateOf(r) === today).map((r) => ({ ...brief(r), block: r.block ?? null, done_when: r.done_when ?? null, end: r.end ?? null, source: r.source ?? null })),
-    carried: [...level(c, "day").filter((r) => !isMeeting(r) && r.status === "open" && dateOf(r) && dateOf(r) < today),
-      ...level(c, "week").filter((w) => w.status === "open" && dateOf(w) && weekEnd(w) < week.start)].map(brief),
+    carried: [...level(c, "day").filter((r) => isCarried(r, today)),
+      ...level(c, "week").filter((w) => isOpen(w) && dateOf(w) && weekEnd(w) < week.start)].map(brief),
   };
 }
 
 /** /<tab>, /<tab>/<date>, /<tab>/week[/<date>], /<tab>/visions; anything else (a row's id) is not a horizons page */
-export function dailyRoute(id: string | undefined, name: string | undefined): Route | null {
-  const DATE = /^\d{4}-\d{2}-\d{2}$/;
-  if (!id) return { kind: "day" };
-  if (DATE.test(id) && !name && !Number.isNaN(at(id))) return { kind: "day", date: id };
+export function dailyRoute(id: string | undefined, name: string | undefined, query: URLSearchParams): Route | null {
+  const DATE = /^\d{4}-\d{2}-\d{2}$/, calendar = (["week", "month"] as const).find((c) => c === query.get("calendar")), from = query.get("from") ?? "";
+  if (!id) return { kind: "day", calendar };
+  if (DATE.test(id) && !name && !Number.isNaN(at(id))) return { kind: "day", date: id, calendar, from: DATE.test(from) ? from : undefined };
   if (id === "week" && (!name || (DATE.test(name) && !Number.isNaN(at(name))))) return { kind: "week", date: name };
   if (id === "visions" && !name) return { kind: "visions" };
   return null;
@@ -198,17 +189,14 @@ export const DAILY_CSS = `
   .horizons { display: flex; gap: 6px; margin-top: 20px; }
   .horizons a { text-decoration: none; padding: 2px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-small); }
   .horizons a.on { background: var(--text); color: var(--bg); box-shadow: none; }
-  /* one layout at every width: ‹ where you are › on the first line, the bottleneck under where you are. the title wraps
-     instead of pushing the arrows off the screen */
-  .topline { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; gap: 4px 16px; margin-top: 22px; }
-  .topline .arrow { text-decoration: none; color: var(--muted); font-size: var(--fs-title); line-height: 1; }
-  .topline .arrow:last-child { grid-column: 3; grid-row: 1; text-align: right; }
-  .topline > :nth-child(3) { grid-column: 2; grid-row: 2; }
-  .topline > span:empty { display: none; }
-  .topline .here { font-weight: 450; font-size: var(--fs-title); color: var(--bright); line-height: 1.3; }
+  /* one layout at every width: ‹ and › at the ends, and where you are centred over the bottleneck. the title wraps instead of
+     pushing the arrows off the screen */
+  .topline { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: start; gap: 4px 16px; margin-top: 22px; text-align: center; }
+  .topline .arrow { text-decoration: none; color: var(--muted); font-size: var(--fs-title); line-height: 1.3; }
+  .topline .here { display: block; font-weight: 450; font-size: var(--fs-title); color: var(--bright); line-height: 1.3; }
   .bottleneck { text-decoration: none; color: var(--text); font-size: var(--fs-small); line-height: 1.35; }
   .bottleneck span { font-size: var(--fs-tiny); color: var(--faint); }
-  .back-now { margin-top: 6px; font-size: var(--fs-tiny); } .back-now a { color: var(--faint); }
+  .topline .acts { display: flex; justify-content: center; gap: 16px; margin-top: 6px; font-size: var(--fs-small); color: var(--muted); }
   .sec { margin: 30px 0 4px; }
   /* one layout at every width: a small first line, its block and time (or why it's here) on the left and what it feeds at the
      top right, faint and tiny, then its dot and title, and everything else under those. nothing sits beside the title */
@@ -216,8 +204,6 @@ export const DAILY_CSS = `
   .ticket .head { display: flex; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
   .ticket .head:has(> .when:empty):not(:has(> .links)) { display: none; }
   .ticket .when { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
-  .ticket .when .big { color: var(--text); font-size: var(--fs-small); }
-  .ticket .when .small { font-size: var(--fs-tiny); color: var(--faint); font-variant-numeric: tabular-nums; }
   .late { font-size: var(--fs-tiny); color: var(--bad); }
   .ticket .body { display: grid; gap: 5px; min-width: 0; }
   .ticket .top { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 10px; align-items: center; }
@@ -225,6 +211,7 @@ export const DAILY_CSS = `
   .ticket.bn .top a.t { color: var(--bright); }
   .dot { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted); }
   .dot.done { background: var(--good); box-shadow: none; }
+  .dot.in-progress { background: linear-gradient(90deg, var(--bright) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--bright); }
   .dot.partly { background: linear-gradient(90deg, var(--muted) 50%, transparent 50%); }
   .dot.dropped { box-shadow: inset 0 0 0 1.5px var(--bad); }
   .links { margin-left: auto; min-width: 0; max-width: 60%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 5px; font-size: var(--fs-micro); line-height: 1.4; text-align: right; color: var(--faint); }
@@ -249,4 +236,4 @@ export const DAILY_CSS = `
   .visions li::marker { color: var(--faint); font-size: var(--fs-small); }
   .visions a { color: var(--text); }
   .empty { margin-top: 16px; color: var(--faint); }
-`;
+${dayCss}`;

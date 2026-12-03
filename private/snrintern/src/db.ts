@@ -104,15 +104,13 @@ export async function insert(db: D1Database, slug: string, data: Data, by: strin
   return toRow(r!);
 }
 
-/** Sets and removes fields on one row. Returns null if the row doesn't exist. */
+/** Sets and removes fields on one row. Returns null if the row doesn't exist. One statement: sqlite merges only the given
+ * fields into the row as it is then, so two writers changing different fields at once both keep theirs. */
 export async function update(db: D1Database, slug: string, id: number, change: { set: Data; unset: string[] }, by: string): Promise<Row | null> {
-  const current = await db.prepare("SELECT data FROM rows WHERE tab = ? AND id = ?").bind(slug, id).first<{ data: string }>();
-  if (!current) return null;
-  const data: Data = { ...JSON.parse(current.data), ...change.set };
-  for (const name of change.unset) delete data[name];
-  const r = await db.prepare("UPDATE rows SET data = ?, updated_at = ?, updated_by = ? WHERE tab = ? AND id = ? RETURNING id, data, created_at, updated_at, updated_by")
-    .bind(JSON.stringify(data), new Date().toISOString(), by, slug, id).first<RowRecord>();
-  return toRow(r!);
+  const patch = { ...change.set, ...Object.fromEntries(change.unset.map((name) => [name, null])) }; // json_patch removes a null
+  const r = await db.prepare("UPDATE rows SET data = json_patch(data, ?), updated_at = ?, updated_by = ? WHERE tab = ? AND id = ? RETURNING id, data, created_at, updated_at, updated_by")
+    .bind(JSON.stringify(patch), new Date().toISOString(), by, slug, id).first<RowRecord>();
+  return r && toRow(r);
 }
 
 export async function remove(db: D1Database, slug: string, id: number): Promise<boolean> {

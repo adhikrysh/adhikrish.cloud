@@ -2,11 +2,11 @@
 
 how does senior intern hold adhi's life goals, weeks and days, and who does the planning?
 
-**the short answer.** one tab, `daily`, holds every plan as the same item at three levels: `life`, `week`, `day`. each item names the one it serves, one level up. senior intern stores and shows them; it never plans. the planning is a skill any agent follows, [`private/snrintern/skills/daily-planner.md`](../private/snrintern/skills/daily-planner.md), the same split as the [fitness coach](fitness-coach.md).
+**the short answer.** one tab, `daily`, holds every plan as the same item at three levels: `life`, `week`, `day`. each item names the one it serves, one level up. senior intern stores and shows them, and adhi edits his days on the page; it never plans. the planning is a skill any agent follows, [`private/snrintern/skills/daily-planner.md`](../private/snrintern/skills/daily-planner.md), the same split as the [fitness coach](fitness-coach.md).
 
 ## one item, three levels
 
-a life goal, a week's target and a block on tuesday differ in how long they span, not in what they are. so they share one shape (title, start, end, block, status, what it serves, description, done when, links, why, result), and a `level` says where each sits. one backlog rule then covers every level: an item still `open` after its end is carried.
+a life goal, a week's target and a block on tuesday differ in how long they span, not in what they are. so they share one shape (title, start, end, block, status, what it serves, description, done when, links, why, result), and a `level` says where each sits. one backlog rule then covers every level: an item still `open` or `in progress` after its end is carried.
 
 ```text
 level: life    the goal                      no dates
@@ -22,13 +22,43 @@ the field rules agents follow: [`private/snrintern/docs/daily.md`](../private/sn
 
 ## the pages
 
-`src/daily.ts` draws three pages from the rows, behind the `horizons` view: daily (`/daily`, `/daily/<date>`), weekly (`/daily/week`, `/daily/week/<date>`) and visions (`/daily/visions`). every item is a full ticket, nothing to open: a small first line with its block on the left and its chain top right, faint, as `[weekly goal] › [vision]`, then its title, and its body like an issue tracker's: the description (its `[ ]` lines a checklist showing what's done), when it counts as done, its links, why where given, and the result.
+three pages sit behind one switch, through the `horizons` view: daily (`/daily`, `/daily/<date>`), weekly (`/daily/week`, `/daily/week/<date>`) and visions (`/daily/visions`).
 
-- **the top line** has the arrows at both ends, where you are between them, and the bottleneck written plainly under it.
-- **daily** shows the backlog first (open tasks from earlier days), then today's tasks by block. **weekly** shows the week's goals, the bottleneck first, then what attacks it, each with the days that worked on it. **visions** is the list as written.
-- **blocks, not clock times.** days are planned in morning, afternoon, evening and night. a time is optional, for the calendar, and shows small under the block. meetings are stored (`source: calendar`) but not drawn: the calendar shows them.
+- **the top line** has the arrows at both ends; between them, centred, where you are, the bottleneck, and on the day a link to the calendar.
+- **daily** is a board (in progress, to do, done, and what was partly done or dropped under a fold) beside the day by the hour. today's board also has what was carried. **the calendar** (`?calendar=week` or `month`) is the same tasks filling the window.
+- **weekly** shows the week's goals, the bottleneck first, then what attacks it, each with the days that worked on it. **visions** is the list as written. both are read-only.
+- **meetings** (`source: calendar`) are drawn on the hours, striped, and can't be moved. they're the planner's copies, so they're only as fresh as its last visit (open questions).
 - **weeks have no fixed start.** the week items covering a date set its span, so the planner starts a week whenever it makes sense. with none, a week is monday to sunday.
 - **nothing is computed into storage.** the chain, the backlog, the bottleneck and the week's span are worked out per request from the rows, the same as `_views` elsewhere.
+
+## how a change on the day page is saved
+
+the weekly and visions pages are html from the worker, like the rest of the site. the day page is react (`src/day`), the only page that is, because dragging and saving mean keeping what you see and what's stored in step. `vite.config.ts` bundles it into the worker as one script, served at a path named after its contents.
+
+one drag, from the board to two in the afternoon:
+
+```text
+the worker sends the page with its tasks as json (dayModel, src/daily.ts)
+   │
+   ▼
+you let go over 14:00      src/day/main.tsx works out the time
+   │
+   ▼
+move()                     src/day/moves.ts decides what that means:
+   ├─► its day is over, and it's still open: plan it again (two rows)
+   └─► otherwise: change start, end and block on the task itself
+   │
+   ▼
+the store draws it at once, then saves     src/day/store.ts
+PATCH /api/daily/<id>, only the fields that changed
+   ├─► saved: the server's row replaces the drawn one
+   └─► failed: the task goes back, and the page says why
+```
+
+- **wrong:** saving a task sends the whole task. **why it fails:** the planner may have changed another field since the page loaded, and the old value would overwrite it. **instead:** a save sends only its own fields, and the database merges them into the row as it is then (`update` in `src/db.ts`), in one statement. two writers on different fields both keep theirs; on the same field, the later one wins.
+- **wrong:** moving a task always edits it. **why it fails:** tuesday's record would lose a task that tuesday planned and missed. **instead:** once a day is over, moving its task writes a new one first, then marks the old one dropped with where it went.
+- **who may write.** you're signed in by a cookie, so a page on another site could try to write as you. a browser names the site a write came from, and the worker refuses any but its own (`src/index.ts`). agents aren't browsers and send no such name.
+- **staying fresh.** the page reads itself again when you come back to it and every minute while it's in view, never in the middle of a save.
 
 ## the planner's logic
 
@@ -44,11 +74,13 @@ the skill carries two ideas that are easy to get wrong.
 ## invariants
 
 - the worker never calls an ai and never decides anything about a plan.
-- the past isn't rewritten: a changed plan drops the old item, with its result, and adds a new one.
+- a day that's over isn't rewritten: what moves out of it is dropped there, with its result, and added where it went.
+- adhi's own edit wins; the planner plans around it (`docs/daily.md`). nothing done on the page touches his real calendar.
 - the daily planner owns the morning and night check-ins; the fitness coach owns the training plan and the planner places its sessions.
 - skill text states rules and reasons, never a narrow example of an answer; the one story it tells (the scout hike) explains how to reason, not what to conclude.
 
 ## open questions
 
+- **realtime calendars.** meetings should come straight from his calendars when the page opens, replacing the planner's copies. which accounts, how each signs in, and how to avoid drawing a task twice when the planner also put it on his calendar are undecided.
 - **the check-ins' schedule** lives in the agent's harness, not here. whether it runs reliably isn't verified.
 - **whether one item shape holds up** with months of rows: fine for now, revisit if the day pages get slow or the tab gets noisy.

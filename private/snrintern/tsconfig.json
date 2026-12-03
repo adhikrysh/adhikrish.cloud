@@ -11,5 +11,6 @@
     "lib": ["es2022"],
     "types": ["@cloudflare/workers-types", "vite/client"]
   },
-  "include": ["src", "cloudflare.config.ts", "../../design/*.ts"]
+  "include": ["src", "cloudflare.config.ts", "../../design/*.ts"],
+  "exclude": ["src/day"]
 }

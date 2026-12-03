@@ -932,7 +932,7 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   expect((await send(token, "/api/_tabs/scratch2", { label: "x", about: "", live: "years_left", fields: [{ name: "a", type: "text" }] }, "PUT")).body.error).toContain('"live" must be one of weeks_left, felt_time_left');
 });
 
-test("daily: every task a full ticket with its chain to a vision; today by block with the bottleneck and the backlog, the week by goal, visions a list", async () => {
+test("daily: the day page carries its plan as data, the week by goal with each ticket's chain to a vision, visions a list; its agent reads the same numbers", async () => {
   const token = await me(), agent = await instinct();
   const add = async (row: Record<string, unknown>) => {
     const r = await send(agent, "/api/daily", row);
@@ -964,33 +964,25 @@ test("daily: every task a full ticket with its chain to a vision; today by block
   expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck, source");
 
   const titles = (html: string, sec: string) => [...(html.split(`<span class="pill">${sec}</span></h2>`)[1] ?? "").split('<h2 class="sec">')[0].matchAll(/<a class="t" href="[^"]+">([^<]+)<\/a>/g)].map((m) => m[1]);
-  const ticketOf = (html: string, id: number) => html.split("<article").find((a) => a.includes(`href="/daily/${id}"`))!.split("</article>")[0];
-  const articleWith = (html: string, title: string) => html.split("<article").find((a) => a.includes(`>${title}</a>`))!.split("</article>")[0];
+  const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="day-data">')[1].split("</script>")[0]);
 
-  // today: the switch, the arrows at both ends with the bottleneck written plainly between them, the backlog, then today by block
+  // today: the switch, then the arrows at both ends with the bottleneck and the calendar between them; the rest is the page's data,
+  // drawn by its own code (what it does with them is the next test)
   const today = (await call("daily today", "/daily", { token })).body as string;
   expect(today).toContain('<a class="on" href="/daily" aria-current="page">daily</a><a class="" href="/daily/week">weekly</a><a class="" href="/daily/visions">visions</a>');
-  expect(today).toContain(`<div class="topline"><a class="arrow" href="/daily/${day(-1)}" aria-label="earlier">‹</a><b class="here">today</b><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a><a class="arrow" href="/daily/${day(1)}" aria-label="later">›</a></div>`);
-  expect(titles(today, "backlog")).toEqual(["renew passport"]);
-  expect(today).toContain('<span class="late">from ');
-  expect(titles(today, "today")).toEqual(["prototype: auth flow", "zone 2 run", "chapter 3, exercises", "groceries"]); // by block, the timed one first in its block
-  expect(today).not.toContain("standup"); // meetings are the calendar's to show
-  const p = ticketOf(today, proto.id);
-  expect(today).toContain('<span class="big">morning</span><span class="small">08:00 to 11:00</span>');
-  // its chain top right: the weekly goal it feeds, outlined because that goal attacks the bottleneck, then the vision
-  expect(p).toContain('<a class="lk hot" href="/daily/week#two-3-hour-mornings-on-the-prototype">two 3-hour mornings on the prototype</a><i>›</i><a class="lk vision" href="/daily/visions">founding a decacorn</a>');
-  // the ticket, without opening it: the description, its checklist showing what's done, when it's done, its links, the result
-  expect(p).toContain('<p class="desc">sign in by email link, no passwords.</p><ul class="check"><li class="ok">magic link login</li><li class="ok">session cookie</li><li class="">logout</li></ul>');
-  expect(p).toContain('<p class="ln"><em>done when</em>a new user signs in and out on staging</p>');
-  expect(p).toContain('<p class="ln"><em>links</em><a href="https://example.com/pr/12" target="_blank" rel="noopener noreferrer">example.com/pr/12</a></p>'); // only real urls
-  expect(p).toContain('<p class="ln result"><em>result</em>login works, logout left</p>');
-  expect(articleWith(today, "groceries")).toContain('<span class="links none">feeds nothing</span>');
-  expect(articleWith(today, "chapter 3, exercises")).toContain('href="/daily/week#finish-chapter-3">finish chapter 3</a></span>'); // a goal with no vision: the chain stops there
-  // any day: its own address, a way back to today, no backlog
+  expect(today).toContain(`<div class="topline"><a class="arrow" href="/daily/${day(-1)}" aria-label="earlier">‹</a><div><b class="here">today</b><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a><p class="acts"><a href="/daily/${day(0)}?calendar=week&amp;from=${day(0)}">calendar</a></p></div><a class="arrow" href="/daily/${day(1)}" aria-label="later">›</a></div>`);
+  expect(model(today)).toMatchObject({ slug: "daily", date: day(0), today: day(0) });
+  expect(model(today).tasks.filter((t: any) => t.start.slice(0, 10) === day(0)).map((t: any) => t.title).sort()).toEqual(["chapter 3, exercises", "groceries", "prototype: auth flow", "standup", "zone 2 run"]);
+  expect(model(today).goals.find((g: any) => g.title === "two 3-hour mornings on the prototype")).toEqual({ title: "two 3-hour mornings on the prototype", vision: "founding a decacorn", now: true }); // through the bottleneck it attacks
+  const script = /<script src="(\/_day-[0-9a-f]{12}\.js)">/.exec(today)![1];
+  expect((await call("the page's own code", script, { token })).status).toBe(200);
+  // any day: its own address and a way back to today. a day in another month still brings what's carried, for today's board
   const before = (await call("daily earlier day", `/daily/${day(-3)}`, { token })).body as string;
-  expect(before).toContain('<a href="/daily">back to today</a>');
-  expect(before).toContain("slept through it");
-  expect(before).not.toContain('<span class="pill">backlog</span>');
+  expect(before).toContain('<a href="/daily">today</a>');
+  expect(model(before).tasks.map((t: any) => t.result)).toContain("slept through it");
+  // only this site may write as you
+  const elsewhere = await call("a write from another site", `/api/daily/${proto.id}`, { method: "PATCH", token, headers: { "content-type": "application/json", origin: "https://evil.example" }, body: '{"status":"done"}' });
+  expect(elsewhere).toMatchObject({ status: 403, body: { error: "writes from another site are refused" } });
 
   // the week: the same tickets for its goals, the bottleneck beside the dates and first, then what attacks it, then the rest
   const week = (await call("daily week", "/daily/week", { token })).body as string;
@@ -1023,10 +1015,15 @@ test("daily: every task a full ticket with its chain to a vision; today by block
   expect(views.carried.map((r: any) => r.title).sort()).toEqual(["learn flip turns", "renew passport"]);
   expect(views.life.map((r: any) => r.title)).toEqual(["ironmans", "triathlons", "founding a decacorn"]);
   expect(views.today_items.find((r: any) => r.id === proto.id)).toMatchObject({ block: "morning", done_when: "a new user signs in and out on staging" });
-  writeFileSync(join(artifacts, "page-daily-day.html"), today);
   writeFileSync(join(artifacts, "page-daily-week.html"), week);
   writeFileSync(join(artifacts, "page-daily-visions.html"), visions);
 });
+
+test("the daily page is yours to change, on a desktop and an iphone: add, drag, stretch, edit, a failed save, the planner at the same time", async () => {
+  const run = Bun.spawn(["node", join(import.meta.dir, "day.ts"), `http://localhost:${port}`, await me(), await instinct(), day(0), artifacts], { stdout: "pipe", stderr: "pipe" });
+  const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
+  if (code !== 0) throw new Error(err);
+}, 180_000);
 
 test("home is just the visible tabs, no numbers", async () => {
   const page = (await call("home", "/", { token: await me() })).body as string;

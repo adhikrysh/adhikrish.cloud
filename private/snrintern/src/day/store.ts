@@ -1,0 +1,132 @@
+// The day's tasks: what the server last said, with the changes still being saved drawn on top. A change shows at once. When it
+// is saved the server's row replaces it; when it fails it is taken off again, so the page never shows something that isn't stored.
+// Saves go one at a time, in order, and send only the fields that changed (an agent may be editing the same task).
+import { useEffect, useSyncExternalStore } from "react";
+import { dateOf, dayMonth, type DayModel, type Task } from "./model.ts";
+
+export type Change = { [K in keyof Omit<Task, "id">]?: Task[K] | null }; // null removes the field
+type Edit = (tasks: Task[]) => Task[];
+type Op = { show: Edit; save: () => Promise<Edit> };
+type State = { model: DayModel; tasks: Task[]; problem: string };
+
+const merge = (t: Task, change: Change): Task => Object.fromEntries(Object.entries({ ...t, ...change }).filter(([, v]) => v !== null)) as Task;
+const replace = (id: number, next: Task): Edit => (tasks) => tasks.map((t) => (t.id === id ? next : t));
+
+export class Store {
+  private ops: Op[] = [];
+  private saving = false;
+  private listeners = new Set<() => void>();
+  private ids = new Map<number, number>(); // a new task's stand-in id, until the server gives it a real one
+  private next = -1;
+  private saved: Task[];
+  state: State;
+
+  constructor(private model: DayModel) {
+    this.saved = model.tasks;
+    this.state = { model, tasks: model.tasks, problem: "" };
+  }
+  subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
+  snapshot = () => this.state;
+  /** The task an id means now: a stand-in id keeps working after its task is saved. */
+  find = (id: number) => this.state.tasks.find((t) => t.id === this.real(id));
+  get busy() { return this.ops.length > 0; }
+  private real = (id: number) => this.ids.get(id) ?? id;
+
+  private draw(problem = this.state.problem) {
+    this.state = { model: this.model, tasks: this.ops.reduce((tasks, op) => op.show(tasks), this.saved), problem };
+    for (const f of this.listeners) f();
+  }
+  private async request(method: string, path: string, body?: unknown): Promise<any> {
+    // an expired sign-in answers with a redirect to the login page, which a fetch must not follow
+    const r = await fetch(`/api/${this.model.slug}${path}`, { method, redirect: "manual", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })
+      .catch(() => { throw new Error("no connection"); });
+    if (r.type === "opaqueredirect") throw new Error("you're signed out: reload the page");
+    const answer = await r.json().catch(() => ({})) as any;
+    if (!r.ok) throw new Error(answer.error ?? `the server answered ${r.status}`);
+    return answer.row;
+  }
+  private push(op: Op) {
+    this.ops.push(op);
+    this.draw("");
+    if (!this.saving) void this.drain();
+  }
+  private async drain() {
+    this.saving = true;
+    while (this.ops.length) {
+      const op = this.ops[0];
+      let problem: string | undefined;
+      try { this.saved = (await op.save())(this.saved); } catch (e) { problem = `not saved: ${(e as Error).message}`; }
+      this.ops.shift();
+      this.draw(problem);
+    }
+    this.saving = false;
+  }
+
+  edit(id: number, change: Change) {
+    this.push({
+      show: (tasks) => tasks.map((t) => (t.id === this.real(id) ? merge(t, change) : t)),
+      save: async () => { const row = await this.request("PATCH", `/${this.real(id)}`, change); return replace(this.real(id), row); },
+    });
+  }
+  add(fields: Omit<Task, "id">): number {
+    const id = this.next--;
+    this.push({
+      show: (tasks) => [...tasks, { ...fields, id }],
+      save: async () => { const row = await this.request("POST", "", fields); this.ids.set(id, row.id); return (tasks) => [...tasks, row]; },
+    });
+    return id;
+  }
+  /** Plans again something from a day that is over: that day keeps its task, dropped, saying where it went, and the new day gets
+   * its own. The new one is written first, so a failure halfway can't lose the task. */
+  again(id: number, change: Change): number {
+    const old = this.find(id)!, stand = this.next--;
+    const { id: _id, result, status: _status, end: _end, ...rest } = old;
+    const fields = fieldsOf({ ...merge({ ...rest, id: 0 }, { status: "open", ...change }) });
+    const gone: Change = { status: "dropped", result: [result, `moved to ${dayMonth(dateOf(fields))}`].filter(Boolean).join("; ") };
+    this.push({
+      show: (tasks) => [...tasks.map((t) => (t.id === this.real(id) ? merge(t, gone) : t)), { ...fields, id: stand }],
+      save: async () => {
+        const row = await this.request("POST", "", fields);
+        let dropped: Task;
+        try { dropped = await this.request("PATCH", `/${this.real(id)}`, gone); } catch (e) {
+          await this.request("DELETE", `/${row.id}`).catch(() => {}); // best effort: at worst it is there twice, never gone
+          throw e;
+        }
+        this.ids.set(stand, row.id);
+        return (tasks) => [...replace(this.real(id), dropped)(tasks), row];
+      },
+    });
+    return stand;
+  }
+  /** Reads the page again, unless something is still being saved: an agent may have changed the day since. */
+  async refresh() {
+    if (this.busy) return;
+    const r = await fetch(location.href, { redirect: "manual" }).catch(() => null);
+    if (!r?.ok || this.busy) return;
+    const fresh = read(new DOMParser().parseFromString(await r.text(), "text/html"));
+    if (!fresh || this.busy) return;
+    if (fresh.date !== this.model.date || fresh.today !== this.model.today) return location.reload(); // left open past midnight
+    this.model = fresh;
+    this.saved = fresh.tasks;
+    this.draw();
+  }
+}
+
+/** Only what the api takes: the row's own bookkeeping (who, when) stays behind. */
+const FIELDS = ["title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "source"] as const;
+const fieldsOf = (t: Task) => Object.fromEntries(FIELDS.filter((f) => t[f] !== undefined).map((f) => [f, t[f]])) as Omit<Task, "id">;
+
+export const read = (doc: Document): DayModel | null => { const el = doc.querySelector("#day-data"); return el && JSON.parse(el.textContent!); };
+
+export function useStore(store: Store): State {
+  const state = useSyncExternalStore(store.subscribe, store.snapshot);
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === "visible") void store.refresh(); }, every = setInterval(look, 60_000);
+    const leave = (e: BeforeUnloadEvent) => { if (store.busy) e.preventDefault(); }; // a save is on its way: the browser asks first
+    document.addEventListener("visibilitychange", look);
+    addEventListener("focus", look);
+    addEventListener("beforeunload", leave);
+    return () => { clearInterval(every); document.removeEventListener("visibilitychange", look); removeEventListener("focus", look); removeEventListener("beforeunload", leave); };
+  }, [store]);
+  return state;
+}

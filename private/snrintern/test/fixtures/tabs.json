@@ -119,12 +119,14 @@
     "type": "enum",
     "options": [
      "open",
+     "in progress",
      "done",
      "partly",
      "dropped"
     ],
     "colors": {
      "open": "outline",
+     "in progress": "outline",
      "done": "good",
      "partly": "outline",
      "dropped": "bad"

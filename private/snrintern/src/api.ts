@@ -187,7 +187,8 @@ export async function handleApi(request: Request, database: D1Database, who: str
       const full = overCap(used, coach);
       if (full) return fail(400, full);
     }
-    const row = (await db.update(database, tab.slug, id, change, who))!;
+    const row = await db.update(database, tab.slug, id, change, who);
+    if (!row) return fail(404, "no such row"); // deleted since it was read
     if (before[tab.title] !== undefined && row[tab.title] !== undefined) await renamed(database, tab, String(before[tab.title]), String(row[tab.title]), who);
     return json({ row, ...(used ? { memory: report(used) } : {}) });
   }
