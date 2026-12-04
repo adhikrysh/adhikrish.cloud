@@ -1,0 +1,62 @@
+/* health and training: a main thing at full width, then a list on the left and the graph of the one you picked on the right */
+.finder { position: relative; }
+.finder .found { position: absolute; z-index: 10; top: calc(100% + 8px); left: 0; right: 0; padding: 8px; border-radius: 12px; background: var(--raised); }
+.finder :is(button, p) { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: var(--fs-small); line-height: 1.4; text-align: left; color: var(--text); cursor: pointer; }
+.finder button.on { background: var(--line); }
+.finder small { display: block; font-size: var(--fs-tiny); color: var(--faint); }
+
+/* a graph and its name */
+.chart h2 { min-height: 36px; font-size: var(--fs-title); font-weight: 380; line-height: 1.4; letter-spacing: -.03em; color: var(--bright); }
+.chart h2 b { font-weight: inherit; }
+.chart h2 small { font-size: var(--fs-small); letter-spacing: -.01em; color: var(--muted); }
+.graph { height: clamp(200px, 26vh, 320px); margin-top: 16px; padding: 16px 12px 12px 0; overflow: hidden; border-radius: 20px; background: var(--surface); cursor: pointer; }
+.graph > div { height: 100%; }
+
+/* the graph stays while the list goes by */
+.trends { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 72px; align-items: start; margin-top: 56px; }
+.shown { position: sticky; top: 32px; }
+.trends .graph { height: clamp(240px, 34vh, 460px); }
+.facts { display: flex; flex-wrap: wrap; gap: 2px 24px; margin-top: 14px; font-size: var(--fs-small); color: var(--muted); }
+.shown .parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px; margin-top: 24px; }
+.parts .chart h2 { min-height: 0; font-size: var(--fs-small); letter-spacing: -.01em; }
+.parts .graph { height: clamp(110px, 15vh, 190px); margin-top: 8px; padding: 8px 8px 8px 0; border-radius: 14px; }
+.list section + section { margin-top: 40px; }
+.list header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.list small { font-size: var(--fs-small); text-align: right; white-space: nowrap; color: var(--faint); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto 76px; align-items: baseline; gap: 12px; width: 100%; padding: 6px 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); line-height: 1.5; text-align: left; color: var(--muted); cursor: pointer; }
+.row b { font-weight: 380; color: var(--text); font-variant-numeric: tabular-nums; }
+.row:hover > span, .row[aria-pressed=true] > span, .row[aria-pressed=true] b { color: var(--bright); }
+.list small .good, .chart h2 .good { color: var(--good); } .list small .bad, .chart h2 .bad { color: var(--bad); } .flat { color: var(--muted); }
+
+/* how the numbers are made, at the bottom */
+.mark { position: absolute; margin-left: 3px; font-size: var(--fs-tiny); line-height: 1; letter-spacing: 0; color: var(--text); }
+.chart .mark { position: static; vertical-align: super; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 32px 72px; margin-top: 160px; padding-top: 24px; border-top: 1px solid var(--ghost); list-style: none; counter-reset: note; font-size: var(--fs-tiny); line-height: 1.5; color: var(--text); }
+.notes li { counter-increment: note; max-width: 380px; }
+.notes h3 { margin-bottom: 4px; font-size: var(--fs-tiny); font-weight: 450; color: var(--bright); }
+.notes h3::before { content: counter(note); margin-right: 4px; font-size: var(--fs-micro); vertical-align: super; color: var(--text); }
+.notes * + p, .notes table { margin-top: 8px; } .notes h3 + p { margin-top: 0; }
+.notes table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.notes th { font-weight: inherit; color: var(--muted); }
+.notes :is(th, td) { padding: 1px 0 1px 12px; white-space: nowrap; text-align: right; }
+.notes :is(th, td):first-child { padding-left: 0; text-align: left; white-space: normal; }
+
+/* a day, opened where it was clicked */
+.pop { position: fixed; z-index: 20; width: min(380px, calc(100vw - 24px)); max-height: calc(100svh - 24px); overflow: auto; scrollbar-width: none; padding: 22px; border-radius: 16px; background: var(--raised); animation: pop 180ms cubic-bezier(.2, .8, .2, 1); }
+@keyframes pop { from { opacity: 0; transform: scale(.96); } }
+.pop h2 { font-size: var(--fs-heading); font-weight: 420; line-height: 1.3; letter-spacing: -.022em; color: var(--bright); }
+.pop dl { margin-top: 16px; } .pop dl:empty { display: none; }
+.pop dl div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 16px; padding: 5px 0; font-size: var(--fs-small); line-height: 1.6; }
+.pop dt { color: var(--muted); } .pop dd { color: var(--bright); font-variant-numeric: tabular-nums; }
+.pop .of { padding: 1px 0; } .pop .of > * { color: var(--faint); } .pop .of dt { padding-left: 16px; }
+.pop .whole { margin-top: 16px; font-size: var(--fs-small); }
+@media (prefers-reduced-motion: reduce) { .pop { animation: none; } }
+
+/* a phone: the graph on top, and it stays there while the list goes by */
+@media (max-width: 1000px) {
+  .trends { display: flex; flex-direction: column; align-items: stretch; gap: 24px; }
+  .shown { display: contents; } .list { order: 1; } .facts { margin-top: -10px; }
+  .shown > .chart { position: sticky; top: 0; z-index: 1; padding: 12px 0; background: var(--bg); }
+  .shown > .chart .graph { height: 220px; }
+  .shown .parts { gap: 16px 12px; margin: 0; }
+}

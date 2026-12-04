@@ -2,7 +2,8 @@
 import { escape } from "../../../design/html.ts";
 import type { ChartPoint } from "./charts.ts";
 import type * as db from "./db.ts";
-import { parseLifts, type Field, type Metric, type Tab, type View } from "./schema.ts";
+import { fmt } from "./units.ts";
+import { parseLifts, type Metric, type Tab, type View } from "./schema.ts";
 
 export const DAY = 86_400_000;
 // `today` everywhere below is the date where you are (src/here.ts), as a utc midnight, never the utc clock
@@ -20,7 +21,6 @@ export const dayOf = (v: unknown) => { const s = String(v ?? ""); return remembe
 export const instantOf = (v: unknown) => { const s = String(v); return remember(INSTANTS_SEEN, s, () => Date.parse(s)); };
 export const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 export const short = (t: number) => { const d = new Date(t); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
-export const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 export function ago(t: number, today: number): string {
   const days = Math.round((t - today) / DAY);
   if (days === 0) return "today";
@@ -33,24 +33,8 @@ export function ago(t: number, today: number): string {
 
 export const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-/** A whole number with commas every three digits, as toLocaleString("en-US") writes it, without the cost of a locale lookup
- * on every call (it was the largest single cost of the health page). */
-export const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-/** A value in its unit, as precise as the field: whole numbers for int fields, one decimal otherwise; minutes past an hour read "7h 40m". */
-export function amount(f: Field | undefined, v: number): string {
-  if (f?.unit === "s" && Math.abs(v) >= 60) { // a time: 28:22, 1:02:05
-    const t = Math.round(Math.abs(v)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = String(t % 60).padStart(2, "0");
-    return `${v < 0 ? "-" : ""}${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${sec}`;
-  }
-  if (f?.unit?.startsWith("min/")) { const s = Math.round(v * 60); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} ${f.unit.slice(3)}`; } // a pace: 5:42 /km
-  if (f?.unit === "min" && Math.abs(v) >= 60) return `${Math.floor(Math.abs(v) / 60) * Math.sign(v)}h${Math.round(Math.abs(v) % 60) ? ` ${Math.round(Math.abs(v) % 60)}m` : ""}`;
-  const n = Math.abs(v) >= 100 || f?.type === "int" ? grouped(Math.round(v)) : fmt(Math.round(v * 10) / 10);
-  return f?.unit ? `${n}${f.unit === "%" ? "" : " "}${f.unit}` : n;
-}
-/** "resting_hr" -> "resting hr", "hrv_ms" -> "hrv": the unit is shown with the value. */
 /** Every number the tab itself measures; a metrics view that shows another tab's has none of its own. */
 export const metricsOf = (tab: Tab): Metric[] => (tab.views ?? []).flatMap((v) => (v.kind === "metrics" ? v.metrics ?? [] : []));
-export const metricName = (name: string) => name.replace(/_(ms|min|kg|km|bpm|s|m)$/, "").replaceAll("_", " ");
 export const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 export const finite = (y: number) => Number.isFinite(y);
 export type Pt = { t: number; y: number };

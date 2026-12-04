@@ -84,7 +84,8 @@ export function fromList(a: Activity): Data | null {
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined && v !== null)) as Data;
 }
 
-/** The detail call's extras: what you told the watch after (perceived effort, how you felt) and stamina at the start and end. */
+/** The detail call's extras: what you told the watch after (perceived effort, how you felt), stamina at the start and end, and how
+ * many beats your heart came down in the minutes after. */
 export function fromDetail(d: ActivityDetail | null): Data {
   const s = d?.summaryDTO ?? {}, out: Data = {};
   const rpe = num(s.directWorkoutRpe), feel = num(s.directWorkoutFeel);
@@ -93,6 +94,8 @@ export function fromDetail(d: ActivityDetail | null): Data {
   const s0 = whole(s.beginPotentialStamina), s1 = whole(s.endPotentialStamina);
   if (s0 !== undefined) out.stamina_start = s0;
   if (s1 !== undefined) out.stamina_end = s1;
+  const fell = positive(whole(s.recoveryHeartRate)); // garmin's name for it, but it is the fall, not the rate
+  if (fell !== undefined) out.hr_recovery = fell;
   return out;
 }
 

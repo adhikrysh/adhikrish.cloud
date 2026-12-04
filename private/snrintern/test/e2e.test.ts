@@ -53,6 +53,13 @@ const lived = () => Math.round((todayHere() - Date.parse(`${BIRTHDAY}T00:00:00Z`
 const weeksLeft = () => `${((28_000 - lived()) / 7).toFixed(2)} weeks`;
 const feltLeft = () => `${((1 - Math.log(lived() / 365.25 / 7) / Math.log(28_000 / 365.25 / 7)) * 100).toFixed(2)}% of perceptive time`;
 
+/** A script that uses the pages in real browsers: playwright runs in node, not bun. */
+async function inBrowser(script: string, ...args: string[]) {
+  const run = Bun.spawn(["node", join(import.meta.dir, script), `http://localhost:${port}`, await me(), ...args], { stdout: "pipe", stderr: "pipe" });
+  const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
+  if (code !== 0) throw new Error(err);
+}
+
 /** The health score of each day worked out the long way, from the rows alone and the paper's tables (docs/health.md): the app keeps running totals. */
 function scoreByHand(rows: any[], today: string) {
   const DAY = 86_400_000, t = (d: string) => Date.parse(`${d}T00:00:00Z`), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length, ln = Math.log, out: { date: string; score: number }[] = [];
@@ -692,113 +699,67 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(battery).toContain("<dt>2:30pm stress</dt><dd>−6</dd>");
   writeFileSync(join(artifacts, "page-health-day.html"), page);
 
-  // the tab page: this week judged against the 28 days before it, in the right direction for each metric
-  const tabPage = (await call("health page", "/health", { token })).body as string;
-  const row = (name: string) => tabPage.split(`<a class="metric" href="/health/metrics/${name}">`)[1].split("</a>")[0];
-  const word = (name: string) => row(name).split('<span class="why">')[1].split("</span>")[0];
-  // each metric is one line: the judged day's value, one short verdict, the 14-day box; the verdict comes from garmin first
-  expect(word("hrv_ms")).toBe('<span class="good">balanced'); // garmin's hrv status, as garmin says it
-  expect(word("sleep_score")).toBe('<span class="good">good'); // garmin's sleep score label
-  expect(word("sleep_min")).toMatch(/^<span>(1h|2h)( \d+m)? short of goal$/); // 7 to 8 hours of the 9 garmin says he needs
-  expect(row("sleep_score")).toContain('<span class="val good">84</span>');
-  expect(word("body_battery_at_wake")).toBe('<span class="good">high'); // 91: garmin's high reserve band (76 to 100)
-  expect(row("body_battery_at_wake")).toContain('<span class="val good">91</span>');
-  expect(word("stress_avg")).toBe("<span>low"); // 45: garmin's low stress band (26 to 50)
-  // steps against garmin's goal for the finished day (yesterday), today shown as so far
-  expect(word("steps")).toBe(`<span>${(10000 - numbers(iso(1)).steps).toLocaleString("en-US")} short of goal`);
-  expect(row("steps")).toContain(`<span>yesterday</span><span>today so far ${numbers(iso(0)).steps.toLocaleString("en-US")}</span>`);
-  // intensity: the week ending yesterday against garmin's weekly goal, in plain minutes
-  expect(row("intensity_min")).toContain('<span class="val good">280 min</span>');
-  expect(word("intensity_min")).toBe('<span class="good">280 of 150 min this week');
-  // resting hr: garmin gives no verdict, so your own history: this week's 46 sits inside the low end of the last 28 days
-  expect(row("resting_hr")).toContain('46 bpm</span>');
-  expect(word("resting_hr")).toMatch(/^<span( class="good")?>(usual|lower than usual)$/);
-  // the box: 14 dots and a line; the band only where the verdict is your own history
-  expect(row("hrv_ms").match(/<circle /g)).toHaveLength(14 - (NOT_WORN < 14 ? 1 : 0));
-  expect(row("hrv_ms").match(/<polyline /g)).toHaveLength(1);
-  expect(row("hrv_ms")).not.toContain('<rect class="usual"');
-  expect(row("resting_hr")).toContain('<rect class="usual"');
-  expect(row("body_battery_at_wake")).toContain('<circle class="today good"');
-  expect(tabPage).toContain('<a class="metric" href="/body/metrics/bodyweight_kg">'); // the body tab's own numbers, shown here
-  expect(row("vo2max")).toContain('<span class="val">51.7</span>'); // one reading, 40 days ago: still the fitness he has
-  expect(tabPage.indexOf(">fitness</span>")).toBeLessThan(tabPage.indexOf(">recovery</span>"));
-  // one line on top, worked out again here from the rows alone, one day at a time
-  const line = scoreByHand(rows, iso(0));
-  expect(line[0].date).toBe(iso(VO2_DAY)); // no score before his fitness was ever measured
-  expect(charts(tabPage)[0]).toMatchObject({ mini: true, href: "/health/metrics/overall" });
-  const scorePage = (await call("the score's page", "/health/metrics/overall", { token })).body as string, whole = charts(scorePage)[0];
-  expect(whole.points.map((p: unknown[]) => [p[0], p[1]])).toEqual(line.map((l) => [l.date, l.score]));
-  expect(whole.against).toEqual(line.map((l) => [l.date, 100]));
-  expect(tabPage).toContain(`>${Math.round(line.at(-1)!.score)} out of 100</a>`);
-  expect(charts(tabPage)[0].points).toEqual(whole.points.slice(-90));
-  const moved = Math.round(line.at(-1)!.score) - Math.round(line.find((l) => l.date === iso(30))!.score);
-  expect(tabPage).toContain(moved > 0 ? `<span class="good">up ${moved} in a month` : moved < 0 ? `<span class="bad">down ${-moved} in a month` : "same as a month ago");
-  // where the missing points are: the most first, and green only when there are none to gain
-  const parts = [...tabPage.split('<ul class="parts">')[1].split("</ul>")[0].matchAll(/<(?:a[^>]*|span)>([^<]+)<\/(?:a|span)><b( class="good")?>([\d.]+) of (\d+)<\/b><small>([^<]+)</g)].map((m) => ({ name: m[1], full: !!m[2], lost: Number(m[4]) - Number(m[3]), of: Number(m[4]), says: m[5] }));
-  expect(parts.map((p) => p.name).sort()).toEqual(["exercise", "resting hr", "sleep", "sleep timing", "steps", "vo2max"]);
-  expect(parts[0]).toMatchObject({ name: "vo2max", of: 46, full: false });
-  expect(parts[0].says).toContain("51.7 on ");
-  expect(parts.map((p) => p.lost)).toEqual([...parts.map((p) => p.lost)].sort((a, b) => b - a));
-  for (const p of parts) expect(p.full).toBe(p.lost === 0);
-  expect(parts.find((p) => p.name === "sleep")).toMatchObject({ full: true });
-  expect(scorePage).toContain('href="https://arxiv.org/abs/2611.08568"'); // where the sums come from, on the page itself
-  // no list, and the search is above everything; a search still finds the days
-  expect(tabPage).not.toContain('<div class="rows">');
-  expect(tabPage.indexOf('<form class="search"')).toBeLessThan(tabPage.indexOf('class="view overall"'));
-  const foundDays = (await call("search health by month", `/health?q=${iso(20).slice(0, 7)}`, { token })).body + (await call("search health by this month", `/health?q=${iso(0).slice(0, 7)}`, { token })).body;
-  // a found day reads as its big picture from the same verdicts (at most two, bad first)
-  const logRow = (date: string) => foundDays.split("</li>").find((li) => li.includes(`href="/health/${rows.find((r) => r.date === date).id}"`))!;
-  expect(logRow(iso(0))).toContain('<small class="aside words"><span class="good">well recovered</span><span class="good">slept well</span></small>'); // body battery high, a good night by garmin; today's steps aren't judged
-  expect(logRow(iso(20))).toContain('<span class="good">well recovered</span><span class="good">slept well</span>'); // two at most
-  writeFileSync(join(artifacts, "page-health.html"), standalone(tabPage));
-  // the full page: the value and its verdict, then the chart (streams at 1d / 3d, then every day, your usual as dashed lines)
-  const hrPage = (await call("resting hr page", "/health/metrics/resting_hr", { token })).body as string;
-  const heart = charts(hrPage)[0];
-  expect(heart.streams.map((s: any) => s.date)).toEqual([iso(2), iso(1), iso(0)]);
-  expect(heart.points).toHaveLength(HISTORY);
-  expect(heart.usual[0]).toBeLessThan(heart.usual[1]);
-  for (const r of ["1d", "3d", "10d", "1m", "3m", "1y", "all"]) expect(hrPage).toContain(`>${r}</button>`);
-  expect(hrPage).toMatch(/<p class="verdict"><span class="(good)?">46 bpm<\/span> <span class="(good)?">(usual|lower than usual)<\/span><\/p>/);
-  expect(hrPage).not.toContain("your usual is"); // no narration
-  writeFileSync(join(artifacts, "page-health-heart.html"), standalone(hrPage));
-  const hist = (await call("metric page", "/health/metrics/hrv_ms", { token })).body as string;
-  const full = charts(hist)[0];
-  expect(full.points[0][0]).toBe(iso(HISTORY));
-  expect(full.base).toBe("/health/");
-  expect(full.usual).toBeUndefined(); // judged by garmin's status, so no band of your own
-  expect(hist).toContain('<p class="verdict"><span class="good">');
-  expect(hist).not.toContain("best week"); // the chart shows it; no words for it
-  const stepsPage = (await call("steps page", "/health/metrics/steps", { token })).body as string;
-  expect(stepsPage).not.toContain(">1d</button>"); // no stream, no 1d / 3d
-  writeFileSync(join(artifacts, "page-health-metric.html"), standalone(hist));
-  expect((await call("unknown metric", "/health/metrics/nope", { token })).status).toBe(404);
-  // a tab that stopped syncing a month ago has no "today": its newest day reads as its date, and a tally isn't "so far"
-  const stale = { label: "stale", about: "stopped syncing", title: "date", sort: "date", fields: [{ name: "date", type: "date", required: true },
-    { name: "pulse", type: "int", unit: "bpm" }, { name: "walks", type: "int" }],
-    views: [{ kind: "metrics", label: "old", metrics: [{ field: "pulse", better: "lower" }, { field: "walks", better: "higher", finished: true }] }] };
-  expect((await send(agent, "/api/_tabs/stale", stale, "PUT")).status).toBe(201);
-  for (let n = 30; n < 50; n++) await send(agent, "/api/stale", { date: iso(n), pulse: 50 + (n % 3), walks: 1000 + n });
-  const stalePage = (await call("stale tab page", "/stale", { token })).body as string;
-  const month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][new Date(iso(30)).getUTCMonth()];
-  expect(stalePage).not.toContain("<span>today</span>");
-  expect(stalePage).not.toContain("so far");
-  expect(stalePage).toContain(`<span>${month} ${new Date(iso(30)).getUTCDate()}</span>`);
-  for (const r of (await call("stale rows", "/api/stale?limit=100", { token: agent })).body.rows) await call("delete a stale row", `/api/stale/${r.id}`, { method: "DELETE", token: agent });
-  expect((await call("drop the stale tab", "/api/_tabs/stale", { method: "DELETE", token: agent })).status).toBe(200);
+  // what the agents read: each number's newest finished day, judged by garmin first
+  const views = (await call("health views", "/api/health/_views", { token: agent })).body.views;
+  const metric = (name: string) => views.flatMap((v: any) => v.metrics ?? []).find((m: any) => m.field === name);
+  expect(metric("hrv_ms")).toMatchObject({ verdict: "balanced", tone: "good" }); // garmin's hrv status, as garmin says it
+  expect(metric("sleep_score")).toMatchObject({ value: 84, shown: "84", verdict: "good", tone: "good" }); // garmin's sleep score label
+  expect(metric("sleep_min").verdict).toMatch(/^(1h|2h)( \d+m)? short of goal$/); // 7 to 8 hours of the 9 garmin says he needs
+  expect(metric("body_battery_at_wake")).toMatchObject({ value: 91, verdict: "high", tone: "good" }); // garmin's high reserve band (76 to 100)
+  expect(metric("stress_avg")).toMatchObject({ verdict: "low" }); // 45: garmin's low stress band (26 to 50)
+  expect(metric("steps")).toMatchObject({ value: numbers(iso(1)).steps, verdict: `${(10000 - numbers(iso(1)).steps).toLocaleString("en-US")} short of goal` }); // yesterday: today isn't finished
+  expect(metric("intensity_min")).toMatchObject({ shown: "280 min", verdict: "280 of 150 min this week", tone: "good" }); // the week ending yesterday against garmin's weekly goal
+  expect(metric("resting_hr")).toMatchObject({ value: 46, shown: "46 bpm" }); // garmin gives no verdict, so your own history
+  expect(metric("resting_hr").verdict).toMatch(/^(usual|lower than usual)$/);
+  expect(metric("vo2max")).toMatchObject({ value: 51.7 }); // one reading, 40 days ago: still the fitness he has
 
-  // a watch left in a drawer for 12 days: those days have no score, with no line drawn across; and the best there is reads 100
+  // the score, worked out again here from the rows alone: the agents read it, the page doesn't show it
+  const score = views.find((v: any) => v.kind === "overall"), line = scoreByHand(rows, iso(0));
+  expect(line[0].date).toBe(iso(VO2_DAY)); // no score before his fitness was ever measured
+  expect(score).toMatchObject({ score: Math.round(line.at(-1)!.score), out_of: 100, on: iso(0), change_in_a_month: Math.round(line.at(-1)!.score) - Math.round(line.find((l) => l.date === iso(30))!.score) });
+  expect(score.parts.map((p: any) => p.name).sort()).toEqual(["exercise", "resting hr", "sleep", "sleep timing", "steps", "vo2max"]);
+  expect(score.parts[0]).toMatchObject({ name: "vo2max", field: "vo2max", value: 51.7 }); // the most points missing first
+  expect(score.parts[0].of).toBeCloseTo(46.4, 0);
+  expect(score.parts[0].says).toContain("51.7 on ");
+  const missing = score.parts.map((p: any) => Math.round((p.of - p.points) * 10) / 10);
+  expect(missing).toEqual([...missing].sort((a: number, b: number) => b - a));
+  expect(Math.abs(score.parts.reduce((sum: number, p: any) => sum + p.points, 0) - score.score)).toBeLessThan(1); // both are rounded
+
+  // the page: every number of the views with all its days, the ones other tabs measure too, for the browser to draw (test/trends.ts uses it)
+  const tabPage = (await call("health page", "/health", { token })).body as string;
+  const drawn = JSON.parse(tabPage.split('id="trends-data">')[1].split("</script>")[0]);
+  expect(drawn).toMatchObject({ slug: "health", today: iso(0), form: [{ name: "heart", fields: ["hrv_ms", "resting_hr"] }, { name: "sleep", fields: ["sleep_score"] }] });
+  expect(drawn.tables.health.day).toEqual([...dates].sort());
+  expect(drawn.tables.health.columns.resting_hr).toEqual([...rows].sort((a, b) => (a.date < b.date ? -1 : 1)).map((r) => r.resting_hr ?? null));
+  const listed = drawn.groups.flatMap((g: any) => g.numbers.flatMap((n: any) => [n, ...(n.parts ?? [])]).map((n: any) => `${n.table}.${n.field}`));
+  for (const name of ["health.hrv_ms", "health.sleep_score", "health.sleep_min", "health.resting_hr", "health.steps", "health.vo2max", "training.hr_recovery", "body.bodyweight_kg"]) expect(listed).toContain(name);
+  expect(tabPage).not.toContain("out of 100");
+  expect(tabPage).not.toContain('<div class="rows">'); // no list of days: the search and the graphs open them
+  writeFileSync(join(artifacts, "page-health.html"), standalone(tabPage));
+
+  // a watch left in a drawer for 12 days, and the best numbers there are: a score of 100 on the days it was worn, from what was worn
   const gauge = { label: "gauge", about: "a watch left in a drawer", title: "date", sort: "date", hidden: true, list: false, fields: [{ name: "date", type: "date", required: true },
-    ...["intensity_min", "steps", "sleep_min", "resting_hr"].map((name) => ({ name, type: "int" })), { name: "vo2max", type: "number" }, { name: "bedtime", type: "datetime" }, { name: "wake_time", type: "datetime" }], views: [{ kind: "overall" }] };
+    ...["intensity_min", "steps", "sleep_min", "resting_hr"].map((name) => ({ name, type: "int" })), { name: "vo2max", type: "number" }, { name: "bedtime", type: "datetime" }, { name: "wake_time", type: "datetime" }], views: [{ kind: "overall", page: false }] };
   expect((await send(agent, "/api/_tabs/gauge", { ...gauge, fields: gauge.fields.filter((f) => f.name !== "steps") }, "PUT")).body.error).toContain("this tab has no steps");
   expect((await send(agent, "/api/_tabs/gauge", gauge, "PUT")).status).toBe(201);
   const worn: any[] = [];
   for (let n = 0; n < 130; n++) if (n < 20 || n > 31) worn.push({ date: iso(n), intensity_min: 80, steps: 11000, sleep_min: 440 + (n % 9), resting_hr: 50, bedtime: `${iso(n)}T00:${10 + (n % 20)}`, wake_time: `${iso(n)}T07:40`, ...(n === 129 ? { vo2max: 72 } : {}) });
   for (const w of worn) await send(agent, "/api/gauge", w);
-  const drawn = charts((await call("gauge, the score", "/gauge/metrics/overall", { token })).body)[0].points.map((p: unknown[]) => [p[0], p[1]]);
-  expect(drawn).toEqual(scoreByHand(worn, iso(0)).map((l) => [l.date, l.score]));
-  expect(drawn.every(([, y]: [string, number]) => y === 100)).toBe(true);
-  expect(drawn.some(([d]: [string]) => d >= iso(31) && d <= iso(20))).toBe(false);
-  expect(drawn.length).toBeGreaterThan(70);
+  expect((await call("gauge, the score", "/api/gauge/_views", { token: agent })).body.views[0]).toMatchObject({ score: 100, on: iso(0), change_in_a_month: null }); // a month ago it was in the drawer
+  expect(scoreByHand(worn, iso(0)).at(-1)!.score).toBe(100);
+
+  // what the page works out, checked against sums done by hand, in real browsers: two levels for 20 days each, 10 days off the wrist
+  // after each, then the last 5 days
+  const vitals = { label: "vitals", about: "numbers with sums short enough for paper", title: "date", sort: "date", hidden: true, list: false, search: "numbers, days", fields: [{ name: "date", type: "date", required: true },
+    { name: "pulse", type: "int", unit: "bpm" }, { name: "calm", type: "int", unit: "ms" }, ...["rest", "walks", "walk_goal"].map((name) => ({ name, type: "int" })), { name: "lungs", type: "number" }, { name: "height", type: "int", unit: "cm" }],
+    views: [{ kind: "form", of: [{ name: "heart", fields: ["pulse", "calm"] }, { name: "sleep", fields: ["rest"] }] },
+      { kind: "metrics", label: "days", metrics: [{ field: "pulse", better: "lower" }, { field: "calm", better: "higher" }, { field: "rest", better: "higher" }, { field: "walks", better: "higher", finished: true, goal: "walk_goal" }] },
+      { kind: "metrics", label: "now and then", metrics: [{ field: "lungs", better: "higher", change: true }, { field: "height", change: true }] }] };
+  expect((await send(agent, "/api/_tabs/vitals", { ...vitals, views: [{ kind: "form", of: [{ name: "heart", fields: ["nope"] }, { name: "sleep", fields: ["rest"] }] }] }, "PUT")).status).toBe(400);
+  expect((await send(agent, "/api/_tabs/vitals", vitals, "PUT")).status).toBe(201);
+  const level = (n: number) => (n >= 41 && n <= 60 ? { pulse: 50, calm: 40, rest: 70, walks: 8000 } : n >= 11 && n <= 30 ? { pulse: 70, calm: 60, rest: 90, walks: 12000 } : n <= 4 ? { pulse: 75, calm: 45, rest: 92, walks: n ? 13000 : 100 } : null);
+  for (let n = 60; n >= 0; n--) if (level(n)) await send(agent, "/api/vitals", { date: iso(n), ...level(n), walk_goal: 10000, ...(n === 50 ? { lungs: 40, height: 180 } : n === 2 ? { lungs: 44 } : {}) });
+  await inBrowser("trends.ts", artifacts, iso(0));
 }, 240_000);
 
 test("garmin's activities and the agent's sessions are one log: merged both ways, garmin's measurements, the agent's words", async () => {
@@ -954,17 +915,6 @@ test("training opens on what an agent needs, and /_views gives it the same numbe
   expect(block("records")).toContain("<span>best 26:55");
   expect(block("records")).toContain('<span class="name">most climbing</span><span class="val good">963 m</span>');
   writeFileSync(join(artifacts, "page-training-views.html"), standalone(page));
-
-  // health: the agent reads the page's verdicts instead of redoing the maths over raw rows
-  const health = (await call("health views", "/api/health/_views", { token: agent })).body.views;
-  const healthPage = (await call("health page again", "/health", { token })).body as string;
-  const all = health.flatMap((v: any) => (v.kind === "metrics" && v.label !== "body" ? v.metrics : []));
-  expect(healthPage).toContain(`>${health[0].score} out of 100</a>`);
-  expect(health[0]).toMatchObject({ kind: "overall", score: expect.any(Number), out_of: 100, change_in_a_month: expect.any(Number) });
-  expect(health[0].parts[0]).toMatchObject({ name: "vo2max", field: "vo2max", value: 51.7, of: expect.closeTo(46.4, 0), points: expect.any(Number), says: expect.stringContaining("full points: 70") });
-  expect(all.find((m: any) => m.field === "sleep_score")).toMatchObject({ value: 84, shown: "84", verdict: "good" });
-  for (const m of all) expect(healthPage).toContain(`href="/health/metrics/${m.field}"><span class="name">${m.name}</span><span class="val${m.tone ? ` ${m.tone}` : ""}">${m.shown}</span>`);
-  writeFileSync(join(artifacts, "health-views.json"), JSON.stringify(health, null, 1));
 
   // a run's page: garmin's numbers under headings, seconds as times, the link to garmin kept out of sight
   const rows = (await call("runs", "/api/training?q=easy%20run", { token: agent })).body.rows;
@@ -1228,9 +1178,7 @@ test("his meetings come straight from his calendars: repeats, zones, all day, on
 
 test("the daily, weekly and visions pages are yours to change, on a desktop and an iphone: add, drag, stretch, edit, a failed save, the planner at the same time", async () => {
   calendars.at.standup = "09:15"; dueNow(); // moved in his calendar since the last read: the page opens on 09:30 and must correct itself
-  const run = Bun.spawn(["node", join(import.meta.dir, "day.ts"), `http://localhost:${port}`, await me(), await instinct(), day(0), artifacts], { stdout: "pipe", stderr: "pipe" });
-  const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
-  if (code !== 0) throw new Error(err);
+  await inBrowser("day.ts", await instinct(), day(0), artifacts);
 }, 180_000);
 
 test("tabs and columns are added through the api, with no migration, and every change is logged", async () => {
@@ -1294,9 +1242,7 @@ test("every page and a row render; a row shows its lifts per exercise", async ()
 });
 
 test("people, predictions and recommendations in a browser, on a desktop and an iphone: the map's groups, its search, zoom and details, and the cards' search", async () => {
-  const run = Bun.spawn(["node", join(import.meta.dir, "pages.ts"), `http://localhost:${port}`, await me(), artifacts], { stdout: "pipe", stderr: "pipe" });
-  const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
-  if (code !== 0) throw new Error(err);
+  await inBrowser("pages.ts", artifacts);
 }, 120_000);
 
 test("a restart loses nothing", { timeout: 60_000 }, async () => {

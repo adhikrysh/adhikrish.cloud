@@ -56,6 +56,8 @@ function inspect(): string[] {
     else if (!painted(el)) found.push(`a chart drew nothing: ${name(el.closest("section") ?? el)}`);
   }
   for (const el of document.querySelectorAll<HTMLElement>("[data-graph]")) if (!painted(el)) found.push("the graph drew nothing");
+  if (document.querySelector("#trends") && !document.querySelector("#trends .graph, #trends .empty")) found.push("the numbers drew nothing");
+  for (const el of document.querySelectorAll<HTMLElement>("#trends .graph")) if (!painted(el)) found.push(`a graph drew nothing: ${name(el.closest("section") ?? el)}`);
   return found;
 }
 
@@ -104,6 +106,16 @@ export async function checkSite(origin: string, headers: Record<string, string>,
             if (shown.sports.some((s) => s !== sport) || !shown.sessions.length || shown.sessions.some((k) => k !== sport)) found.push(`picking ${sport} and a day showed ${JSON.stringify(shown)}`);
             found.push(...(await page.evaluate(inspect)).map((f) => `with a day open: ${f}`));
             if (screenshot) await page.screenshot({ path: screenshot.replace(".png", "-picked.png"), fullPage: true });
+          }
+          // a page of numbers: its days open in a card where the graph was pressed, and the card links to the day's page
+          const graph = page.locator("#trends .graph").first();
+          if (await graph.count()) {
+            stage.now = "opening a day";
+            const box = (await graph.boundingBox())!;
+            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            await page.waitForSelector(".pop", { timeout: 3_000 }).catch(() => found.push("pressing a graph opened no day"));
+            found.push(...(await page.evaluate(inspect)).map((f) => `with a day open: ${f}`));
+            if (screenshot) await page.screenshot({ path: screenshot.replace(".png", "-day.png") });
           }
           stage.now = "reading its links";
           const links: string[] = await page.$$eval("a[href]", (as) => as.map((a) => (a as HTMLAnchorElement).href));

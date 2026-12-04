@@ -84,7 +84,7 @@ function activity(id: number, ago: number, time: string, typeKey: string, name: 
       ...(km >= 5 ? { fastestSplit_5000: o.fast5k ?? 1702.2 } : {}), ...(km >= 10 ? { fastestSplit_10000: 3500.3 } : {}),
       summarizedExerciseSets: typeKey === "strength_training" ? [{ category: "UNKNOWN", reps: 0, volume: 0, sets: 1, maxWeight: 0 }] : undefined,
     },
-    detail: { activityId: id, summaryDTO: { directWorkoutRpe: o.rpe, directWorkoutFeel: o.feel, ...(km ? { beginPotentialStamina: 97, endPotentialStamina: 61 } : {}) } },
+    detail: { activityId: id, summaryDTO: { directWorkoutRpe: o.rpe, directWorkoutFeel: o.feel, ...(km ? { beginPotentialStamina: 97, endPotentialStamina: 61, recoveryHeartRate: 31 } : {}) } },
   };
 }
 

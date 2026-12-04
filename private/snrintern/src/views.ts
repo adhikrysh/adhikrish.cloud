@@ -4,16 +4,18 @@
 // Each view computes once and returns both its numbers (`data`, served as json at /api/<tab>/_views for the agents) and its
 // html (the page), built from the same values, so what an agent reads and what the page shows can't disagree.
 import { escape } from "../../../design/html.ts";
-import { chart, type ChartPoint, type ChartStream } from "./charts.ts";
+import { chart } from "./charts.ts";
 import * as db from "./db.ts";
 import { dailyData } from "./daily.ts";
 import { mapBox } from "./graph.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
-import { ago, amount, DAY, dateField, dayOf, dotBox, filled, finite, fmt, instantOf, isoDay, liftSeries, mean, metricName, metricsOf, perDay, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
-import { overall, overallPage } from "./overall.ts";
+import { ago, DAY, dateField, dayOf, dotBox, filled, finite, instantOf, isoDay, liftSeries, mean, metricsOf, perDay, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
+import { overall } from "./overall.ts";
 import { type Metric, type Tab, type View } from "./schema.ts";
 import { sports, year } from "./sports.ts";
+import { isTrend } from "./trends.ts";
+import { amount, fmt, metricName } from "./units.ts";
 
 export const VIEW_CSS = `
   .views { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
@@ -59,10 +61,8 @@ export const VIEW_CSS = `
   .metric .val.good, .metric .why .good { color: var(--good); } .metric .val.bad, .metric .why .bad { color: var(--bad); }
   .metric .why { grid-column: 1 / span 2; color: var(--muted); font-size: var(--fs-small); display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 2px; }
   svg.box { grid-column: 3; grid-row: 1 / span 2; align-self: center; width: 120px; height: 36px; overflow: visible; }
-  svg.box .usual { fill: var(--muted); opacity: 0.28; }
   svg.box polyline { fill: none; stroke: var(--text); stroke-width: 1.2; stroke-linejoin: round; }
   svg.box circle { fill: var(--text); } svg.box circle.today { fill: var(--bright); }
-  svg.box circle.today.good { fill: var(--good); } svg.box circle.today.bad { fill: var(--bad); }
 `;
 
 /** A number over time: the latest, the change since the first, and a line. `tab` reads another tab's rows. No targets: it shows what happened. */
@@ -122,35 +122,22 @@ function list(v: Extract<View, { kind: "list" }>, { tab, rows, today }: Ctx): Vi
 
 // ---- metrics: numbers that come every day (health) ----
 //
-// A metric row is a verdict and its evidence: one short phrase judging one day, and a box of the last 14 days. The phrase
-// comes from the closest thing to a source of truth (see Metric in schema.ts): garmin's own word for the day, garmin's
-// published bands, garmin's goal, and only where garmin has nothing, your own history (higher or lower than 80% of the 28
-// days before). Fixed rules, no model: no cost, and the same numbers always read the same. Green is good, red is bad.
+// A verdict on one day of each metric, for the agents (the page draws the numbers themselves: src/trends). The word comes from the
+// closest thing to a source of truth (see Metric in schema.ts): garmin's own word for the day, garmin's published bands, garmin's
+// goal, and only where garmin has nothing, your own history (higher or lower than 80% of the 28 days before). Fixed rules, no model.
 
-const RECENT = 125; // rows a metrics view reads: 90 days for "highest in 3 months", 28 for the band, 7 to spare
-const BOX = 14; // days in a row's box
-export type Verdict = { day: db.Row; value: number; word: string; tone: "" | "good" | "bad"; band: [number, number] | null; box: { t: number; y: number }[]; soFar?: number };
+const RECENT = 125; // rows a metrics view reads: 28 for the band, and far enough back for a number that skips weeks
+type Verdict = { day: db.Row; value: number; word: string; tone: "" | "good" | "bad"; band: [number, number] | null; soFar?: number };
+const points = (rows: db.Row[], dateF: string, field: string) =>
+  rows.map((r) => ({ t: dayOf(r[dateF]), y: Number(r[field]), row: r })).filter((p): p is Pt & { row: db.Row } => p.t !== null && filled(p.row[field]) && finite(p.y));
 
-/** Judges one metric's newest day (or newest finished day), or the day `on`, by the first rule it has. rows: oldest first. */
-/** A metric's points from a set of rows, parsed once per rows array and metric: the health list judges every metric on every
- * day it shows, from the same rows, so without this each call re-parsed the whole window (about 500 calls a page). */
-const pointCache = new WeakMap<db.Row[], Map<string, (Pt & { row: db.Row })[]>>();
-function points(rows: db.Row[], dateF: string, field: string): (Pt & { row: db.Row })[] {
-  let byField = pointCache.get(rows);
-  if (!byField) pointCache.set(rows, (byField = new Map()));
-  const key = `${dateF}\u0000${field}`;
-  let pts = byField.get(key);
-  if (!pts) byField.set(key, (pts = rows.map((r) => ({ t: dayOf(r[dateF]), y: Number(r[field]), row: r })).filter((p): p is Pt & { row: db.Row } => p.t !== null && filled(p.row[field]) && finite(p.y))));
-  return pts;
-}
-
-export function judge(tab: Tab, m: Metric, rows: db.Row[], newestDate: string | null, today: number, on?: string): Verdict | null {
+/** Judges one metric's newest day (or newest finished day) by the first rule it has. rows: oldest first. */
+function judge(tab: Tab, m: Metric, rows: db.Row[], newestDate: string | null, today: number): Verdict | null {
   const dateF = dateField(tab), f = tab.fields.find((x) => x.name === m.field);
   const pts = points(rows, dateF, m.field);
   if (!pts.length) return null;
   let at = pts.length - 1, soFar: number | undefined;
-  if (on !== undefined) { at = pts.findIndex((p) => String(p.row[dateF]).slice(0, 10) === on); if (at < 0) return null; }
-  else if (m.finished && pts.length > 1 && String(pts[at].row[dateF]) === liveDay(newestDate, today)) { soFar = pts[at].y; at--; } // today isn't done: judge yesterday
+  if (m.finished && pts.length > 1 && String(pts[at].row[dateF]) === liveDay(newestDate, today)) { soFar = pts[at].y; at--; } // today isn't done: judge yesterday
   const day = pts[at];
   let value = day.y, word = "", tone: Verdict["tone"] = "", band: [number, number] | null = null;
   const label = m.label ? String(day.row[m.label.field] ?? "") : "";
@@ -182,48 +169,11 @@ export function judge(tab: Tab, m: Metric, rows: db.Row[], newestDate: string | 
     else if (band && day.y < band[0]) { word = "lower than usual"; tone = m.better ? (m.better === "lower" ? "good" : "bad") : ""; }
     else if (band) word = "usual";
   }
-  const box = pts.filter((p) => p.t <= day.t && p.t > day.t - BOX * DAY).map((p) => ({ t: p.t, y: p.y }));
-  return { day: day.row, value, word, tone, band, box, soFar };
+  return { day: day.row, value, word, tone, band, soFar };
 }
 /** The newest date if it is today where you are (garmin's dates are local, so today or yesterday in utc), else null: a tab that
  * hasn't synced for days has no "today", so nothing reads as today, yesterday or "so far". */
 const liveDay = (d: string | null, today: number) => (d !== null && (dayOf(d) ?? 0) >= today - DAY ? d : null);
-
-/**
- * A day's big picture in a few words: each metric with `log` words is judged on that day, and the ones judged good or bad
- * give their words, bad first, at most two, repeats merged ("well recovered" from both hrv and resting hr counts once).
- * Nothing outside usual: "an ordinary day". Today's tallies aren't finished, so they say nothing yet. rows: oldest first,
- * including the 28 days before `date`.
- */
-export function dayWords(tab: Tab, rows: db.Row[], date: string, newestDate: string | null, today: number): { text: string; tone: "" | "good" | "bad" }[] {
-  const out: { text: string; tone: "good" | "bad" }[] = [];
-  for (const m of metricsOf(tab)) {
-    if ((!m.log?.good && !m.log?.bad) || m.change || (m.finished && date === liveDay(newestDate, today))) continue;
-    const v = judge(tab, m, rows, newestDate, today, date);
-    const text = v?.tone === "good" ? m.log?.good : v?.tone === "bad" ? m.log?.bad : undefined;
-    if (text && v && !out.some((o) => o.text === text)) out.push({ text, tone: v.tone as "good" | "bad" });
-  }
-  out.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "bad" ? -1 : 1));
-  return out.length ? out.slice(0, 2) : [{ text: "an ordinary day", tone: "" }];
-}
-
-/** A row's box: its last 14 days as dots joined by a line, on a scale fitted to them and the band, the band shaded, the judged
- * day white (or green / red with the words). A gap of more than 2 days (watch off) leaves the line open. Static svg: the box
- * is evidence to glance at; the full page is where you explore. */
-function box(v: Verdict, end: number): string {
-  const W = 120, H = 36, P = 4, ys = [...v.box.map((p) => p.y), ...(v.band ?? [])];
-  let lo = Math.min(...ys), hi = Math.max(...ys);
-  if (hi === lo) { lo -= 1; hi += 1; }
-  const X = (t: number) => P + ((t - (end - (BOX - 1) * DAY)) / ((BOX - 1) * DAY)) * (W - 2 * P), Y = (y: number) => P + (1 - (y - lo) / (hi - lo)) * (H - 2 * P);
-  const band = v.band ? `<rect class="usual" x="0" y="${Y(v.band[1]).toFixed(1)}" width="${W}" height="${Math.max(1, Y(v.band[0]) - Y(v.band[1])).toFixed(1)}"/>` : "";
-  const dots = v.box.map((p, i) => i === v.box.length - 1
-    ? `<circle class="today${v.tone ? ` ${v.tone}` : ""}" cx="${X(p.t).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="3.5"/>`
-    : `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="2"/>`).join("");
-  const runs: { t: number; y: number }[][] = [];
-  for (const p of v.box) { const last = runs.at(-1)?.at(-1); if (!last || p.t - last.t > 2 * DAY) runs.push([p]); else runs.at(-1)!.push(p); }
-  const lines = runs.filter((r) => r.length > 1).map((r) => `<polyline points="${r.map((p) => `${X(p.t).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ")}"/>`).join("");
-  return `<svg class="box" viewBox="0 0 ${W} ${H}" aria-hidden="true">${band}${lines}${dots}</svg>`;
-}
 
 /** Every reading of the tab's slow numbers (`change`), oldest first: vo2max comes with a run, so the window the daily numbers
  * use can hold one reading or none, and how it moved is the point. */
@@ -234,78 +184,28 @@ async function slowRows(tab: Tab, database: D1Database, list: Metric[]): Promise
     ({ id: h.id, [dateF]: h.date, ...Object.fromEntries(names.flatMap((n, i) => (h.values[i] === null ? [] : [[n, h.values[i]]]))) }) as unknown as db.Row);
 }
 
-/** The last 14 readings, evenly spaced, for a number that doesn't come daily. */
-const rare = (rows: db.Row[], dateF: string, field: string) => { const ys = points(rows, dateF, field).map((p) => p.y); return ys.length > 1 ? dotBox(ys.slice(-BOX)) : "<span></span>"; };
-
-/** Each metric as one line: its name and the judged day's value, the words under them, the 14-day box on the right.
- * The whole row opens the metric's full page. */
+/** Each metric judged on its newest day. */
 async function metrics(v: Extract<View, { kind: "metrics" }>, { tab: own, recent, database, today }: Ctx): Promise<ViewResult | null> {
   const tab = v.tab ? await db.tab(database, v.tab) : own;
   if (!tab) return null;
   // another tab's numbers come when they come (a weigh-in), so all of them are read, not the last months'
-  const rows = v.tab ? (await db.list(database, tab)).reverse() : await recent(), list = v.tab ? metricsOf(tab) : v.metrics ?? [], dateF = dateField(tab);
+  const rows = v.tab ? (await db.list(database, tab)).reverse() : await recent(), list = (v.tab ? metricsOf(tab) : v.metrics ?? []).filter((m) => !m.tab) /* another tab's number is in that tab's rows */, dateF = dateField(tab);
   const slow = v.tab ? rows : await slowRows(tab, database, list);
   const newestDate = rows.length ? String(rows.at(-1)![dateF]) : null, newestT = newestDate ? dayOf(newestDate) : null;
   const data: Record<string, unknown>[] = [];
-  const items = list.map((m) => {
+  for (const m of list) {
     const from = m.change ? slow : rows, f = tab.fields.find((x) => x.name === m.field), verdict = judge(tab, m, from, newestDate, today);
-    if (!verdict) return "";
+    if (!verdict) continue;
     const t = dayOf(verdict.day[dateF])!;
     const live = liveDay(newestDate, today) ? newestT : null;
     const when = live === null ? short(t) : t === live ? "today" : t === live - DAY ? "yesterday" : short(t);
-    const words = [...(verdict.word ? [`<span${verdict.tone ? ` class="${verdict.tone}"` : ""}>${escape(verdict.word)}</span>`] : []),
-      `<span>${escape(when)}</span>`, ...(verdict.soFar !== undefined ? [`<span>today so far ${escape(amount(f, verdict.soFar))}</span>`] : [])];
     const shown = m.per === "week" ? `${Math.round(verdict.value)}${f?.unit ? ` ${f.unit}` : ""}` : amount(f, verdict.value);
     data.push({ field: m.field, name: metricName(m.field), value: verdict.value, shown, verdict: verdict.word || null, tone: verdict.tone || null,
       day: String(verdict.day[dateF]).slice(0, 10), when, ...(m.per === "week" ? { per: "week" } : {}),
       ...(verdict.soFar !== undefined ? { today_so_far: verdict.soFar } : {}), ...(verdict.band ? { usual: verdict.band.map((x) => Math.round(x * 10) / 10) } : {}) });
-    return `<a class="metric" href="/${tab.slug}/metrics/${m.field}"><span class="name">${escape(metricName(m.field))}</span><span class="val${verdict.tone ? ` ${verdict.tone}` : ""}">${escape(shown)}</span><span class="why">${words.join("")}</span>${!m.change && verdict.box.length > 1 ? box(verdict, t) : rare(from, dateF, m.field)}</a>`;
-  }).filter(Boolean);
-  return items.length ? result("metrics", v.label, { metrics: data }, `<div class="metrics">${items.join("")}</div>`) : null;
-}
-
-const STREAM_DAYS = 3; // the newest days whose streams a full page carries (1d, 3d)
-
-/** One metric's full page: its streams first (1d, 3d) when it has them, then every day since the first as dots on a scale
- * fitted to them; your usual band as two dashed lines; the best week in green; the last two weeks listed, each opening its day. */
-export async function metricPage(tab: Tab, database: D1Database, name: string): Promise<string | null> {
-  if (name === "overall" && tab.views?.some((v) => v.kind === "overall")) return overallPage(tab, database, await todayHere(database));
-  const metric = metricsOf(tab).find((m) => m.field === name);
-  const f = tab.fields.find((x) => x.name === name);
-  if (!metric || !f) return null;
-  const today = await todayHere(database);
-  const [entries, recentStreams, recentRows] = await Promise.all([db.history(database, tab, dateField(tab), [name]),
-    metric.stream ? db.recentSeries(database, tab.slug, dateField(tab), STREAM_DAYS) : Promise.resolve([]),
-    metric.change ? slowRows(tab, database, [metric]) : db.since(database, tab, dateField(tab), isoDay(today - (RECENT - 1) * DAY))]);
-  const pts = entries.map((h) => ({ t: dayOf(h.date), y: Number(h.values[0]), id: h.id })).filter((p): p is { t: number; y: number; id: number } => p.t !== null && finite(p.y));
-  const head = `<h1>${escape(metricName(name))}</h1>`;
-  if (!pts.length) return `${head}<p class="lift-best">nothing yet</p>`;
-  const verdict = judge(tab, metric, recentRows, recentRows.length ? String(recentRows.at(-1)![dateField(tab)]) : null, today);
-  let best: { from: number; to: number; avg: number } | null = null;
-  if (metric.better) { // the seven days with a value whose average is best; fewer than seven, the best day
-    const n = Math.min(7, pts.length), better = (a: number, b: number) => (metric.better === "higher" ? a > b : a < b);
-    for (let i = n - 1; i < pts.length; i++) {
-      const avg = mean(pts.slice(i - n + 1, i + 1).map((p) => p.y));
-      if (!best || better(avg, best.avg)) best = { from: i - n + 1, to: i, avg };
-    }
   }
-  const week = best ? pts.slice(best.from, best.to + 1) : [];
-  const byDay = new Map<string, ChartPoint>();
-  for (const p of pts) byDay.set(isoDay(p.t), [isoDay(p.t), p.y, p.id]);
-  const plot = chart({ points: [...byDay.values()], streams: metric.stream ? streamsOf(recentStreams, metric.stream) : undefined, base: `/${tab.slug}/`,
-    unit: f.unit, int: f.type === "int", usual: verdict?.band ?? undefined, best: week.length > 1 ? [isoDay(week[0].t), isoDay(week.at(-1)!.t)] : undefined });
-  const inBest = new Set(week.map((p) => p.id));
-  const lastDays = [...pts].reverse().slice(0, 14).map((p) => `<li><a href="/${tab.slug}/${p.id}">${short(p.t)}</a><span class="sets"><span${inBest.has(p.id) ? ' class="good"' : ""}>${escape(amount(f, p.y))}</span></span></li>`);
-  // just the value and its verdict: the chart says the rest (the best week is drawn in green on it)
-  const lines = verdict ? `<p class="verdict"><span class="${verdict.tone}">${escape(amount(f, verdict.value))}</span>${verdict.word ? ` <span class="${verdict.tone}">${escape(verdict.word)}</span>` : ""}</p>` : "";
-  return `${head}
-${lines}
-${plot}
-<ul class="sessions">${lastDays.join("")}</ul>`;
+  return data.length ? { kind: "metrics", label: v.label, data: { metrics: data }, html: "" } : null;
 }
-/** The streams of the newest days that have this one, oldest first. */
-const streamsOf = (recent: { id: number; date: string; series: db.Series }[], name: string): ChartStream[] =>
-  recent.filter((r) => r.series[name]?.points?.length).map((r) => ({ date: r.date, id: r.id, points: r.series[name].points })).reverse();
 
 /** How many came true next to how sure you said you were, and for the agents the same for each confidence level. On the page once
  * `min` (10) are settled: a share of fewer says little. Nothing until one is. */
@@ -551,6 +451,7 @@ export async function computeViews(all: Tab, database: D1Database, only: (v: Vie
       case "records": return records(v, ctx);
       case "graph": return graphView(v, ctx);
       case "cards": return cards(v, ctx);
+      case "form": return null; // the page's own sum of numbers the agents already have (src/trends)
       case "horizons": return { kind: "horizons" as const, label: "daily", data: dailyData(tab, rows, isoDay(today)), html: "" };
     }
   }));
@@ -561,6 +462,6 @@ export async function computeViews(all: Tab, database: D1Database, only: (v: Vie
 
 /** The views as the page shows them; the ones kept for the agents aren't worked out. */
 export async function renderViews(tab: Tab, database: D1Database): Promise<string> {
-  const html = (await computeViews(tab, database, (v) => v.page !== false)).map((v) => v.html).join("\n");
+  const html = (await computeViews(tab, database, (v) => v.page !== false && !isTrend(v))).map((v) => v.html).join("\n");
   return html ? `<div class="views">\n${html}\n</div>` : "";
 }

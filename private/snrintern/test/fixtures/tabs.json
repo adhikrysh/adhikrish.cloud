@@ -182,10 +182,12 @@
     "label": "body",
     "metrics": [
      {
-      "field": "bodyweight_kg"
+      "field": "bodyweight_kg",
+      "name": "weight"
      },
      {
-      "field": "bodyfat_percentage"
+      "field": "bodyfat_percentage",
+      "name": "body fat"
      }
     ]
    }
@@ -434,6 +436,13 @@
     "section": "effort"
    },
    {
+    "name": "hr_recovery",
+    "type": "int",
+    "min": 0,
+    "unit": "bpm",
+    "section": "effort"
+   },
+   {
     "name": "calories",
     "type": "int",
     "min": 0,
@@ -632,21 +641,75 @@
   ],
   "views": [
    {
-    "kind": "overall"
+    "kind": "overall",
+    "page": false
+   },
+   {
+    "kind": "form",
+    "of": [
+     {
+      "name": "heart",
+      "fields": [
+       "hrv_ms",
+       "resting_hr"
+      ]
+     },
+     {
+      "name": "sleep",
+      "fields": [
+       "sleep_score"
+      ]
+     }
+    ]
    },
    {
     "kind": "metrics",
-    "label": "fitness",
+    "label": "sleep",
     "metrics": [
      {
-      "field": "vo2max",
+      "field": "sleep_min",
+      "name": "time asleep",
       "better": "higher",
-      "change": true
+      "goal": "sleep_need_min",
+      "times": [
+       "bedtime",
+       "wake_time"
+      ],
+      "parts": [
+       {
+        "field": "sleep_deep_min",
+        "name": "deep",
+        "better": "higher"
+       },
+       {
+        "field": "sleep_rem_min",
+        "name": "rem",
+        "better": "higher"
+       },
+       {
+        "field": "sleep_light_min",
+        "name": "light"
+       },
+       {
+        "field": "sleep_awake_min",
+        "name": "awake",
+        "better": "lower"
+       }
+      ]
      },
      {
-      "field": "fitness_age",
-      "better": "lower",
-      "change": true
+      "field": "sleep_score",
+      "label": {
+       "field": "sleep_score_label",
+       "good": [
+        "excellent",
+        "good"
+       ],
+       "bad": [
+        "poor"
+       ]
+      },
+      "better": "higher"
      }
     ]
    },
@@ -654,16 +717,6 @@
     "kind": "metrics",
     "label": "recovery",
     "metrics": [
-     {
-      "field": "resting_hr",
-      "better": "lower",
-      "limit": 100,
-      "stream": "heart rate",
-      "log": {
-       "good": "well recovered",
-       "bad": "under-recovered"
-      }
-     },
      {
       "field": "hrv_ms",
       "label": {
@@ -677,11 +730,13 @@
         "unbalanced"
        ]
       },
-      "stream": "overnight hrv",
-      "log": {
-       "bad": "under-recovered"
-      },
       "better": "higher"
+     },
+     {
+      "field": "resting_hr",
+      "name": "resting heart rate",
+      "better": "lower",
+      "limit": 100
      },
      {
       "field": "body_battery_at_wake",
@@ -706,44 +761,11 @@
         "tone": "good"
        }
       ],
-      "stream": "body battery",
-      "log": {
-       "good": "well recovered",
-       "bad": "under-recovered"
-      },
       "better": "higher"
-     }
-    ]
-   },
-   {
-    "kind": "metrics",
-    "label": "sleep",
-    "metrics": [
-     {
-      "field": "sleep_score",
-      "label": {
-       "field": "sleep_score_label",
-       "good": [
-        "excellent",
-        "good"
-       ],
-       "bad": [
-        "poor"
-       ]
-      },
-      "log": {
-       "good": "slept well",
-       "bad": "poor sleep"
-      },
-      "better": "higher"
-     },
-     {
-      "field": "sleep_min",
-      "better": "higher",
-      "goal": "sleep_need_min"
      },
      {
       "field": "stress_avg",
+      "name": "stress",
       "scale": [
        {
         "upTo": 25,
@@ -765,29 +787,45 @@
         "tone": "bad"
        }
       ],
-      "log": {
-       "good": "calm day",
-       "bad": "stressful day"
-      },
       "better": "lower"
      }
     ]
    },
    {
     "kind": "metrics",
-    "label": "activity",
+    "label": "fitness",
+    "metrics": [
+     {
+      "field": "vo2max",
+      "better": "higher",
+      "change": true
+     },
+     {
+      "tab": "training",
+      "field": "hr_recovery",
+      "name": "heart rate recovery",
+      "better": "higher"
+     },
+     {
+      "field": "fitness_age",
+      "better": "lower",
+      "change": true
+     }
+    ]
+   },
+   {
+    "kind": "metrics",
+    "label": "movement",
     "metrics": [
      {
       "field": "steps",
       "goal": "step_goal",
       "finished": true,
-      "log": {
-       "good": "active day"
-      },
       "better": "higher"
      },
      {
       "field": "intensity_min",
+      "name": "hard minutes",
       "goal": "intensity_goal",
       "per": "week",
       "finished": true,
@@ -802,7 +840,7 @@
    }
   ],
   "list": false,
-  "search": "heart, sleep, 2026-11",
+  "search": "numbers, days",
   "fields": [
    {
     "name": "date",

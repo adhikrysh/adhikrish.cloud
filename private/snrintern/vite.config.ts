@@ -23,7 +23,7 @@ function libraries() {
 }
 
 /** The browser code in src, one file each: `import { path } from "virtual:day"` is where it's served, the same in dev. */
-const BUNDLES = { day: "src/day/main.tsx", map: "src/map/main.ts" };
+const BUNDLES = { day: "src/day/main.tsx", map: "src/map/main.ts", trends: "src/trends/main.tsx" };
 type Bundle = keyof typeof BUNDLES;
 /** Bundles one into a file named after its contents: its path, and the sources it came from. */
 async function bundle(name: Bundle) {

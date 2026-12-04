@@ -2,9 +2,9 @@
 //   /_health         readiness for the uptime page (underscored like every system path, so no tab slug can shadow it)
 //   /api/...         json api (src/api.ts): dots and scripts
 //   /                the first tab (daily)
-//   /<tab>, /<tab>/<id>, /<tab>/lifts/<exercise>, /<tab>/metrics/<field>, /<tab>/<sport>/<number>, /coaches/<coach>, /coaches/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
+//   /<tab>, /<tab>/<id>, /<tab>/lifts/<exercise>, /<tab>/<sport>/<number>, /coaches/<coach>, /coaches/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
 //   except the hourly garmin sync (src/garmin.ts), which writes the health, training and body tabs directly.
-//   /_charts-*.js, /_map-*.js, /_day-*.js   browser code: files cloudflare serves without running this (vite.config.ts)
+//   /_charts-*.js, /_map-*.js, /_day-*.js, /_trends-*.js   browser code: files cloudflare serves without running this (vite.config.ts)
 // Every request that gets here, except /_health, must carry the jwt cloudflare access signs for requests it let in.
 import base from "../../../design/base.css?raw";
 import list from "../../../design/list.css?raw";
@@ -17,7 +17,7 @@ import { sync, syncTrack } from "./garmin.ts";
 import { dailyRoute, drawnDays } from "./daily.ts";
 import { meetingsStatement, written } from "./meetings.ts";
 import type { Meeting } from "./day/model.ts";
-import { agentsPage, coachPage, dailyPage, exercisePage, metricHistoryPage, rowPage, skillPage, sportNumberPage, tabPage, type Site } from "./page.ts";
+import { agentsPage, coachPage, dailyPage, exercisePage, rowPage, skillPage, sportNumberPage, tabPage, type Site } from "./page.ts";
 
 type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
@@ -85,11 +85,7 @@ export default {
       const offset = offsetOf(read.also[0][0]);
       return html(dailyPage(site, tab, read.rows, dayAt(offset), route, env.BIRTHDAY, written(read.also[1] ?? [], offset)));
     }
-    if (!id) return html(await tabPage(site, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1)));
-    if (id === "metrics" && name) {
-      const metric = await metricHistoryPage(site, env.DB, tab, decodeURIComponent(name));
-      return metric ? html(metric) : html("not found", 404);
-    }
+    if (!id) return html(await tabPage(site, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1), env.BIRTHDAY));
     if (id === "lifts" && name) {
       const lift = await exercisePage(site, env.DB, tab, decodeURIComponent(name));
       return lift ? html(lift) : html("not found", 404);

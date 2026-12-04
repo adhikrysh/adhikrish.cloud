@@ -14,11 +14,12 @@ import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { MAP_CSS, withMap } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
-import { amount, metricName, metricsOf } from "./measure.ts";
-import { OVERALL_CSS } from "./overall.ts";
 import { sportPage, SPORTS_CSS } from "./sports.ts";
 import { paces, splits, type Point, type Track } from "./track.ts";
-import { dayWords, LIFT_CSS, liftPage, matches, metricPage, renderViews, VIEW_CSS } from "./views.ts";
+import { amount, grouped, hhmm, metricName } from "./units.ts";
+import { isBirthday, weeksLived } from "./live.ts";
+import { isTrend, trends, TRENDS_CSS } from "./trends.ts";
+import { LIFT_CSS, liftPage, matches, renderViews, VIEW_CSS } from "./views.ts";
 
 /** Asks the browser to fetch a page when you point at its link or start to press it, so it's already here when you click. Browsers
  * that don't know this skip it. Every page is a plain read, and a write from the site drops what was fetched (src/index.ts). */
@@ -53,6 +54,7 @@ const CSS = `
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
   .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
+  .life { flex: none !important; margin-right: auto; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
   .column { max-width: 640px; margin-inline: auto; }
   .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
   .search { position: relative; }
@@ -74,7 +76,6 @@ const CSS = `
   .links { margin-top: 6px; font-size: var(--fs-small); display: flex; gap: 16px; flex-wrap: wrap; }
   .links a { color: var(--muted); }
   .aside { display: inline-flex; gap: 12px; align-items: baseline; font-size: var(--fs-tiny); }
-  .aside.words { font-size: var(--fs-small); }
   .meta { color: var(--muted); font-size: var(--fs-small); margin-top: 10px; }
   .detail h2 { font-size: var(--fs-small); font-weight: 450; color: var(--faint); margin-top: 32px; }
   .prose { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
@@ -115,14 +116,18 @@ const CSS = `
   .part .bar i { display: block; background: var(--muted); }
   .part .bar i:nth-child(2) { background: var(--faint); } .part .bar i:nth-child(3) { background: var(--ghost); } .part .bar i:nth-child(4) { background: var(--line); }
   .part .keys { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: var(--fs-small); margin-top: 6px; }
-  .timeline { margin-top: 28px; }
-  .timeline svg { width: 100%; max-width: 460px; height: auto; display: block; margin-top: 8px; overflow: visible; }
+  .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; margin-top: 24px; }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 40px 48px; align-items: start; margin-top: 48px; font-size: var(--fs-small); }
+  .numbers > div > :first-child, .numbers .section h2 { margin-top: 0; }
+  .numbers dl + .section { margin-top: 28px; }
+  .timeline { padding: 20px 24px; border-radius: 20px; background: var(--surface); } .detail .timeline h2 { margin: 0; color: var(--text); }
+  .timeline svg { width: 100%; max-width: 460px; height: auto; display: block; margin-top: 12px; overflow: visible; }
   .timeline polyline { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
   .timeline text { fill: var(--faint); font-size: var(--fs-tiny); }
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
   /* a phone gets the same page with its sides under each other, and the search across it */
-  @media (max-width: 720px) { .top { margin-bottom: 24px; } .top > * { flex: 1; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } }
+  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } }
   @media (pointer: coarse) { .search input { font-size: var(--fs-body); } } /* an iphone zooms the whole page into any field smaller than 16px */
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
@@ -305,34 +310,25 @@ export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, r
 /** Rows a page shows. A tab grouped by a value is one page: its groups are collapsed, and pages would split one. */
 const PAGE = 50;
 
-export async function tabPage(site: Site, database: D1Database, tab: Tab, q: string, at: number): Promise<string> {
+export async function tabPage(site: Site, database: D1Database, tab: Tab, q: string, at: number, birthday?: string): Promise<string> {
   const groupBy = tab.group ? field(tab, tab.group) : undefined;
   const byDay = groupBy && (groupBy.type === "date" || groupBy.type === "datetime") ? groupBy : undefined;
+  const drawn = !!tab.views?.some(isTrend) && ((!q && at === 1) || tab.list === false); // graphs, from src/trends
   const whole = tab.list === false && !!tab.views?.some((v) => v.page !== false && (v.kind === "cards" || v.kind === "graph")); // its views show every row
-  const paged = !groupBy || !!byDay, listed = !whole && (tab.list !== false || !!q); // a tab without a list shows its rows only to a search
+  const paged = !groupBy || !!byDay, listed = !whole && (tab.list !== false || (!!q && !drawn)); // a tab without a list shows its rows only to a search
   const [rows, views, total, today] = await Promise.all([
     listed ? db.list(database, tab, { q: q || undefined, ...(paged ? { limit: PAGE, offset: (at - 1) * PAGE } : {}) }) : Promise.resolve([]),
     (q || at > 1) && tab.list !== false ? Promise.resolve("") : renderViews(tab, database),
     listed && paged ? db.countMatching(database, tab, q || undefined) : Promise.resolve(0),
     todayHere(database),
   ]);
-  // a tab whose metrics carry good / bad words (health): each day in the list reads as its big picture instead of numbers
-  let words: Map<number, string> | null = null;
-  if (tab.sort !== "id" && rows.length && metricsOf(tab).some((m) => m.log?.good || m.log?.bad)) {
-    const dateF = tab.sort, dates = rows.map((r) => String(r[dateF] ?? "").slice(0, 10)).filter(Boolean).sort();
-    const from = new Date(Date.parse(`${dates[0]}T00:00:00Z`) - 28 * 86_400_000).toISOString().slice(0, 10);
-    const [context, newest] = await Promise.all([db.since(database, tab, dateF, from), db.list(database, tab, { limit: 1 })]);
-    const newestDate = newest[0] ? String(newest[0][dateF]).slice(0, 10) : null;
-    words = new Map(rows.map((r) => [r.id, dayWords(tab, context, String(r[dateF]).slice(0, 10), newestDate, today)
-      .map((w) => `<span${w.tone ? ` class="${w.tone}"` : ""}>${escape(w.text)}</span>`).join("")]));
-  }
   const item = (row: db.Row) => {
     // inside a day group the day is the heading, so the row leaves its date (and time) out
-    const aside = words?.get(row.id) ?? bits(tab, row, tab.aside.filter((n) => n !== byDay?.name), "aside", today);
+    const aside = bits(tab, row, tab.aside.filter((n) => n !== byDay?.name), "aside", today);
     const line = bits(tab, row, tab.line, "line", today);
     const snippet = tab.snippet && present(row[tab.snippet]) ? `\n            <p class="snippet">${escape(row[tab.snippet])}</p>` : "";
     return `          <li>
-            <a class="head" href="/${tab.slug}/${row.id}"><span>${titleOf(tab, row, "aside")}</span><small class="aside${words ? " words" : ""}">${aside}</small></a>${line ? `\n            <p class="line bits">${line}</p>` : ""}${snippet}
+            <a class="head" href="/${tab.slug}/${row.id}"><span>${titleOf(tab, row, "aside")}</span><small class="aside">${aside}</small></a>${line ? `\n            <p class="line bits">${line}</p>` : ""}${snippet}
             ${links(tab, row, today)}
           </li>`;
   };
@@ -360,14 +356,20 @@ export async function tabPage(site: Site, database: D1Database, tab: Tab, q: str
   const icon = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>`;
   const search = `<form class="search" action="/${tab.slug}" role="search"${whole ? " data-whole" : ""}>${icon}<input type="search" name="q" value="${escape(q)}" placeholder="${escape(tab.search ?? "search")}" aria-label="search ${escape(tab.label)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>`;
   const empty = `      <p class="empty">${q ? `nothing matches "${escape(q)}"` : at > 1 ? "nothing older" : "nothing yet"}.</p>`;
-  const body = `${tab.list === false ? views.replace('class="views"', 'class="views found"') : views}
+  const graphs = drawn ? await trends(database, tab, site.tabs, today) : "";
+  if (drawn && tab.list === false) { // the graphs list every day, so their own search finds them
+    const life = tab.live === "weeks_left" && isBirthday(birthday) ? weeksLived(birthday, today) : null;
+    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: VIEW_CSS + TRENDS_CSS, body: `${graphs}\n${views}`,
+      search: `${life ? `<p class="life"><b>${grouped(life.lived)}</b> / ${grouped(life.of)} weeks</p>` : ""}<div id="finder" class="finder"></div>` });
+  }
+  const body = `${graphs}${tab.list === false ? views.replace('class="views"', 'class="views found"') : views}
       <div class="results">
 ${listed ? (rows.length ? `      <div class="rows">\n${list}\n      </div>` : empty) : whole && !views ? empty : ""}
 ${pager(tab, q, at, Math.ceil(total / PAGE))}
       </div>
       ${LIVE_SEARCH}`;
   const has = (...kinds: string[]) => tab.views?.some((v) => kinds.includes(v.kind));
-  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards"), body, css: VIEW_CSS + (has("overall") ? OVERALL_CSS : "") + (has("year", "sports") ? SPORTS_CSS : "") });
+  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards") || drawn, body, css: VIEW_CSS + (drawn ? TRENDS_CSS : "") + (has("year", "sports") ? SPORTS_CSS : "") });
 }
 
 /** The pages under a paged list, newest first: every page when there are few, else 1 2 3, the pages beside the one you're on and
@@ -383,9 +385,6 @@ function pager(tab: Tab, q: string, at: number, pages: number): string {
   ]);
   return `      <nav class="pager" aria-label="pages">${items.join("")}</nav>`;
 }
-
-/** A clock time for minutes from midnight ("-20" is 11:40pm the night before). */
-const hhmm = (m: number) => { const d = ((Math.round(m) % 1440) + 1440) % 1440, h = Math.floor(d / 60); return `${h % 12 || 12}${d % 60 ? `:${String(d % 60).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`; };
 
 /** What a timeline measures time in, and how it reads; `flip` puts the smallest value on top (a pace: faster is higher). */
 type Scale = { ticks?: number[]; time: (m: number) => string; value: (v: number) => string; gap?: number; flip?: boolean; about: string };
@@ -432,20 +431,19 @@ function route(track: Point[]): string {
   return `<section class="timeline route"><h2>route</h2><svg viewBox="0 0 ${W} ${(h * k + 2 * P).toFixed(0)}" role="img" aria-label="the way the run went"><polyline points="${at.map((p) => `${x(p)},${y(p)}`).join(" ")}"/><circle cx="${x(at[0])}" cy="${y(at[0])}" r="4"/></svg></section>`;
 }
 
-/** A run from its track: pace, heart rate and height through it, the kilometres, and the way it went. */
-function run(track: Point[]): string {
+/** A run from its track: pace, heart rate and height through it and the way it went as graphs, and its kilometres. */
+function run(track: Point[]): { graphs: string[]; kilometres: string } {
   const end = track.at(-1)![0] / 60, every = [5, 10, 15, 30, 60].find((n) => end / n <= 6) ?? 120, ticks = Array.from({ length: Math.floor(end / every) + 1 }, (_, i) => i * every);
-  const clock = (m: number) => (m ? `${m} min` : "0"), pace = (v: number) => amount({ name: "", type: "number", unit: "min/km" }, v);
+  const clock = (m: number) => (m ? `${m} min` : "0"), pace = (v: number) => amount({ unit: "min/km" }, v);
   const base = { ticks: [...ticks.filter((t) => end - t > every * 0.8), end], time: (m: number) => clock(Math.round(m)), gap: 1, about: "run" };
   const through = (value: (p: Point, i: number) => number | null) => track.flatMap((p, i): [number, number][] => { const v = value(p, i); return v === null ? [] : [[p[0] / 60, v]]; });
   const speeds = paces(track), kms = splits(track);
-  return [
+  return { graphs: [
     timeline("pace", { points: through((_, i) => speeds[i]) }, { ...base, value: pace, flip: true }),
     timeline("heart rate", { points: through((p) => p[1]) }, { ...base, value: (v) => `${v} bpm` }),
     timeline("height", { points: through((p) => p[3]) }, { ...base, value: (v) => `${Math.round(v)} m` }),
-    kms.length ? `<section class="section"><h2><span class="pill">kilometres</span></h2><dl class="pairs">${kms.map((k, i) => `<dt>${k.km === 1 ? i + 1 : `last ${Math.round(k.km * 100) * 10} m`}</dt><dd>${pace(k.seconds / 60 / k.km)}${k.heart === null ? "" : ` <small>${Math.round(k.heart)} bpm</small>`}</dd>`).join("")}</dl></section>` : "",
     route(track),
-  ].join("\n");
+  ], kilometres: kms.length ? `<section class="section"><h2><span class="pill">kilometres</span></h2><dl class="pairs">${kms.map((k, i) => `<dt>${k.km === 1 ? i + 1 : `last ${Math.round(k.km * 100) * 10} m`}</dt><dd>${pace(k.seconds / 60 / k.km)}${k.heart === null ? "" : ` <small>${Math.round(k.heart)} bpm</small>`}</dd>`).join("")}</dl></section>` : "" };
 }
 
 /** A part (sleep: deep, light, rem, awake) as one bar, each field its share, with the amounts under it. */
@@ -461,8 +459,8 @@ function part(tab: Tab, row: db.Row, p: { label: string; fields: string[] }): st
 /** A value in a row page's list: numbers in their unit ("28:22", "148 bpm"), everything else as on the row's aside. */
 const detailValue = (f: Field, v: Value, today: number) => (f.type === "int" || f.type === "number" ? escape(amount(f, Number(v))) : show(f, v, f.type === "ref" ? "detail" : "aside", today));
 
-/** A day of numbers (a tab with parts: health): each section's numbers under its heading, the parts as bars, then the day's timelines. */
-function sectioned(tab: Tab, row: db.Row, series: db.Series, sessions: db.Row[], today: number): string {
+/** A day of numbers (a tab with parts: health): each section's numbers under its heading, the parts as bars. */
+function sectioned(tab: Tab, row: db.Row, today: number): string[] {
   const inParts = new Set((tab.parts ?? []).flatMap((p) => p.fields));
   const order = [...new Set(tab.fields.map((f) => f.section ?? ""))];
   const sections = order.map((name) => {
@@ -472,23 +470,23 @@ function sectioned(tab: Tab, row: db.Row, series: db.Series, sessions: db.Row[],
     if (!dl.length && !parts) return "";
     return `<section class="section">${name ? `<h2><span class="pill">${escape(name)}</span></h2>` : ""}${parts}${dl.length ? `<dl class="pairs">${dl.join("")}</dl>` : ""}</section>`;
   });
-  const charts = Object.entries(series).map(([name, s]) => timeline(name, s, undefined, sessions));
-  return [...sections, ...charts].filter(Boolean).join("\n");
+  return sections.filter(Boolean);
 }
 
 /** A page under a tab: the tab lit, and an arrow back to it. */
 const below = (tab: Tab) => ({ at: tab.slug, back: { href: `/${tab.slug}`, label: tab.label } });
 
-/** A row's own page. `detail`: its streams or its track; `sessions`: what he trained that day, when a stream of it was moved by training. */
-export function rowPage(site: Site, tab: Tab, row: db.Row, detail: db.Series | Track | null, sessions: db.Row[], today: number): string {
-  const track = detail && Array.isArray(detail.track) ? detail.track : null, series = track ? {} : (detail ?? {}) as db.Series;
-  if (tab.parts?.length) {
-    const body = `      <article class="detail">
-      <h1>${titleOf(tab, row, "detail")}</h1>
-      ${sectioned(tab, row, series, sessions, today)}
-      </article>`;
-    return page(site, { title: String(row[tab.title] ?? "untitled"), ...below(tab), schema: tab, body });
-  }
+/** A row's page: its graphs on top, each in its own box, and its numbers under them, a column for each heading; with no graphs, a column to read. */
+const detail = (site: Site, tab: Tab, row: db.Row, top: string, said: string[], graphs: string[]): string => {
+  const drawn = graphs.filter(Boolean);
+  return page(site, { title: String(row[tab.title] ?? "untitled"), ...below(tab), schema: tab, wide: drawn.length > 0,
+    body: `      <article class="detail">\n      <h1>${titleOf(tab, row, "detail")}</h1>\n      ${top}\n${drawn.length ? `      <div class="boxes">\n${drawn.join("\n")}\n      </div>\n      <div class="numbers">${said.map((x) => `<div>${x}</div>`).join("\n")}</div>` : said.join("\n")}\n      </article>` });
+};
+
+/** A row's own page. `kept`: its streams or its track; `sessions`: what he trained that day, when a stream of it was moved by training. */
+export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Track | null, sessions: db.Row[], today: number): string {
+  const track = kept && Array.isArray(kept.track) ? kept.track : null, series = track ? {} : (kept ?? {}) as db.Series;
+  if (tab.parts?.length) return detail(site, tab, row, "", sectioned(tab, row, today), Object.entries(series).map(([name, x]) => timeline(name, x, undefined, sessions)));
   const shown = new Set([tab.title, ...tab.line, ...tab.aside]);
   const long = (f: Field) => f.type === "text" && present(row[f.name]) && (f.name === tab.snippet || /\n| · /.test(String(row[f.name])) || String(row[f.name]).length > 120);
   const sections = tab.fields.filter((f) => present(row[f.name]) && (f.type === "lifts" || (!shown.has(f.name) && long(f)))).map((f) => {
@@ -506,26 +504,13 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, detail: db.Series | T
   // the remaining fields: those without a section first, then each section under its heading (a run: effort, pace, zones)
   const restFields = tab.fields.filter((f) => !shown.has(f.name) && !f.hidden && f.type !== "url" && f.type !== "lifts" && !long(f) && present(row[f.name]));
   const dlOf = (fs: Field[]) => `<dl class="pairs">${fs.map((f) => `<dt>${escape(metricName(f.name))}</dt><dd>${f.type === "date" || f.type === "datetime" ? show(f, row[f.name] as Value, "detail", today) : detailValue(f, row[f.name] as Value, today)}</dd>`).join("")}</dl>`;
+  const ran = track ? run(track) : null;
   const rest = [...new Set(["", ...restFields.map((f) => f.section ?? "")])].map((name) => {
     const fs = restFields.filter((f) => (f.section ?? "") === name);
-    return name ? `<section class="section"><h2><span class="pill">${escape(name)}</span></h2>${dlOf(fs)}</section>` : (fs.length ? dlOf(fs) : "") + (track ? run(track) : ""); // a run: how far and how long, then through it
+    return name ? `<section class="section"><h2><span class="pill">${escape(name)}</span></h2>${dlOf(fs)}</section>` : (fs.length ? dlOf(fs) : "") + (ran?.kilometres ?? ""); // a run: how far and how long, then its kilometres
   });
   const meta = [bits(tab, row, tab.line, "line", today, true), bits(tab, row, tab.aside, "aside", today, true)].filter(Boolean).map((m) => `<p class="meta bits">${m}</p>`).join("\n");
-  const body = `      <article class="detail">
-      <h1>${titleOf(tab, row, "detail")}</h1>
-      ${meta}
-      ${links(tab, row, today)}
-      ${sections.join("\n")}
-      ${rest.join("\n")}
-      </article>`;
-  return page(site, { title: String(row[tab.title] ?? "untitled"), ...below(tab), schema: tab, body });
-}
-
-/** One metric's history (from the tab's metrics views). */
-export async function metricHistoryPage(site: Site, database: D1Database, tab: Tab, name: string): Promise<string | null> {
-  const body = await metricPage(tab, database, name);
-  if (!body) return null;
-  return page(site, { title: metricName(name), ...below(tab), body, css: LIFT_CSS + (name === "overall" ? OVERALL_CSS : "") });
+  return detail(site, tab, row, `${meta}\n${links(tab, row, today)}`, [...sections, ...rest].filter(Boolean), ran?.graphs ?? []);
 }
 
 /** One number of one sport (from the tab's sports view): /training/run/pace. */

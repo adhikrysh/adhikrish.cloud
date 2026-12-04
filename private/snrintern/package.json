@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit && tsc --noEmit -p src/day && tsc --noEmit -p src/map",
+    "check": "tsc --noEmit && tsc --noEmit -p src/day && tsc --noEmit -p src/map && tsc --noEmit -p src/trends",
     "test": "bun test",
     "deploy": "cf d1 migrations apply 7d86a3be-7d4b-45c6-97b1-d9990ae1d484 && cf deploy"
   },

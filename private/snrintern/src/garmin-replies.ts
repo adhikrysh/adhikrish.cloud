@@ -43,4 +43,4 @@ export type Activity = {
   fastestSplit_1000?: number; fastestSplit_5000?: number; fastestSplit_10000?: number;
   hrTimeInZone_1?: number; hrTimeInZone_2?: number; hrTimeInZone_3?: number; hrTimeInZone_4?: number; hrTimeInZone_5?: number;
 };
-export type ActivityDetail = { summaryDTO?: { directWorkoutRpe?: number; directWorkoutFeel?: number; beginPotentialStamina?: number; endPotentialStamina?: number } };
+export type ActivityDetail = { summaryDTO?: { directWorkoutRpe?: number; directWorkoutFeel?: number; beginPotentialStamina?: number; endPotentialStamina?: number; recoveryHeartRate?: number } };

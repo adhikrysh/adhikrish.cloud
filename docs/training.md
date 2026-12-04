@@ -7,7 +7,7 @@ how do a run the watch recorded and a gym session you told the agent about end u
 ## the objects
 
 - **an activity.** one recording on the watch (a run, a strength session, a hike, a swim). garmin's list call gives most of its numbers; a detail call per activity adds what you entered on the watch afterwards (perceived effort and feel) and stamina. the raw recording (a FIT file) is fetched for runs only, for the track below.
-- **a training row.** one session. the agent's fields: `focus`, `lifts`, `rpe`, `notes`. garmin's fields: `at` (the start), `duration_min`, `distance_km`, heart rate, load, training effect, hr zones, splits, `watch_rpe`, `watch_feel`, `garmin_type` and `garmin_id`. `type` and `title` are the agent's, but garmin fills them on a row that has none, so a run you never mentioned still reads "run".
+- **a training row.** one session. the agent's fields: `focus`, `lifts`, `rpe`, `notes`. garmin's fields: `at` (the start), `duration_min`, `distance_km`, heart rate, how far it fell in the two minutes after (`hr_recovery`), load, training effect, hr zones, splits, `watch_rpe`, `watch_feel`, `garmin_type` and `garmin_id`. `type` and `title` are the agent's, but garmin fills them on a row that has none, so a run you never mentioned still reads "run".
 - **the link.** `garmin_id` on a row says which activity it is. a row without one is the agent's alone.
 - **a track.** a run through time, a point every 10 seconds: `[second, heart rate, metres, height, latitude, longitude]`. it sits in the `series` table beside the run's row, like a health day's streams, so lists never load it.
 - **a weigh-in.** the weight range call (already part of the daily sync) carries garmin's weigh-ins; each day's latest becomes a body row, linked the same way.

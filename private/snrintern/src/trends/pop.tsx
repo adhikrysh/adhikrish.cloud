@@ -1,0 +1,35 @@
+// A small card beside whatever was clicked. Escape or a click anywhere else closes it.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+
+const GAP = 10, EDGE = 12;
+
+export function Pop({ at, close, children }: { at: DOMRect; close: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const latest = useRef(close);
+  latest.current = close;
+  const [place, setPlace] = useState<CSSProperties>({ visibility: "hidden" });
+
+  useLayoutEffect(() => {
+    const { offsetWidth: w, offsetHeight: h } = box.current!;
+    const right = at.right + GAP, left = at.left - GAP - w;
+    const fitsRight = right + w < innerWidth - EDGE;
+    const x = fitsRight ? right : left > EDGE ? left : Math.max(EDGE, innerWidth - w - EDGE);
+    const y = Math.max(EDGE, Math.min(innerHeight - h - EDGE, at.top - 8));
+    setPlace({ left: x, top: y, transformOrigin: `${fitsRight ? "left" : "right"} ${at.top - y + 12}px` });
+  }, [at]);
+
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") latest.current(); };
+    const press = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) latest.current(); };
+    addEventListener("keydown", key);
+    addEventListener("pointerdown", press, true);
+    return () => {
+      removeEventListener("keydown", key);
+      removeEventListener("pointerdown", press, true);
+      before?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  return <div className="pop" role="dialog" ref={box} style={place}>{children}</div>;
+}

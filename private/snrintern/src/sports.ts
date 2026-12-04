@@ -4,8 +4,9 @@
 import { escape } from "../../../design/html.ts";
 import { chart } from "./charts.ts";
 import * as db from "./db.ts";
-import { amount, DAY, dateField, dayOf, dotBox, filled, finite, isoDay, liftSeries, metricName, perDay, pill, quantile, short, title, type Ctx, type ViewResult } from "./measure.ts";
+import { DAY, dateField, dayOf, dotBox, filled, finite, isoDay, liftSeries, perDay, pill, quantile, short, title, type Ctx, type ViewResult } from "./measure.ts";
 import type { Field, SportNumber, Tab, View } from "./schema.ts";
+import { amount, metricName } from "./units.ts";
 
 type Year = Extract<View, { kind: "year" }>;
 type Sports = Extract<View, { kind: "sports" }>;

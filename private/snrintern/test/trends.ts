@@ -1,0 +1,94 @@
+// A page of numbers (health) used the way a person uses it, in real browsers against the running worker: a desktop with a mouse
+// (chromium) and an iphone with a finger (webkit). Run by the e2e test as
+//   node test/trends.ts <origin> <your jwt> <artifacts dir> <today, yyyy-mm-dd>
+// The tab "vitals" holds made-up numbers (VITALS in e2e.test.ts) that only take values whose averages and swings can be worked out on
+// paper, so what's expected here is the arithmetic, not the app's own. Writes screenshots to <artifacts>/trends/. Exits 1 with what was wrong.
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, devices, webkit, type Page } from "playwright";
+
+const [origin, mine, artifacts, today] = process.argv.slice(2), out = join(artifacts, "trends");
+rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+const ago = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+
+/** The list as it reads: each number's name, what it is, how it moved, and the colour of that. */
+const list = (page: Page) => page.$$eval(".trends .row", (rows) => rows.map((r) => { const c = r.querySelector("small span"); return [r.querySelector("span")!.textContent, r.querySelector("b")!.textContent, c?.textContent ?? "", c?.className ?? ""]; }));
+/** A graph's line: for each share of its width, whether anything bright is drawn there. */
+const drawnAt = (page: Page, graph: number, shares: number[]) => page.evaluate(([graph, shares]) => {
+  const box = document.querySelectorAll(".graph")[graph as number], canvases = [...box.querySelectorAll("canvas")].filter((c) => c.getBoundingClientRect().width > box.getBoundingClientRect().width / 2 && c.getBoundingClientRect().height > 60);
+  return (shares as number[]).map((share) => canvases.some((c) => {
+    const px = c.getContext("2d")!.getImageData(Math.round(c.width * share), 0, 1, c.height).data;
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 200 && px[i] > 200) return true;
+    return false;
+  }));
+}, [graph, shares] as const);
+
+for (const [name, engine, context] of [["desktop", chromium, { viewport: { width: 1280, height: 900 } }], ["phone", webkit, devices["iPhone 13"]]] as const) {
+  const browser = await engine.launch(), ctx = await browser.newContext({ ...context, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } });
+  await ctx.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.fallback() : r.abort()));
+  const page = await ctx.newPage(), errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const shot = (what: string) => page.screenshot({ path: join(out, `${name}-${what}.png`), fullPage: true });
+
+  await page.goto(`${origin}/vitals`);
+  await page.waitForSelector(".graph canvas"); await page.waitForTimeout(400);
+  await shot("page");
+
+  // every number was at one level for 20 days, then at another for 20, so its usual is halfway between them and its swing is half the
+  // distance. now is the last days' average, and is no part of its usual.
+  assert.deepEqual(await list(page), [
+    ["pulse", "75 bpm", "up 25%", "bad"], //     50 and 70, so usually 60 ± 10. 15 above it, and lower is better
+    ["calm", "45 ms", "down 10%", "flat"], //    40 and 60, so usually 50 ± 10. 5 under it is no more than it normally moves
+    ["rest", "92", "up 15%", "good"], //         70 and 90, so usually 80 ± 10
+    ["walks", "13,000", "up 30%", "good"], //    8,000 and 12,000, so usually 10,000 ± 2,000. today's 100 so far isn't a day yet
+    ["lungs", "44", "up 10%", "flat"], //        40 once and 44 now: too few readings to say what's normal
+    ["height", "180 cm", "", ""], //             one reading has nothing to be compared with
+  ], `${name}: the list`);
+
+  // form: pulse 50 - 15 = 35 and calm 50 - 5 = 45, so the heart is 40. rest 50 + 12 = 62. halfway is 51
+  assert.match(await page.locator(".chart h2").first().innerText(), /^form\s*1?\s*51 up 1 usually 50$/, `${name}: form`);
+  const sums = await page.$$eval(".notes table", (ts) => [...ts[0].querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((d) => d.textContent)));
+  assert.deepEqual(sums, [["pulse", "75 bpm", "60 bpm", "35"], ["calm", "45 ms", "50 ms", "45"], ["heart, average", "", "", "40"], ["rest", "92", "80", "62"], ["form, average of heart and sleep", "", "", "51"]], `${name}: how form is made`);
+
+  // the graph runs from the 4th day of the first 20 (57 days ago) to today. both times the watch was off for 10 days it has a gap
+  const share = (n: number) => { const from = 57; return (from - n) / from; };
+  const plot = await page.evaluate(() => { const g = document.querySelector(".graph")!.getBoundingClientRect(), c = [...document.querySelectorAll(".graph")[0].querySelectorAll("canvas")].map((x) => x.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0]; return c.width / g.width; });
+  assert.ok(plot > 0.5);
+  const on = await drawnAt(page, 0, [50, 45, 36, 33, 22, 16, 8].map(share));
+  assert.deepEqual(on, [true, true, false, false, true, true, false], `${name}: form's line, and its two gaps`);
+
+  // picking a number draws it and says what else there is to know, and the address remembers it
+  await page.locator(".trends .row", { hasText: "walks" }).click();
+  await page.waitForTimeout(300);
+  assert.match(page.url(), /#walks$/);
+  assert.match(await page.locator(".shown .chart h2").first().innerText(), /^walks\s*13,000 up 30% usually 10,000$/);
+  const facts = await page.locator(".facts span").allInnerTexts();
+  assert.ok(facts.some((f) => f.includes("13,000, past your goal of 10,000")), `${name}: ${facts}`);
+  await page.reload(); await page.waitForSelector(".graph canvas"); await page.waitForTimeout(400);
+  assert.equal(await page.locator('.trends .row[aria-pressed="true"] > span').innerText(), "walks", `${name}: still picked after coming back`);
+
+  // the search finds a day, and its card has that day's own numbers, not the week's average, and the way to its page
+  const day = ago(2);
+  await page.locator(".search input").fill(day);
+  await page.locator(".search input").press("Enter");
+  await page.waitForSelector(".pop");
+  const card = await page.$$eval(".pop dl > div", (ds) => ds.map((d) => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]));
+  assert.deepEqual(card, [["pulse", "75 bpm"], ["calm", "45 ms"], ["rest", "92"], ["walks", "13,000"], ["lungs", "44"]], `${name}: the day's card`);
+  await shot("card");
+  await page.locator(".pop a", { hasText: "the whole day" }).click();
+  await page.waitForURL(/\/vitals\/\d+$/);
+  assert.match(await page.locator("h1").innerText(), /\w/);
+  await page.goBack(); await page.waitForSelector(".graph canvas"); await page.waitForTimeout(400);
+
+  // a press on a graph opens the day under it; escape closes it
+  const graph = (await page.locator(".graph").first().boundingBox())!, at = { x: graph.x + 60, y: graph.y + graph.height / 2 };
+  await (name === "phone" ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y));
+  await page.waitForSelector(".pop");
+  assert.ok(await page.locator(".pop dl > div").count() >= 4);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".pop").count(), 0);
+
+  assert.deepEqual(errors, [], name);
+  await browser.close();
+}

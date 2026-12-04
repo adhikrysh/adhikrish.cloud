@@ -202,26 +202,16 @@ export async function columns(db: D1Database, t: Tab, dateField: string, fields:
     .bind(t.slug, ...fields.map((f) => `$.${f}`)).all<Record<string, number | string | null>>();
   return r.results.map((x) => ({ id: Number(x.id), date: String(x.date), values: fields.map((_, i) => x[`v${i}`]) }));
 }
+/** Fields of every dated row of several tabs, oldest first, each as `{"id":[..],"day":[..],"columns":{"<field>":[..]}}`: sqlite writes the json. */
+export async function columnsAsJson(db: D1Database, of: { slug: string; date: string; fields: string[] }[]): Promise<{ slug: string; json: string }[]> {
+  const read = await db.batch<Record<string, string>>(of.map(({ slug, date, fields }) => db.prepare(
+    `SELECT json_group_array(id) AS ids, json_group_array(day) AS days${fields.map((_, i) => `, json_group_array(v${i}) AS c${i}`).join("")}
+     FROM (SELECT id, substr(${field(date)}, 1, 10) AS day${fields.map((f, i) => `, ${field(f)} AS v${i}`).join("")} FROM rows WHERE tab = ? AND ${field(date)} IS NOT NULL ORDER BY ${field(date)}, id)`).bind(slug)));
+  return read.map(({ results: [r] }, i) => ({ slug: of[i].slug, json: `{"id":${r.ids},"day":${r.days},"columns":{${of[i].fields.map((f, j) => `"${f}":${r[`c${j}`]}`).join(",")}}}` }));
+}
 /** Several numbers' whole history: one entry per row that has any of them. */
 export async function history(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<{ id: number; date: string; values: (number | null)[] }[]> {
   return (await columns(db, t, dateField, fields)).map((x) => ({ ...x, values: x.values.map((v) => (v === null ? null : Number(v))) })).filter((x) => x.values.some((v) => v !== null));
-}
-
-/** The newest `n` days of a tab that have series, newest first, with their streams. */
-export async function recentSeries(db: D1Database, slug: string, dateField: string, n: number): Promise<{ id: number; date: string; series: Series }[]> {
-  const date = field(dateField, "rows.data");
-  const r = await db.prepare(`SELECT rows.id AS id, ${date} AS date, series.data AS data FROM rows JOIN series ON series.row_id = rows.id
-    WHERE rows.tab = ? AND series.data != '{}' ORDER BY ${date} DESC, rows.id DESC LIMIT ?`).bind(slug, n).all<{ id: number; date: string; data: string }>();
-  return r.results.map((x) => ({ id: x.id, date: x.date, series: JSON.parse(x.data) }));
-}
-
-/** Each field's newest value and its date: for a metric that has gone quiet (no weigh-in for months), one row per field. */
-export async function latest(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<({ value: number; date: string } | null)[]> {
-  if (!fields.length) return [];
-  const results = await db.batch<{ value: number; date: string }>(fields.map((f) =>
-    db.prepare(`SELECT json_extract(data, ?) AS value, ${field(dateField)} AS date FROM rows WHERE tab = ? AND value IS NOT NULL ORDER BY date DESC LIMIT 1`)
-      .bind(`$.${f}`, t.slug)));
-  return results.map((r) => r.results[0] ?? null);
 }
 
 /** Rows of a tab that have no series yet, dated on or after `from`, newest first (the days a sync still owes their detail). */
