@@ -11,7 +11,7 @@ export const mapBox = (g: Graph) => `<section class="view map"><div class="graph
 <div class="map-info"></div></section>`;
 
 export const MAP_CSS = `
-  .graph { height: min(600px, 72vh); overflow: hidden; cursor: grab; }
+  .graph { height: min(600px, 84svh); overflow: hidden; cursor: grab; }
   .graph canvas { touch-action: none; }
   .map-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 8px; font-size: var(--fs-tiny); color: var(--faint); }
   .map-key .zooms { display: flex; gap: 14px; margin-left: auto; }

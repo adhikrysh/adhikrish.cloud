@@ -13,7 +13,7 @@ export type Plan = {
 };
 export const groupId = (name: string) => `group:${name}`;
 
-const LINE = 38, HEAD = 58, TAIL = 26, FOOT = 34; // a name under its dot; a group's own name; the room under its last row; a row of people without a group
+const LINE = 32, HEAD = 58, TAIL = 26, FOOT = 34; // a name under its dot; a group's own name; the room under its last row; a row of people without a group
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
@@ -33,7 +33,7 @@ export function lay(boxW: number, boxH: number, g: Graph, widthOf: (name: string
   // rows of two groups, each as tall as its larger one needs; when the box is too small for them all, the map is larger than the box
   const across = Math.min(2, groups.length), rows = Array.from({ length: Math.ceil(groups.length / (across || 1)) }, (_, i) => groups.slice(i * across, i * across + across));
   const most = rows.map((r) => Math.max(...r.map((name) => inGroup.get(name)!.length)));
-  const floors = most.map((n, i) => HEAD + TAIL + LINE * Math.ceil(n / Math.max(1, Math.floor(boxW / rows[i].length / 110)) / 1.6));
+  const floors = most.map((n, i) => { const abreast = Math.floor(boxW / rows[i].length / 110); return HEAD + TAIL + LINE * Math.ceil(abreast > 1 ? n / abreast / 1.6 : n); }); // a narrow patch has one name to a line
   const perFoot = Math.max(1, Math.floor(boxW / 100)), foot = loose.length ? Math.ceil(loose.length / perFoot) * FOOT + 30 : 0;
   const scale = Math.max(1, (floors.reduce((a, b) => a + b, 0) + foot) / boxH), W = boxW * scale, H = boxH * scale;
   const unit = (H - foot) / (most.reduce((a, b) => a + b + 2, 0) || 1);

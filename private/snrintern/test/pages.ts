@@ -26,7 +26,11 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   await ctx.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.fallback() : r.abort()));
   const page = await ctx.newPage(), errors: string[] = [], search = page.locator(".search input");
   page.on("pageerror", (e) => errors.push(e.message));
-  const press = (p: { x: number; y: number }) => (name === "phone" ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y));
+  const press = async (p: { x: number; y: number }) => { // whoever is below the fold is scrolled to first, and the map has to hear about it
+    const past = p.y + 40 - page.viewportSize()!.height;
+    if (past > 0) { await page.evaluate((by) => scrollBy(0, by), past); await settle(page); p = { x: p.x, y: p.y - past }; }
+    await (name === "phone" ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y));
+  };
   const shot = (what: string) => page.screenshot({ path: join(out, `${name}-${what}.png`), fullPage: true });
 
   // the map: each group's people stand nearer to its own name than to any other's, and whoever has no group stands under them all

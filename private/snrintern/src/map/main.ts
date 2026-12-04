@@ -45,7 +45,8 @@ function draw(box: HTMLElement) {
     { selector: "node.near", style: { "text-opacity": 1, color: color("--bright") } },
   ] as unknown as cytoscape.StylesheetJson);
 
-  /** Which names there is room for, the way a map does it. A person's dot needs its room too, and a name cut by the edge waits. */
+  /** Which names there is room for, the way a map does it. A person's dot needs its room too, a name cut by the edge waits,
+   *  and a company's or an event's waits for its people's, or it would read as theirs. */
   const turn = [GROUP, 0, 2, 1, 3, 4], inTurn = cy.nodes().toArray().map((n) => n as cytoscape.NodeSingular).sort((a, b) => turn.indexOf(kindOf(a)) - turn.indexOf(kindOf(b)) || b.degree(false) - a.degree(false));
   const widths = new Map(inTurn.map((n) => [n.id(), measure(n.data("label"), size(n)) + 8]));
   const names = () => {
@@ -53,7 +54,7 @@ function draw(box: HTMLElement) {
     const taken = inTurn.filter((n) => kindOf(n) === 0).map((n) => { const p = n.renderedPosition(); return [p.x - 3, p.y - 4, p.x + 3, p.y + 2]; });
     cy.batch(() => { for (const n of inTurn) {
       const group = kindOf(n) === GROUP, p = n.renderedPosition(), w = widths.get(n.id())!, h = size(n) * 1.25, y = group ? p.y - h / 2 : p.y + 4, r = [p.x - w / 2, y, p.x + w / 2, y + h];
-      const room = !taken.some((t) => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]) && (kindOf(n) === 0 || (r[0] > -4 && r[2] < cy.width() + 4));
+      const room = !taken.some((t) => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]) && (kindOf(n) === 0 || (r[0] > -4 && r[2] < cy.width() + 4 && (group || !n.neighborhood("[kind = 0].quiet").length)));
       n.toggleClass("quiet", !group && !room);
       if (group || room) taken.push(r);
     } });
