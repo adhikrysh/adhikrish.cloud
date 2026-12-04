@@ -1,4 +1,5 @@
 import { HORIZON_FIELDS } from "./daily.ts";
+import { formatLifts, parseLifts } from "./lifts.ts";
 import { LIVE, type Live } from "./live.ts";
 import { FIELDS as OVERALL_FIELDS } from "./overall.ts";
 
@@ -34,13 +35,12 @@ export type TabDefinition = {
 
 export type Part = { label: string; fields: string[] };
 
-// A view answers one question at the top of a tab, computed from its rows (or, for "line", another tab's).
+// A view answers one question at the top of a tab, computed from its rows.
 // Every view is served at /api/<tab>/_views; `page: false` keeps it off the tab's page (numbers for the agents only).
 export type View = ViewKind & { page?: boolean };
 type ViewKind =
-  | { kind: "year"; field: string; by: string; amount: string; also?: string[] } // a square per day of the last 53 weeks, greener the more `amount` (minutes) it had, with a button for each value of `by` (a sport); a day opens its rows, each with its `also` fields
-  | { kind: "sports"; by: string; time: string; lifts?: string; numbers: SportNumber[] } // each value of `by` done in the last year under its own heading: its exercises (from the `lifts` field) and its numbers, the latest next to the best; one with neither shows `time`
-  | { kind: "line"; field: string; tab?: string } // a number over time, from this tab or another
+  | { kind: "year"; field: string; by: string; amount: string; also?: string[]; zones?: string[] } // the days of the last year, lit when trained, with a button for each value of `by` (a sport); a day opens its rows, each with its `also` fields and its minutes in each of `zones`
+  | { kind: "sports"; by: string; time: string; lifts?: string; numbers: SportNumber[]; names?: Record<string, string>; parts?: { tab: string; by: string }; weight?: { tab: string; field: string } } // each value of `by` under its own heading (or what `names` calls it) with its numbers; one with none shows `time`. `lifts`: every exercise in that field, under the part of the body that `parts` says: a tab with a row per exercise, and its enum. `weight`: where he weighs himself, which a lift with his own weight counts
   | { kind: "upcoming"; field: string; where?: Record<string, string>; limit?: number; lead?: string } // the next rows by a date, overdue first, each with a bar for how near it is; `lead` (a number field, like confidence) before the title
   | { kind: "list"; label: string; where: Record<string, string>; sort?: string; aside?: string } // the rows matching `where`, by `sort` or in the tab's order
   | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how many came true next to how sure you said you were; on the page once `min` (10) are settled
@@ -250,11 +250,15 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (!isField(v.by, ["enum", "text"])) return `${where}: "by" must name an enum or text field, like "type"`;
         if (!isField(v.amount, ["int", "number"])) return `${where}: "amount" must name a number field, like "duration_min"`;
         if (v.also !== undefined && (!Array.isArray(v.also) || !v.also.every((n: unknown) => typeof n === "string" && types.has(n)))) return `${where}: "also" must list fields`;
+        if (v.zones !== undefined && (!Array.isArray(v.zones) || !v.zones.length || !v.zones.every((n: unknown) => isField(n, ["int", "number"])))) return `${where}: "zones" must list number fields`;
         break;
       case "sports":
         if (!isField(v.by, ["enum", "text"])) return `${where}: "by" must name an enum or text field, like "type"`;
         if (!isField(v.time, ["int", "number"])) return `${where}: "time" must name a number field, like "duration_min"`;
         if (v.lifts !== undefined && !isField(v.lifts, ["lifts"])) return `${where}: "lifts" must name a lifts field`;
+        if (v.names !== undefined && !(typeof v.names === "object" && v.names !== null && !Array.isArray(v.names) && Object.values(v.names).every((n) => typeof n === "string" && n.trim()))) return `${where}: "names" says what to call a sport, like { "run": "running" }`;
+        for (const [key, name, like] of [["parts", "by", '{ "tab": "exercises", "by": "part" }'], ["weight", "field", '{ "tab": "body", "field": "bodyweight_kg" }']])
+          if (v[key] !== undefined && !(typeof v[key] === "object" && v[key] !== null && typeof v[key].tab === "string" && SLUG.test(v[key].tab) && typeof v[key][name] === "string" && FIELD_NAME.test(v[key][name]))) return `${where}: "${key}" names another tab and its field, like ${like}`;
         if (!Array.isArray(v.numbers)) return `${where}: "numbers" must be a list of { "field": <a number field>, ... }`;
         for (const n of v.numbers as any[]) {
           if (typeof n !== "object" || n === null || !isField(n.field, ["int", "number"]) || (n.over !== undefined && !isField(n.over, ["int", "number"])) || (n.label !== undefined && (typeof n.label !== "string" || !n.label.trim()))
@@ -268,10 +272,6 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (missing.length) return `${where}: the score is made from garmin's numbers, and this tab has no ${missing.join(", ")}`;
         break;
       }
-      case "line":
-        if (typeof v.field !== "string" || (v.tab === undefined && !isField(v.field, ["number", "int"]))) return `${where}: "field" must name a number field (or set "tab" for another tab's field)`;
-        if (v.tab !== undefined && !SLUG.test(v.tab)) return `${where}: "tab" must be a tab slug`;
-        break;
       case "upcoming":
         if (!isField(v.field, ["date", "datetime"])) return `${where}: "field" must name a date field`;
         if (v.limit !== undefined && (!Number.isInteger(v.limit) || v.limit < 1 || v.limit > 20)) return `${where}: "limit" must be a whole number from 1 to 20`;
@@ -370,42 +370,12 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (!["life", "week", "day"].every((l) => levels.includes(l))) return `${where}: "level" must be an enum with life, week and day`;
         break;
       }
-      default: return `views[${i}]: kind must be one of year, sports, overall, line, upcoming, calibration, list, metrics, form, load, limit, weeks, records, graph, cards, horizons`;
+      default: return `views[${i}]: kind must be one of year, sports, overall, upcoming, calibration, list, metrics, form, load, limit, weeks, records, graph, cards, horizons`;
     }
     views.push(v as View);
   }
   return views;
 }
-
-// lifts: "flat db press: 45x10, 50x8, 60x6; pull up: bwx10, +25x4" (weights in the field's unit, lb unless set).
-// bw = bodyweight, +25 = bodyweight plus 25, 50x8x3 = three sets of 50x8.
-type LiftSet = { load: number | null; added: boolean; reps: number };
-type Lift = { exercise: string; sets: LiftSet[] };
-const SET = /^(bw|\+?\d+(?:\.\d+)?)\s*x\s*(\d+)(?:\s*x\s*(\d+))?$/;
-
-/** Parses and normalizes a lifts value. Returns the lifts, or an error saying what is wrong. */
-export function parseLifts(text: string): Lift[] | string {
-  const lifts: Lift[] = [];
-  for (const part of text.replaceAll("×", "x").split(";").map((p) => p.trim()).filter(Boolean)) {
-    const colon = part.indexOf(":");
-    if (colon < 1) return `"${part.slice(0, 30)}" needs "exercise: sets"`;
-    const exercise = part.slice(0, colon).trim().toLowerCase().replace(/\s+/g, " ");
-    if (!/^[a-z0-9][a-z0-9 ()'\/-]*$/.test(exercise)) return `exercise "${exercise}" may only use letters, digits, spaces and ()'/-`;
-    const sets: LiftSet[] = [];
-    for (const raw of part.slice(colon + 1).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
-      const m = SET.exec(raw);
-      if (!m) return `"${raw}" in ${exercise} must look like 50x8, bwx10, +25x6 or 50x8x3`;
-      const load = m[1] === "bw" ? null : Number(m[1].replace("+", ""));
-      for (let i = 0; i < Number(m[3] ?? 1); i++) sets.push({ load, added: m[1].startsWith("+"), reps: Number(m[2]) });
-    }
-    if (!sets.length) return `${exercise} has no sets`;
-    lifts.push({ exercise, sets });
-  }
-  return lifts.length ? lifts : "no exercises given";
-}
-
-const formatLifts = (lifts: Lift[]) =>
-  lifts.map((l) => `${l.exercise}: ${l.sets.map((s) => `${s.load === null ? "bw" : (s.added ? "+" : "") + s.load}x${s.reps}`).join(", ")}`).join("; ");
 
 function checkValue(field: Field, value: unknown): Value | { error: string } {
   const fail = (what: string) => ({ error: `"${field.name}" ${what}` });

@@ -1,4 +1,5 @@
-// A page of numbers: how he is doing in one line on top (form), then every number in a list, and the one you pick as a graph beside it.
+// A page of numbers: the main thing on top (how he is doing in one line, or which days he trained), then every number in a list, and the
+// one you pick as a graph beside it.
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -10,40 +11,70 @@ import { everything, sleptOn } from "./numbers.ts";
 import { PAGE } from "./page.ts";
 import { Pop } from "./pop.tsx";
 import { Search } from "./search.tsx";
-import type { Series } from "./series.ts";
-import { seriesIn, Trends } from "./trends.tsx";
+import { Days, Sports } from "./days.tsx";
+import { standing, type Series } from "./series.ts";
+import { WholeSession } from "./session.tsx";
+import { groupsOf, kindsOf, sessionsOf } from "./training.ts";
+import { seriesIn, Trends, type Group } from "./trends.tsx";
 
 type Opened = { day: string; where: DOMRect };
+const of = PAGE.sessions;
 /** The picked number is in the address, so coming back from a day's page comes back to it. */
-const named = (s: Series) => `#${encodeURIComponent(s.name)}`;
+const idOf = (s: Series) => s.id ?? s.name, inAddress = () => decodeURIComponent(location.hash.slice(1));
 
 function Page() {
-  const { form, groups } = useMemo(everything, []);
+  const { form, groups: numbers } = useMemo(everything, []);
+  const sessions = useMemo(() => (of ? sessionsOf(of) : []), []), kinds = useMemo(() => kindsOf(sessions), []);
+  const [sport, setSport] = useState("");
+  const shown = useMemo(() => (sport ? sessions.filter((s) => s.kind === sport) : sessions), [sport]);
+  const groups = useMemo(() => [...(sport ? [] : numbers), ...(of ? groupsOf(of, shown) : [])], [shown]);
   const all = groups.flatMap((g) => g.series);
-  const [picked, setPicked] = useState(all.find((s) => named(s) === location.hash) ?? all[0]);
+  const [id, setId] = useState(inAddress);
+  const picked = all.find((s) => idOf(s) === id) ?? all[0];
   const [opened, setOpened] = useState<Opened | null>(null);
-  const pick = (s: Series) => { setPicked(s); history.replaceState(null, "", named(s)); };
+  const pick = (s: Series) => { setId(idOf(s)); history.replaceState(null, "", `#${encodeURIComponent(idOf(s))}`); };
   const open = (day: string, where: DOMRect) => setOpened({ day, where });
-  const days = PAGE.tables[PAGE.slug]?.day ?? [];
-  const things = useMemo(() => [...seriesIn(groups, pick), ...[...days].reverse().map((day) => ({ key: day, name: full(day), about: `${weekday(day)} ${day}`, open: (where: DOMRect) => open(day, where) }))], []);
+  const things = useMemo(() => [
+    ...seriesIn(groups, pick),
+    ...(of
+      ? [...shown].reverse().map((s) => ({ key: `session ${s.id}`, name: s.name, about: `${weekday(s.day)} ${full(s.day)}`, says: [s.day, s.kind, s.sport, ...s.lifts.map((l) => l.exercise), ...of.facts.map((f) => s.value(f.field)), of.notes && s.value(of.notes)].join(" "), open: (where: DOMRect) => open(s.day, where) }))
+      : [...(PAGE.tables[PAGE.slug]?.day ?? [])].reverse().map((day) => ({ key: day, name: full(day), about: `${weekday(day)} ${day}`, open: (where: DOMRect) => open(day, where) }))),
+  ], [groups]);
   const finder = document.getElementById("finder");
-  if (!picked) return <p className="empty">nothing yet.</p>;
+  if (!picked && !sessions.length) return <p className="empty">nothing yet.</p>;
   return <>
     {finder && createPortal(<Search hint={PAGE.hint} things={things} />, finder)}
     {form && <Chart of={form.line} mark={1} open={open} />}
-    <Trends mark={form ? 2 : 1} groups={groups} picked={picked} pick={pick} open={open} />
-    <Notes>
-      {form && <OfForm form={form} />}
-      <li>
-        <h3>up and down</h3>
-        <p>this week's average, next to your average for the rest of the last 3 months.</p>
-        <Example s={all[0]} now="this week" />
-        <p>it's green or red only when it moved more than it normally does. anything not measured every day uses its last reading.</p>
-      </li>
-    </Notes>
-    {opened && <Pop at={opened.where} close={() => setOpened(null)}><Day day={opened.day} all={all} /></Pop>}
+    {of && <><Sports of={of} kinds={kinds} picked={sport} pick={setSport} /><Days of={of} sessions={shown} open={open} /></>}
+    {picked && <>
+      <Trends mark={form ? 2 : 1} groups={groups} picked={picked} pick={pick} open={open} />
+      <Notes>
+        {form && <OfForm form={form} />}
+        {of ? <OfTimes of={all.find((s) => standing(s)) ?? all[0]} lifts={groups.find((g) => g.together)} /> : <OfWeeks of={all[0]} />}
+      </Notes>
+    </>}
+    {opened && <Pop at={opened.where} close={() => setOpened(null)}>{of ? shown.filter((s) => s.day === opened.day).map((s) => <WholeSession key={s.id} of={of} s={s} />) : <Day day={opened.day} all={all} />}</Pop>}
   </>;
 }
+
+/** How a number that comes every day is judged. */
+const OfWeeks = ({ of }: { of: Series }) => (
+  <li>
+    <h3>up and down</h3>
+    <p>this week's average, next to your average for the rest of the last 3 months.</p>
+    <Example s={of} now="this week" />
+    <p>it's green or red only when it moved more than it normally does. anything not measured every day uses its last reading.</p>
+  </li>
+);
+/** How something he trains is judged. */
+const OfTimes = ({ of, lifts }: { of: Series; lifts?: Group }) => (
+  <li>
+    <h3>up and down</h3>
+    <p>the last time you did it, next to your average for the other times in the last month.</p>
+    <Example s={of} now="last time" />
+    {lifts && <p>each day counts your heaviest set. with your own weight it's your most reps, and added weight counts as extra reps. {lifts.name} is the average of its lifts.</p>}
+  </li>
+);
 
 /** A day's numbers, and the way to its page. */
 function Day({ day, all }: { day: string; all: Series[] }) {

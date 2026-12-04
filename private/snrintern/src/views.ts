@@ -4,13 +4,12 @@
 // Each view computes once and returns both its numbers (`data`, served as json at /api/<tab>/_views for the agents) and its
 // html (the page), built from the same values, so what an agent reads and what the page shows can't disagree.
 import { escape } from "../../../design/html.ts";
-import { chart } from "./charts.ts";
 import * as db from "./db.ts";
 import { dailyData } from "./daily.ts";
 import { mapBox } from "./graph.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
-import { ago, DAY, dateField, dayOf, dotBox, filled, finite, instantOf, isoDay, liftSeries, mean, metricsOf, perDay, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
+import { ago, DAY, dateField, dayOf, dotBox, filled, finite, instantOf, isoDay, liftSeries, mean, metricsOf, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
 import { overall } from "./overall.ts";
 import { type Metric, type Tab, type View } from "./schema.ts";
 import { sports, year } from "./sports.ts";
@@ -64,25 +63,6 @@ export const VIEW_CSS = `
   svg.box polyline { fill: none; stroke: var(--text); stroke-width: 1.2; stroke-linejoin: round; }
   svg.box circle { fill: var(--text); } svg.box circle.today { fill: var(--bright); }
 `;
-
-/** A number over time: the latest, the change since the first, and a line. `tab` reads another tab's rows. No targets: it shows what happened. */
-async function line(v: Extract<View, { kind: "line" }>, { tab, rows, database }: Ctx): Promise<ViewResult | null> {
-  const source = v.tab ? await db.tab(database, v.tab) : tab;
-  if (!source) return null;
-  const sourceRows = v.tab ? await db.list(database, source) : rows;
-  const unit = source.fields.find((f) => f.name === v.field)?.unit;
-  const u = unit ? (unit === "%" ? "%" : ` ${unit}`) : "";
-  const pts = sourceRows.map((row) => ({ t: dayOf(row[dateField(source)]), y: Number(row[v.field]), id: row.id }))
-    .filter((p): p is { t: number; y: number; id: number } => p.t !== null && Number.isFinite(p.y) && p.y !== 0).sort((a, b) => a.t - b.t);
-  if (!pts.length) return null;
-  const first = pts[0], last = pts.at(-1)!, change = last.y - first.y;
-  const sub = pts.length > 1 ? `<span>${change >= 0 ? "+" : ""}${fmt(change)}${u} since ${short(first.t)}</span>` : `<span>${short(last.t)}</span>`;
-  // every day since the first, zoomable; a dot opens that day's row
-  const plot = pts.length > 1 ? chart({ points: perDay(pts), base: `/${source.slug}/`, unit, int: source.fields.find((f) => f.name === v.field)?.type === "int" }) : "";
-  const name = v.field.replaceAll("_", " ").replace(/ (kg|lb|percentage|cm)$/, "");
-  return result("line", name, { field: v.field, tab: source.slug, unit: unit ?? null, latest: last.y, on: isoDay(last.t), first: first.y, since: isoDay(first.t), change: Math.round(change * 10) / 10 },
-    `<p class="big">${fmt(last.y)}${escape(u)}</p><p class="sub">${sub}</p>${plot}`);
-}
 
 /** Does a row match a view's `where` (every key equal)? */
 export const matches = (where: Record<string, string> | undefined, row: db.Row) => Object.entries(where ?? {}).every(([k, val]) => row[k] === val);
@@ -223,38 +203,6 @@ function calibration(v: Extract<View, { kind: "calibration" }>, { rows }: Ctx): 
   const share = Math.round((right(scored) / scored.length) * 100);
   return { ...result("calibration", "calibration", data, ""), html: enough ? `<section class="view"><p class="score"><span><b>${share}%</b> came true</span><span><b>${said}%</b> you said, on average</span></p></section>` : "" };
 }
-
-/** One exercise: every session on a zoomable chart (a dot opens its session), then every session's sets, the best in green. */
-export async function liftPage(tab: Tab, database: D1Database, exercise: string): Promise<string | null> {
-  const field = tab.views?.find((v): v is Extract<View, { kind: "sports" }> => v.kind === "sports")?.lifts;
-  if (!field) return null;
-  const pts = liftSeries(tab, await db.list(database, tab), field).get(exercise);
-  if (!pts) return null;
-  const best = pts.reduce((a, p) => (p.top > a.top || (p.top === a.top && p.reps > a.reps) ? p : a));
-  // one dot per session day (a day with two sessions keeps its heavier best set); the best session in green
-  const byDay = new Map<string, (typeof pts)[number]>();
-  for (const p of pts) { const d = isoDay(p.t), had = byDay.get(d); if (!had || p.top >= had.top) byDay.set(d, p); }
-  const bestDay = isoDay(best.t);
-  const plot = chart({ points: [...byDay].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([d, p]) => [d, p.top, p.row.id]), base: `/${tab.slug}/`,
-    unit: tab.fields.find((f) => f.name === field)?.unit ?? "lb", int: false, best: [bestDay, bestDay] });
-  const sessions = [...pts].reverse().map((p) => `<li><a href="/${tab.slug}/${p.row.id}">${short(p.t)}</a><span class="sets">${p.sets.map((s) => { const cls = s === p.label ? (p === best ? "good" : "top") : ""; return `<span${cls ? ` class="${cls}"` : ""}>${escape(s)}</span>`; }).join("")}</span></li>`);
-  return `<h1>${escape(exercise)}</h1>
-<p class="lift-best">best <span class="good">${escape(best.label)}</span> on ${short(best.t)}</p>
-${plot}
-<ul class="sessions">${sessions.join("")}</ul>`;
-}
-
-export const LIFT_CSS = `
-  .lift-best { color: var(--muted); font-size: var(--fs-small); margin-top: 8px; }
-  .verdict { margin-top: 8px; font-size: var(--fs-heading); color: var(--bright); }
-  .verdict span + span { color: var(--muted); font-size: var(--fs-body); margin-left: 8px; }
-  .verdict span.good { color: var(--good); } .verdict span.bad { color: var(--bad); }
-  .sessions { list-style: none; margin-top: 36px; display: grid; gap: 12px; }
-  .sessions li { display: grid; grid-template-columns: 70px 1fr; gap: 16px; align-items: baseline; }
-  .sessions li > a { color: var(--muted); font-size: var(--fs-small); }
-  .sets { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); }
-  .sets .top { color: var(--bright); }
-`;
 
 // ---- sessions: load, the run limit, weeks, records (training) ----
 //
@@ -440,7 +388,6 @@ export async function computeViews(all: Tab, database: D1Database, only: (v: Vie
       case "year": return year(v, ctx);
       case "sports": return sports(v, ctx);
       case "overall": return overall(all, ctx);
-      case "line": return line(v, ctx);
       case "upcoming": return upcoming(v, ctx);
       case "calibration": return calibration(v, ctx);
       case "list": return list(v, ctx);

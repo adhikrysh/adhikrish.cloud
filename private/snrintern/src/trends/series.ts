@@ -5,6 +5,8 @@ import { add, ago, at, DAY } from "./dates.ts";
 export type Point = { day: string; value: number; says?: string };
 export type Series = {
   name: string;
+  /** what it's known by, when its name alone isn't enough: two sports have a distance */
+  id?: string;
   points: Point[];
   /** how far back your usual goes: 1 for training, which can change in weeks, 3 for health */
   months: 1 | 3;

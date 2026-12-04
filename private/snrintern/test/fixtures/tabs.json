@@ -224,6 +224,36 @@
   ],
   "hidden": true
  },
+ "exercises": {
+  "label": "exercises",
+  "about": "the part of the body each exercise is for",
+  "title": "exercise",
+  "aside": [
+   "part"
+  ],
+  "line": [],
+  "sort": "id",
+  "hidden": true,
+  "fields": [
+   {
+    "name": "exercise",
+    "type": "text",
+    "required": true
+   },
+   {
+    "name": "part",
+    "type": "enum",
+    "options": [
+     "chest",
+     "back",
+     "legs",
+     "arms",
+     "shoulders"
+    ],
+    "required": true
+   }
+  ]
+ },
  "training": {
   "label": "training",
   "about": "entropy",
@@ -243,8 +273,19 @@
     "by": "type",
     "amount": "duration_min",
     "also": [
-     "distance_km",
-     "focus"
+     "focus",
+     "rpe",
+     "avg_hr",
+     "max_hr",
+     "hr_recovery",
+     "training_effect"
+    ],
+    "zones": [
+     "hr_zone_1_min",
+     "hr_zone_2_min",
+     "hr_zone_3_min",
+     "hr_zone_4_min",
+     "hr_zone_5_min"
     ]
    },
    {
@@ -278,9 +319,34 @@
       "better": "higher",
       "only": [
        "hike"
+      ],
+      "label": "climbed"
+     },
+     {
+      "field": "duration_min",
+      "label": "time",
+      "better": "higher",
+      "only": [
+       "run",
+       "football",
+       "swim"
       ]
      }
-    ]
+    ],
+    "names": {
+     "strength": "gym",
+     "run": "running",
+     "swim": "swimming",
+     "hike": "hiking"
+    },
+    "parts": {
+     "tab": "exercises",
+     "by": "part"
+    },
+    "weight": {
+     "tab": "body",
+     "field": "bodyweight_kg"
+    }
    },
    {
     "kind": "load",
@@ -364,7 +430,7 @@
    }
   ],
   "list": false,
-  "search": "squat, football, 2026-11",
+  "search": "lifts, sessions, days",
   "fields": [
    {
     "name": "at",

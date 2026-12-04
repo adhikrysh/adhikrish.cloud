@@ -1,9 +1,9 @@
 // What every view is built from: dates where you are, numbers in their units, a small box of dots, and the shape of an answer.
 import { escape } from "../../../design/html.ts";
-import type { ChartPoint } from "./charts.ts";
 import type * as db from "./db.ts";
 import { fmt } from "./units.ts";
-import { parseLifts, type Metric, type Tab, type View } from "./schema.ts";
+import { parseLifts } from "./lifts.ts";
+import { type Metric, type Tab, type View } from "./schema.ts";
 
 export const DAY = 86_400_000;
 // `today` everywhere below is the date where you are (src/here.ts), as a utc midnight, never the utc clock
@@ -84,11 +84,4 @@ export function dotBox(values: number[]): string {
   const X = (i: number) => (values.length === 1 ? W / 2 : P + (i / (values.length - 1)) * (W - 2 * P)), Y = (y: number) => (hi === lo ? H / 2 : P + (1 - (y - lo) / range) * (H - 2 * P));
   const line = values.length > 1 ? `<polyline points="${values.map((y, i) => `${X(i).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")}"/>` : "";
   return `<svg class="box" viewBox="0 0 ${W} ${H}" aria-hidden="true">${line}${values.map((y, i) => `<circle${i === values.length - 1 ? ' class="today"' : ""} cx="${X(i).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="${i === values.length - 1 ? 3.5 : 2}"/>`).join("")}</svg>`;
-}
-
-/** Chart points, one per day (a day with two rows keeps the later). */
-export function perDay(pts: { t: number; y: number; id: number }[]): ChartPoint[] {
-  const byDay = new Map<string, ChartPoint>();
-  for (const p of pts) { const d = isoDay(p.t); byDay.set(d, [d, p.y, p.id]); }
-  return [...byDay.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }

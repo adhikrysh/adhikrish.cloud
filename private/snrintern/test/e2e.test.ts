@@ -19,12 +19,10 @@ const DB_ID = "7d86a3be-7d4b-45c6-97b1-d9990ae1d484";
 const TEAM = "adhikrish";
 const AUD = "e58f31f732ff5d00f7561ff36e3a9a23161176cdb806319370d50e6e2c0f387c"; // the real app's tag, as configured
 const report: { scenario: string; status: number; detail?: unknown }[] = [];
-/** The charts a page embeds: each one's data as the drawing script receives it. */
-const charts = (html: string) => [...html.matchAll(/data-chart="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"').replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&#39;", "'")));
-/** A page that opens from disk: the chart library and the map's code inlined instead of fetched from the worker, so the artifact draws. */
-const CHART_LIB = readFileSync(join(import.meta.dir, "../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js"), "utf8");
-const standalone = (html: string) => html.replace(/<script src="\/_charts-[\d.]+\.js"><\/script>/, () => `<script>${CHART_LIB}</script>`)
-  .replace(/<script src="(\/_map-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8")}</script>`);
+/** What a page of graphs gives the browser to draw. */
+const drawnOf = (html: string) => JSON.parse(html.split('id="trends-data">')[1].split("</script>")[0]);
+/** A page that opens from disk: its browser code inlined instead of fetched from the worker, so the artifact draws. */
+const standalone = (html: string) => html.replace(/<script src="(\/_(?:map|trends)-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8").replaceAll("</script", "<\\/script")}</script>`);
 /** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at its right. */
 const links = (html: string, part: number) => [...html.split("<nav")[1].split("</nav>")[0].split("<div")[part].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
 const bar = (html: string) => links(html, 1), side = (html: string) => links(html, 2);
@@ -171,6 +169,9 @@ beforeAll(async () => {
     ["training", { at: `${day(-13)}T18:00-08:00`, type: "strength", title: "chest", focus: "chest", lifts: "flat db press: 50x8, 60x6; pull up: bwx10" }],
     ["training", { at: `${day(-6)}T07:00-08:00`, type: "strength", title: "legs", focus: "legs", lifts: "leg press: 220x8, 260x10; pull up: +25x6" }],
     ["training", { at: `${day(-2)}T07:00-08:00`, type: "run", title: "easy run", focus: "legs", distance_km: 5.2, duration_min: 30 }],
+    ["exercises", { exercise: "flat db press", part: "chest" }],
+    ["exercises", { exercise: "pull up", part: "back" }],
+    ["exercises", { exercise: "leg press", part: "legs" }],
     ["body", { at: day(-30), bodyweight_kg: 68, bodyfat_percentage: 15.5 }],
     ["body", { at: day(-1), bodyweight_kg: 69.4 }],
   ];
@@ -192,7 +193,7 @@ afterAll(async () => {
 
 test("the schema and rows are in place", async () => {
   const { body } = await call("list tabs", "/api", { token: await me() });
-  expect(Object.fromEntries(body.tabs.map((t: any) => [t.slug, t.rows]))).toEqual({ people: 3, companies: 2, events: 1, predictions: 4, training: 4, body: 2, recommendations: 0, health: 0, daily: 0, notes: 0 });
+  expect(Object.fromEntries(body.tabs.map((t: any) => [t.slug, t.rows]))).toEqual({ people: 3, companies: 2, events: 1, predictions: 4, training: 4, body: 2, recommendations: 0, health: 0, daily: 0, notes: 0, exercises: 3 });
   expect(body.api.field_types.join(" ")).toContain("lifts");
 });
 
@@ -246,83 +247,42 @@ test("the agent adds, edits, finds and deletes rows", async () => {
   expect((await call("second agent deletes", `/api/people/${other.body.row.id}`, { method: "DELETE", token: await instinct() })).status).toBe(200);
 });
 
-test("the training page is built from the data: a year of days, and every sport with its exercises and numbers", async () => {
-  const token = await me(), dotsToken = await dots();
-  const get = async (scenario: string) => (await call(scenario, "/training", { token })).body as string;
-  const square = (page: string, date: string) => new RegExp(`<button type="button" class="g(\\d)" data-day="${date}" data-all="\\d" data-by="([^"]*)" title="([^"]*)"`).exec(page);
-  const sport = (page: string, name: string) => page.split(`data-sport="${name}">`)[1]?.split("</section>")[0];
-  const line = (page: string, href: string) => page.split(`<a class="metric" href="${href}">`)[1]?.split("</a>")[0];
-  const page = await get("training page");
-  // 53 weeks up to today, a square a day: the 4 days trained can be opened, every other day is empty
-  expect(page.split('<div class="squares">')[1].split("</div>")[0].match(/<(button|i) /g)!.length).toBeGreaterThan(52 * 7);
-  expect(page.match(/data-day="/g)).toHaveLength(4);
-  // the longest session is darker than the shortest, and one with no length logged is the middle shade
-  expect(square(page, day(-20))!.slice(1, 3)).toEqual(["4", "strength:4"]);
-  expect(square(page, day(-2))!.slice(1, 3)).toEqual(["1", "run:1"]);
-  expect(square(page, day(-13))![1]).toBe("2");
-  expect(square(page, day(-2))![3]).toContain("easy run, 30 min");
-  // a day's sessions are in the page, hidden until it is picked, each opening its own page
-  expect(page).toMatch(new RegExp(`<li data-on="${day(-2)}" data-kind="run" hidden><a href="/training/\\d+">easy run</a>`));
-  // no list of sessions, and the search is above everything
-  expect(page).not.toContain('<div class="rows">');
-  expect(page.indexOf('<form class="search"')).toBeLessThan(page.indexOf('class="view year"'));
-  // flat db press: 50 -> 60 over two sessions, latest is the best: green. pull up: bw x10 then +25x6
-  const press = line(page, "/training/lifts/flat%20db%20press")!;
-  expect(press).toContain('<span class="name">flat db press</span><span class="val">60 lb × 6</span><span class="why"><span class="good">best 60 lb × 6</span>');
-  expect(press.match(/<circle /g)).toHaveLength(2);
-  expect(press).toContain('<circle class="today"');
-  expect(press).toContain("<polyline ");
-  expect(line(page, "/training/lifts/pull%20up")).toContain('<span class="good">best +25 × 6</span>');
-  expect(page).not.toContain("69.4 kg"); // weight is on health
+test("the training page is built from the data: every session, and every sport and exercise there is, with nothing named in the code", async () => {
+  const token = await me(), agent = await dots();
+  const page = (await call("training page", "/training", { token })).body as string, drawn = drawnOf(page);
+  // every session with all the page says of it, oldest first; the browser works the rest out (test/trends.ts)
+  expect(drawn.tables.training.day).toEqual([-20, -13, -6, -2].map(day));
+  expect(drawn.tables.training.columns.lifts[2]).toBe("leg press: 220x8, 260x10; pull up: +25x6");
+  expect(drawn.sessions).toMatchObject({ by: "type", names: { run: "running" }, lifts: { field: "lifts", unit: "lb" }, weight: { table: "body", field: "bodyweight_kg", unit: "kg" },
+    parts: { order: ["chest", "back", "legs", "arms", "shoulders"], of: { "flat db press": "chest", "pull up": "back", "leg press": "legs" } } });
+  expect(drawn.sessions.numbers.find((n: any) => n.name === "pace")).toMatchObject({ field: "moving_min", over: "distance_km", unit: { unit: "min/km" }, better: "lower", only: ["run"] });
+  expect(drawn.tables.body.columns.bodyweight_kg).toEqual([68, 69.4]);
+  expect(page).not.toContain('<div class="rows">'); // no list of sessions: the days, the graphs and the search open them
   expect(bar(page).find((l) => l.on)).toEqual({ text: "training", href: "/training", on: true }); // lit in the bar
-
+  // the agents read the same sports as words: the latest next to the best, and weight added beats more reps without
+  const sport = async (name: string) => (await call("training views", "/api/training/_views", { token: agent })).body.views.find((v: any) => v.kind === "sports").sports.find((x: any) => x.sport === name);
+  const lift = async (name: string) => (await sport("strength")).exercises.find((e: any) => e.exercise === name);
+  expect(await lift("flat db press")).toMatchObject({ latest: "60 lb × 6", best: "60 lb × 6", trend: "new best" });
+  expect(await lift("pull up")).toMatchObject({ latest: "+25 × 6", best: "+25 × 6", trend: "new best" });
   // a brand-new exercise, a brand-new sport and its numbers show up with no code or definition change
-  await send(dotsToken, "/api/training", { at: `${day(-9)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 30x10" });
-  await send(dotsToken, "/api/training", { at: `${day(-1)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 25x12" });
+  await send(agent, "/api/training", { at: `${day(-9)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 30x10" });
+  await send(agent, "/api/training", { at: `${day(-1)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 25x12" });
   const rows: number[] = [];
-  for (const [d, km, min] of [[-12, 4, 40], [-8, 5, 45]]) rows.push((await send(dotsToken, "/api/training", { at: `${day(d)}T12:00-08:00`, type: "kayak & row", title: "on the bay", distance_km: km, duration_min: min })).body.row.id);
-  for (const d of [-11, -7]) rows.push((await send(dotsToken, "/api/training", { at: `${day(d)}T12:00-08:00`, type: "yoga", title: "yoga", duration_min: 50 - d })).body.row.id);
-  const after = await get("training page after a new exercise and two new sports");
-  expect(line(after, "/training/lifts/hammer%20curl")).toContain('<span class="val">25 lb × 12</span><span class="why"><span class="bad">best 30 lb × 10</span><span>yesterday</span>');
-  expect(after.match(/data-day="/g)).toHaveLength(10);
-  expect(after).toContain('<button type="button" data-kind="kayak &amp; row" aria-pressed="false">kayak &amp; row</button>');
-  expect(sport(after, "kayak &amp; row")).toContain('<span class="name">distance</span><span class="val">5 km</span><span class="why"><span class="good">best 5 km</span>');
-  expect(sport(after, "kayak &amp; row")).not.toContain("pace"); // the view gives pace to runs only
-  expect(sport(after, "yoga")).toContain('<span class="name">duration</span><span class="val">57 min</span>'); // nothing else measured: how long it took
-  const kayak = (await call("a new sport's number", "/training/kayak%20%26%20row/distance", { token })).body as string;
-  expect(charts(kayak)[0].points.map((p: unknown[]) => p[1])).toEqual([4, 5]);
-  expect((await call("a number the sport doesn't have", "/training/yoga/pace", { token })).status).toBe(404);
-  expect((await call("a sport never done", "/training/curling/distance", { token })).status).toBe(404);
-  // search: the sessions that match, under the page's own rows (the browser hides the ones that don't match)
-  const found = (await call("search training", "/training?q=bay", { token })).body as string;
-  expect(found.split('<div class="rows">')[1].match(/<a class="head"/g)).toHaveLength(2);
+  for (const [d, km, min] of [[-12, 4, 40], [-8, 5, 45]]) rows.push((await send(agent, "/api/training", { at: `${day(d)}T12:00-08:00`, type: "kayak & row", title: "on the bay", distance_km: km, duration_min: min })).body.row.id);
+  for (const d of [-11, -7]) rows.push((await send(agent, "/api/training", { at: `${day(d)}T12:00-08:00`, type: "yoga", title: "yoga", duration_min: 50 - d })).body.row.id);
+  expect(await lift("hammer curl")).toMatchObject({ latest: "25 lb × 12", best: "30 lb × 10", trend: "below best" });
+  expect((await sport("kayak & row")).numbers).toMatchObject([{ name: "distance", latest: "5 km", best: "5 km" }]); // the view gives pace to runs only
+  expect((await sport("yoga")).numbers).toMatchObject([{ name: "duration", latest: "57 min" }]); // nothing else measured: how long it took
+  const after = (await call("training page after new sports", "/training", { token })).body as string;
+  expect(drawnOf(after).tables.training.day).toHaveLength(10);
   writeFileSync(join(artifacts, "page-training.html"), standalone(after));
-  for (const id of rows) expect((await call("remove the new sports", `/api/training/${id}`, { method: "DELETE", token: dotsToken })).status).toBe(200);
-  // every lift opens its own page: each session plotted and listed, the best in green
-  const lift = (await call("lift page", "/training/lifts/flat%20db%20press", { token })).body as string;
-  // a zoomable chart: one dot per session day, each opening its session; the best one marked
-  const liftChart = charts(lift)[0];
-  expect(liftChart.points).toHaveLength(2);
-  expect(liftChart.points.map((p: unknown[]) => p[1])).toEqual([50, 60]);
-  expect(liftChart.base).toBe("/training/");
-  expect(liftChart.best).toEqual([liftChart.points[1][0], liftChart.points[1][0]]);
-  expect(lift).toContain('<script src="/_charts-5.2.1.js"></script>');
-  // sessions at -60, -20, -16, -13 days: -16 sits too close to -20, so its date drops to a second line; every date still shows
-  for (const [d, sets] of [[-60, "40x10"], [-16, "55x8"]] as const)
-    await send(dotsToken, "/api/training", { at: `${day(d)}T18:00-08:00`, type: "strength", title: "chest", lifts: `flat db press: ${sets}` });
-  const crowded = (await call("lift page with close sessions", "/training/lifts/flat%20db%20press", { token })).body as string;
-  expect(charts(crowded)[0].points).toHaveLength(4); // close sessions are still one dot each; the chart zooms instead of crowding labels
-  writeFileSync(join(artifacts, "page-lift-crowded.html"), standalone(crowded));
-  expect(lift).toContain('best <span class="good">60 lb × 6</span>');
-  expect(lift).toContain('<span class="sets"><span>50 lb × 8</span><span class="good">60 lb × 6</span></span>');
-  expect((await call("unknown lift", "/training/lifts/nope", { token })).status).toBe(404);
-  expect(lift).toContain('<a class="back" href="/training" aria-label="back to training">←</a>'); // titles never change // a lift goes back to its tab
-  writeFileSync(join(artifacts, "page-lift.html"), standalone(lift));
-  // the library is a file beside the worker, kept forever (the dev server answers every file with no-cache, so the rule is read where it's deployed from)
-  const lib = await fetch(`http://localhost:${port}/_charts-5.2.1.js`, { headers: { "cf-access-jwt-assertion": token } });
-  expect(lib.status).toBe(200);
+  for (const id of rows) expect((await call("remove the new sports", `/api/training/${id}`, { method: "DELETE", token: agent })).status).toBe(200);
+  // what the browser runs is a file beside the worker, kept forever (the dev server answers every file with no-cache, so the rule is read where it's deployed from)
+  const code = await fetch(`http://localhost:${port}${/<script src="(\/_trends-\w+\.js)"/.exec(page)![1]}`, { headers: { "cf-access-jwt-assertion": token } });
+  expect(code.status).toBe(200);
   expect(readFileSync(join(root, ".cloudflare/static/_headers"), "utf8")).toBe("/_*\n  Cache-Control: public, max-age=31536000, immutable\n");
-  expect(await lib.text()).toContain("LightweightCharts");
+  // a lift and a sport's number are read on the page itself: they have no page of their own
+  for (const path of ["/training/lifts/pull%20up", "/training/run/pace"]) expect((await call("no page of its own", path, { token })).status).toBe(404);
 });
 
 test("the contract is served by the api itself, split so an agent reads only what it needs", async () => {
@@ -480,7 +440,7 @@ test("the agent reads its own instructions from senior intern; only adhi can cha
 test("ten years of rows: pages of 50, search over all of them, the api and the charts see past 1000", async () => {
   const token = await me(), agent = await dots();
   const notes = { label: "journal", about: "paging test", title: "text", aside: [], line: [], sort: "at",
-    views: [{ kind: "line", field: "n" }],
+    views: [{ kind: "metrics", label: "count", metrics: [{ field: "n", change: true }] }],
     fields: [{ name: "at", type: "date", required: true }, { name: "n", type: "int" }, { name: "text", type: "text" }] };
   expect((await send(agent, "/api/_tabs/journal", notes, "PUT")).status).toBe(201);
   const date = (n: number) => new Date(Date.UTC(2020, 0, 1) + n * 86_400_000).toISOString().slice(0, 10);
@@ -494,14 +454,14 @@ test("ten years of rows: pages of 50, search over all of them, the api and the c
   expect(rowsOf(first)[0]).toBe("note 1005 odd");
   // the pages as numbers: 1 (here), 2, 3, …, 21
   expect(first).toContain('<nav class="pager" aria-label="pages"><span class="at" aria-current="page">1</span><a href="/journal?page=2">2</a><a href="/journal?page=3">3</a><span class="gap">…</span><a href="/journal?page=21">21</a></nav>');
-  expect(first).toContain("<span>+1004 since"); // 1005 - 1: every row, no cap
+  expect(drawnOf(first).tables.journal.columns.n).toEqual(ns); // the graph has every row, no cap
   // page 21 is past row 1000: the last 5, newer but no older, no views
   const last = (await call("notes page 21", "/journal?page=21", { token })).body as string;
   expect(rowsOf(last)).toEqual(["note 5 odd", "note 4 even", "note 3 odd", "note 2 even", "note 1 odd"]);
   expect(last).toContain('<a href="/journal">1</a><a href="/journal?page=2">2</a><a href="/journal?page=3">3</a><span class="gap">…</span><a href="/journal?page=20">20</a><span class="at" aria-current="page">21</span></nav>');
   const middle = (await call("notes page 10", "/journal?page=10", { token })).body as string;
   expect(middle).toContain('<a href="/journal?page=3">3</a><span class="gap">…</span><a href="/journal?page=9">9</a><span class="at" aria-current="page">10</span><a href="/journal?page=11">11</a><span class="gap">…</span><a href="/journal?page=21">21</a></nav>');
-  expect(last).not.toContain('class="views"');
+  expect(last).not.toContain('id="trends"');
   expect((await call("notes page 22", "/journal?page=22", { token })).body).toContain("nothing older.");
   // search runs on the server over every row, and pages the same way, keeping the query
   const even = (await call("search even", "/journal?q=even", { token })).body as string;
@@ -727,7 +687,7 @@ test("garmin fills health: full backfill under the request cap, merged days, int
 
   // the page: every number of the views with all its days, the ones other tabs measure too, for the browser to draw (test/trends.ts uses it)
   const tabPage = (await call("health page", "/health", { token })).body as string;
-  const drawn = JSON.parse(tabPage.split('id="trends-data">')[1].split("</script>")[0]);
+  const drawn = drawnOf(tabPage);
   expect(drawn).toMatchObject({ slug: "health", today: iso(0), form: [{ name: "heart", fields: ["hrv_ms", "resting_hr"] }, { name: "sleep", fields: ["sleep_score"] }] });
   expect(drawn.tables.health.day).toEqual([...dates].sort());
   expect(drawn.tables.health.columns.resting_hr).toEqual([...rows].sort((a, b) => (a.date < b.date ? -1 : 1)).map((r) => r.resting_hr ?? null));
@@ -759,6 +719,24 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect((await send(agent, "/api/_tabs/vitals", vitals, "PUT")).status).toBe(201);
   const level = (n: number) => (n >= 41 && n <= 60 ? { pulse: 50, calm: 40, rest: 70, walks: 8000 } : n >= 11 && n <= 30 ? { pulse: 70, calm: 60, rest: 90, walks: 12000 } : n <= 4 ? { pulse: 75, calm: 45, rest: 92, walks: n ? 13000 : 100 } : null);
   for (let n = 60; n >= 0; n--) if (level(n)) await send(agent, "/api/vitals", { date: iso(n), ...level(n), walk_goal: 10000, ...(n === 50 ? { lungs: 40, height: 180 } : n === 2 ? { lungs: 44 } : {}) });
+
+  // and what training works out. a lift done only twice, a pull up with weight added (he weighs 150), one done once this month, one
+  // not done this month, and one nobody has said the part of; two runs and two in one day
+  const moves = { label: "moves", about: "parts", title: "move", aside: [], line: [], sort: "id", hidden: true, fields: [{ name: "move", type: "text", required: true }, { name: "part", type: "enum", options: ["chest", "back", "legs"] }] };
+  const scale = { label: "scale", about: "weight", title: "date", aside: [], line: [], sort: "date", hidden: true, fields: [{ name: "date", type: "date", required: true }, { name: "weight", type: "number", unit: "lb" }] };
+  const drills = { label: "drills", about: "sessions", title: "name", sort: "at", hidden: true, list: false, search: "lifts, sessions, days", snippet: "said", aside: [], line: [], fields: [{ name: "at", type: "datetime", required: true }, { name: "kind", type: "text" }, { name: "name", type: "text" }, { name: "lifts", type: "lifts", unit: "lb" },
+    { name: "distance_km", type: "number", unit: "km" }, { name: "moving_min", type: "int", unit: "min" }, { name: "easy_min", type: "int", unit: "min" }, { name: "hard_min", type: "int", unit: "min" }, { name: "said", type: "text" }],
+    views: [{ kind: "year", field: "at", by: "kind", amount: "moving_min", zones: ["easy_min", "hard_min"] },
+      { kind: "sports", by: "kind", time: "moving_min", lifts: "lifts", names: { run: "running" }, parts: { tab: "moves", by: "part" }, weight: { tab: "scale", field: "weight" },
+        numbers: [{ field: "distance_km", better: "higher" }, { field: "moving_min", over: "distance_km", label: "pace", better: "lower", only: ["run"] }] }] };
+  for (const [slug, tab] of Object.entries({ moves, scale, drills })) expect((await send(agent, `/api/_tabs/${slug}`, tab, "PUT")).status).toBe(201);
+  expect((await send(agent, "/api/_tabs/drills", { ...drills, views: [{ ...drills.views[1], weight: { field: "weight" } }] }, "PUT")).body.error).toContain('"weight" names another tab and its field');
+  for (const [move, part] of [["press", "chest"], ["fly", "chest"], ["pull up", "back"], ["squat", "legs"], ["lunge", "legs"]]) await send(agent, "/api/moves", { move, part });
+  await send(agent, "/api/scale", { date: iso(90), weight: 150 });
+  const did: [number, string, Record<string, unknown>][] = [[60, "gym", { lifts: "squat: 200x5; lunge: 40x8" }], [20, "gym", { lifts: "press: 50x8; fly: 20x10" }], [13, "gym", { lifts: "press: 55x6, 55x8" }], [10, "gym", { lifts: "pull up: bwx10, bwx8" }],
+    [3, "gym", { name: "everything", lifts: "press: 40x12, 60x6; pull up: +25x6, bwx11; fly: 18x10; squat: 210x5; sled: 90x10", easy_min: 30, hard_min: 10, said: "felt strong" }],
+    [8, "run", { distance_km: 5, moving_min: 30 }], [8, "run", { distance_km: 2, moving_min: 14 }], [2, "run", { distance_km: 4, moving_min: 20 }], [5, "yoga", { name: "stretching", moving_min: 50 }]];
+  for (const [n, kind, row] of did) expect((await send(agent, "/api/drills", { at: `${iso(n)}T08:00`, kind, ...row })).status).toBe(201);
   await inBrowser("trends.ts", artifacts, iso(0));
 }, 240_000);
 
@@ -896,8 +874,8 @@ test("training opens on what an agent needs, and /_views gives it the same numbe
   // load, the run limit, weeks and records are the agent's (page: false): off the page, which opens on the year and the sports; drawn, they'd show exactly those numbers (the same computation)
   const shown = (await call("training page", "/training", { token })).body as string;
   for (const label of ["load", "run limit", "weeks", "records"]) expect(shown).not.toContain(`<span class="pill">${label}</span>`);
-  for (const label of ["strength", "run"]) expect(shown).toContain(`<span class="pill">${label}</span>`);
-  expect(view("sports").sports.find((s: any) => s.sport === "run").numbers.map((n: any) => n.name)).toEqual(["distance", "pace", "fastest 5k"]);
+  expect(drawnOf(shown).tables.training.day.at(-1)).toBe(day(-1));
+  expect(view("sports").sports.find((s: any) => s.sport === "run").numbers.map((n: any) => n.name)).toEqual(["distance", "pace", "fastest 5k", "time"]);
   expect(view("year")).toMatchObject({ last: day(-1), days_since_last: 1 });
   expect(view("load").on_page).toBe(false);
   expect(view("records").on_page).toBe(false);
@@ -1195,8 +1173,7 @@ test("tabs and columns are added through the api, with no migration, and every c
     [{ ...thoughts, fields: [{ name: "id", type: "text" }] }, 'field name "id" is reserved'],
     [{ ...thoughts, fields: [{ name: "mood", type: "enum" }] }, 'field "mood": enum fields need "options"'],
     [{ ...thoughts, views: [{ kind: "year", field: "text", by: "text", amount: "text" }] }, 'views[0] (year): "field" must name a date field'],
-    [{ ...thoughts, views: [{ kind: "line", field: "nope" }] }, 'views[0] (line): "field" must name a number field'],
-    [{ ...thoughts, views: [{ kind: "weekly" }] }, "views[0]: kind must be one of year, sports, overall, line, upcoming, calibration, list"],
+    [{ ...thoughts, views: [{ kind: "weekly" }] }, "views[0]: kind must be one of year, sports, overall, upcoming, calibration, list"],
     [{ ...thoughts, views: [{ kind: "list", label: "now", where: { nope: "x" } }] }, 'views[0] (list): "where" must map fields to values'],
   ];
   for (const [d, message] of bad) expect((await send(token, "/api/_tabs/scratch", d, "PUT")).body.error).toStartWith(message);
@@ -1234,7 +1211,7 @@ test("every page and a row render; a row shows its lifts per exercise", async ()
   }
   const chest = (await call("chest", "/api/training?q=tricep", { token })).body.rows[0];
   const row = (await call("row page", `/training/${chest.id}`, { token })).body as string;
-  expect(row).toContain('<span class="ex">tricep pushdown</span>50 × 8   50 × 8   50 × 8');
+  expect(row).toContain('<span class="ex">tricep pushdown</span><span class="sets"><span>50 × 8</span><span>50 × 8</span><span>50 × 8</span></span>');
   expect(row).toContain('<a class="schema" href="/api/_tabs/training">schema</a>');
   expect(row).toContain('<a class="back" href="/training" aria-label="back to training">←</a>'); // a row goes back to its tab
   expect(bar(row).filter((l) => l.on)).toEqual([{ text: "training", href: "/training", on: true }]);
@@ -1266,7 +1243,7 @@ test("today is where you are, not in utc: a session minutes ago, in a place whos
   try {
     const year = (await call("the year, where you are", "/api/training/_views", { token: agent })).body.views.find((v: any) => v.kind === "year");
     expect(year).toMatchObject({ last: local, days_since_last: 0 });
-    expect((await call("training page, where you are", "/training", { token: await me() })).body).toContain(`data-day="${local}"`);
+    expect((await call("training page, where you are", "/training", { token: await me() })).body).toContain(`"today":"${local}"`);
     // the list under it says so too: the row's date reads as today, and the live label counts from the same day
     await findHere();
     expect(here).toBe(minutes);

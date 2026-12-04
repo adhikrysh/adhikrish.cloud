@@ -25,8 +25,8 @@ function SearchBar({ hint, value, type, onKeyDown }: BarProps) {
 
 const matches = (text: string, typed: string) => typed.toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
 
-/** Something a page can find, and what choosing it does. `where` is the search bar, for a card to open beside. */
-export type Thing = { key: string; name: string; about?: string; open: (where: DOMRect) => void };
+/** Something a page can find, and what choosing it does. `says` is found too, though not shown. `where` is the search bar, for a card to open beside. */
+export type Thing = { key: string; name: string; about?: string; says?: string; open: (where: DOMRect) => void };
 const MOST = 8;
 
 /** The bar, with what it found under it: arrows and enter, or a click. */
@@ -34,7 +34,7 @@ export function Search({ hint, things }: { hint: string; things: Thing[] }) {
   const box = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState("");
   const [on, setOn] = useState(0);
-  const found = typed.trim() ? things.filter((t) => matches(`${t.name} ${t.about ?? ""}`, typed.trim())).slice(0, MOST) : [];
+  const found = typed.trim() ? things.filter((t) => matches(`${t.name} ${t.about ?? ""} ${t.says ?? ""}`, typed.trim())).slice(0, MOST) : [];
   const type = (text: string) => { setTyped(text); setOn(0); };
   const choose = (t: Thing) => { type(""); t.open(box.current!.getBoundingClientRect()); };
   const key = (e: KeyboardEvent) => {

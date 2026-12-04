@@ -2,7 +2,7 @@
 import { PAGE } from "./page.ts";
 
 export const DAY = 864e5;
-const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+export const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 const WEEKDAYS = "sun mon tue wed thu fri sat".split(" ");
 
 export const TODAY = PAGE.today;

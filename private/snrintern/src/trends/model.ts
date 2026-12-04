@@ -16,4 +16,18 @@ export type NumberOf = {
 /** Rows oldest first: their ids, their days, and each field's values. */
 export type Table = { id: number[]; day: string[]; columns: Record<string, (number | string | null)[]> };
 export type FormOf = { name: string; fields: string[] };
-export type Data = { slug: string; hint: string; today: string; groups: { name: string; numbers: NumberOf[] }[]; form?: [FormOf, FormOf]; tables: Record<string, Table> };
+
+/** A field of a session, as it's called and read. */
+export type Fact = { field: string; name: string; unit: Unit };
+/** A number of some sports; with `over` it's divided by that field (minutes over km is the pace). */
+export type SportNumberOf = Fact & { over?: string; better?: "higher" | "lower"; only?: string[] };
+/** Sessions: rows of the page's own table. `by` says the sport, and `time` how long it took. */
+export type SessionsOf = {
+  by: string; title: string; time: Fact; notes?: string; facts: Fact[]; zones: string[];
+  names: Record<string, string>; // what a sport is called, when that isn't the value itself: run is running
+  numbers: SportNumberOf[];
+  lifts?: { field: string; unit: string };
+  parts: { order: string[]; of: Record<string, string> }; // the parts of the body, and which one each exercise is for
+  weight?: { table: string; field: string; unit: string }; // what he weighs: part of every lift done with his own weight
+};
+export type Data = { slug: string; hint: string; today: string; groups: { name: string; numbers: NumberOf[] }[]; form?: [FormOf, FormOf]; sessions?: SessionsOf; tables: Record<string, Table> };

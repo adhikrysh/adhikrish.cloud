@@ -1,7 +1,7 @@
-// A page of numbers (health) used the way a person uses it, in real browsers against the running worker: a desktop with a mouse
+// A page of numbers (health) and one of sessions (training) used the way a person uses it, in real browsers against the running worker: a desktop with a mouse
 // (chromium) and an iphone with a finger (webkit). Run by the e2e test as
 //   node test/trends.ts <origin> <your jwt> <artifacts dir> <today, yyyy-mm-dd>
-// The tab "vitals" holds made-up numbers (VITALS in e2e.test.ts) that only take values whose averages and swings can be worked out on
+// The tabs "vitals" and "drills" hold made-up numbers (e2e.test.ts writes them) that only take values whose averages and swings can be worked out on
 // paper, so what's expected here is the arithmetic, not the app's own. Writes screenshots to <artifacts>/trends/. Exits 1 with what was wrong.
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
@@ -88,6 +88,55 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   assert.ok(await page.locator(".pop dl > div").count() >= 4);
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".pop").count(), 0);
+
+  // sessions: now is the last time, usual is the average of the other times in the last month
+  await page.goto(`${origin}/drills`);
+  await page.waitForSelector(".graph canvas"); await page.waitForTimeout(400);
+  await shot("sessions");
+  assert.deepEqual(await list(page), [
+    ["press", "60 × 6", "up 14%", "good"], //              50 and 55, so usually 52.5. the heaviest set of a day counts, not 40 × 12
+    ["fly", "18 × 10", "down 10%", "bad"], //              done only twice: 20, now 18
+    ["pull up", "25 added × 6", "up 20%", "good"], //      10 reps, now 25 added to 150 for 6: 30 × (175/150 × (1 + 6/30) - 1) = 12. that beats 11 without
+    ["squat", "210 × 5", "", ""], //                       the time before was 2 months ago, so nothing to compare it with
+    ["lunge", "40 × 8", "", ""], //                        not done in the last month at all
+    ["sled", "90 × 10", "", ""],
+    ["distance", "4 km", "down 20%", "bad"], //            5 km, and the 2 km of the same day doesn't count
+    ["pace", "5:00 /km", "down 17%", "good"], //           6:00 a km, and lower is better
+    ["time", "50 min", "", ""], //                         yoga has nothing else to measure
+  ], `${name}: the sessions' list`);
+  const groups = await page.$$eval(".trends .list header", (hs) => hs.map((h) => [h.querySelector(".pill")!.textContent, h.querySelector("small span")?.textContent ?? ""]));
+  assert.deepEqual(groups, [["chest", "up 2%"], ["back", "up 20%"], ["legs", ""], ["other lifts", ""], ["running", ""], ["yoga", ""]], `${name}: chest is the average of up 14.3% and down 10%`);
+  await page.locator(".trends .row", { hasText: "pull up" }).click();
+  await page.waitForTimeout(300);
+  assert.match(await page.locator(".shown .chart h2").innerText(), /^pull up\s*12 reps up 20% usually 10 reps$/);
+  assert.match((await page.locator(".facts span").allInnerTexts()).join("; "), /25 added × 6, bodyweight × 11; best 25 added × 6, /);
+
+  // the days: a pill for each, lit when he trained, and pressing one says what he did
+  const days = page.locator(".pills .did"), lit = await days.count();
+  assert.equal(lit, name === "phone" ? lit : 8); // 9 sessions, two in one day; a phone has room for fewer days
+  await page.evaluate(() => scrollTo(0, 0));
+  const pill = (await days.nth(lit - 2).boundingBox())!, on3 = { x: pill.x + pill.width / 2, y: pill.y + pill.height / 2 }; // 3 days ago
+  await (name === "phone" ? page.touchscreen.tap(on3.x, on3.y) : page.mouse.click(on3.x, on3.y));
+  await page.waitForSelector(".pop");
+  const said = await page.locator(".pop").innerText();
+  for (const words of ["everything", "40 × 12, 60 × 6", "25 added × 6, bodyweight × 11", "minutes by heart rate zone", "felt strong", "the whole session"]) assert.ok(said.includes(words), `${name}: the card says ${words}: ${said}`);
+  await shot("session");
+  await page.keyboard.press("Escape");
+
+  // a sport's button leaves only that sport's days and numbers
+  await page.locator(".sports button", { hasText: "running" }).click();
+  await page.waitForTimeout(300);
+  assert.deepEqual((await list(page)).map((r) => r[0]), ["distance", "pace"]);
+  assert.equal(await page.locator(".pills .did").count(), 2);
+  await shot("running");
+  await page.locator(".sports button", { hasText: "all" }).click();
+
+  // the search finds a session by what was said about it, and its card leads to its page
+  await page.locator(".search input").fill("strong");
+  await page.locator(".search input").press("Enter");
+  await page.locator(".pop a", { hasText: "the whole session" }).click();
+  await page.waitForURL(/\/drills\/\d+$/);
+  assert.equal(await page.locator("h1").innerText(), "everything");
 
   assert.deepEqual(errors, [], name);
   await browser.close();

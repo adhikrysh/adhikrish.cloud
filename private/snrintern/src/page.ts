@@ -4,7 +4,6 @@
 // Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { TRAINING } from "./activities.ts";
-import { CHART_CSS, withCharts } from "./charts.ts";
 import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
 import * as db from "./db.ts";
 import type { Meeting } from "./day/model.ts";
@@ -13,13 +12,13 @@ import { NOTES } from "./memory.ts";
 import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { MAP_CSS, withMap } from "./graph.ts";
-import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
-import { sportPage, SPORTS_CSS } from "./sports.ts";
+import { parseLifts } from "./lifts.ts";
+import type { Field, Tab, Value } from "./schema.ts";
 import { paces, splits, type Point, type Track } from "./track.ts";
 import { amount, grouped, hhmm, metricName } from "./units.ts";
 import { isBirthday, weeksLived } from "./live.ts";
 import { isTrend, trends, TRENDS_CSS } from "./trends.ts";
-import { LIFT_CSS, liftPage, matches, renderViews, VIEW_CSS } from "./views.ts";
+import { matches, renderViews, VIEW_CSS } from "./views.ts";
 
 /** Asks the browser to fetch a page when you point at its link or start to press it, so it's already here when you click. Browsers
  * that don't know this skip it. Every page is a plain read, and a write from the site drops what was fetched (src/index.ts). */
@@ -36,8 +35,8 @@ function page(site: Site, { title, body, css = "", at, back, schema, search, wid
     + site.tabs.filter((t) => !t.hidden).map((t) => `<a href="/${t.slug}"${t.slug === at ? ' class="on" aria-current="page"' : ""}>${escape(t.label)}</a>`).join("");
   const side = [...coaches(site).map((c) => [`/coaches/${coachSlug(c)}`, c]), ["/agents", "agents"], ["https://uptime.adhikrish.cloud/", "uptime"]];
   return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div>${tabs}</div><div class="elsewhere">${side.map(([href, name]) => `<a href="${href}">${escape(name)}</a>`).join("")}</div>`,
-    body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${withMap(withCharts(body))}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
-    css: `${CSS}${css}${body.includes("data-chart=") ? CHART_CSS : ""}${body.includes("data-graph=") ? MAP_CSS : ""}` });
+    body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${withMap(body)}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
+    css: `${CSS}${css}${body.includes("data-graph=") ? MAP_CSS : ""}` });
 }
 
 const CSS = `
@@ -80,7 +79,8 @@ const CSS = `
   .detail h2 { font-size: var(--fs-small); font-weight: 450; color: var(--faint); margin-top: 32px; }
   .prose { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
   .steps { margin-top: 8px; list-style: none; line-height: 1.8; }
-  .steps .ex { color: var(--muted); display: inline-block; min-width: 180px; }
+  .steps li:has(.sets) { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr); gap: 16px; }
+  .steps .ex { color: var(--muted); } .steps .sets { display: flex; flex-wrap: wrap; gap: 0 18px; } .steps .sets span { white-space: nowrap; }
   /* the one way to show labels and their values, on every page: two columns at any width. the label column takes what its
      longest label needs, up to 40%; past that a label wraps, and a long value wraps inside its column */
   .pairs { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 24px; margin: 0; }
@@ -369,7 +369,7 @@ ${pager(tab, q, at, Math.ceil(total / PAGE))}
       </div>
       ${LIVE_SEARCH}`;
   const has = (...kinds: string[]) => tab.views?.some((v) => kinds.includes(v.kind));
-  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards") || drawn, body, css: VIEW_CSS + (drawn ? TRENDS_CSS : "") + (has("year", "sports") ? SPORTS_CSS : "") });
+  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards") || drawn, body, css: VIEW_CSS + (drawn ? TRENDS_CSS : "") });
 }
 
 /** The pages under a paged list, newest first: every page when there are few, else 1 2 3, the pages beside the one you're on and
@@ -494,8 +494,8 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Tra
     if (f.type === "lifts") {
       const lifts = parseLifts(value);
       if (typeof lifts !== "string") {
-        const sets = (l: (typeof lifts)[number]) => l.sets.map((s) => (s.load === null ? `bw × ${s.reps}` : `${s.added ? "+" : ""}${s.load} × ${s.reps}`)).join("   ");
-        return `<h2>${label(f.name)} (${escape(f.unit ?? "lb")})</h2><ul class="steps">${lifts.map((l) => `<li><span class="ex">${escape(l.exercise)}</span>${escape(sets(l))}</li>`).join("")}</ul>`;
+        const sets = (l: (typeof lifts)[number]) => l.sets.map((s) => (s.load === null ? `bw × ${s.reps}` : `${s.added ? "+" : ""}${s.load} × ${s.reps}`));
+        return `<h2>${label(f.name)} (${escape(f.unit ?? "lb")})</h2><ul class="steps">${lifts.map((l) => `<li><span class="ex">${escape(l.exercise)}</span><span class="sets">${sets(l).map((x) => `<span>${escape(x)}</span>`).join("")}</span></li>`).join("")}</ul>`;
       }
     }
     const content = value.includes(" · ") ? `<ul class="steps">${value.split(" · ").map((s) => `<li>${escape(s)}</li>`).join("")}</ul>` : `<p class="prose">${escape(value)}</p>`;
@@ -511,17 +511,4 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Tra
   });
   const meta = [bits(tab, row, tab.line, "line", today, true), bits(tab, row, tab.aside, "aside", today, true)].filter(Boolean).map((m) => `<p class="meta bits">${m}</p>`).join("\n");
   return detail(site, tab, row, `${meta}\n${links(tab, row, today)}`, [...sections, ...rest].filter(Boolean), ran?.graphs ?? []);
-}
-
-/** One number of one sport (from the tab's sports view): /training/run/pace. */
-export async function sportNumberPage(site: Site, database: D1Database, tab: Tab, kind: string, name: string): Promise<string | null> {
-  const found = await sportPage(tab, database, kind, name);
-  return found && page(site, { title: found.title, ...below(tab), body: found.body, css: LIFT_CSS });
-}
-
-/** One exercise's history (from the tab's sports view): a full chart and every session. */
-export async function exercisePage(site: Site, database: D1Database, tab: Tab, exercise: string): Promise<string | null> {
-  const body = await liftPage(tab, database, exercise);
-  if (!body) return null;
-  return page(site, { title: exercise, ...below(tab), body, css: LIFT_CSS });
 }

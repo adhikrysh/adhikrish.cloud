@@ -48,13 +48,6 @@ function inspect(): string[] {
     for (let i = 3; i < px.length; i += 4) if (px[i]) return true;
     return false;
   });
-  for (const el of document.querySelectorAll<HTMLElement>("[data-chart]")) {
-    const c = JSON.parse(el.dataset.chart!);
-    if (!c.points.length && !c.streams?.length) continue; // nothing to draw: the box stays empty on purpose
-    const box = el.getBoundingClientRect();
-    if (!box.width || !box.height) found.push(`a chart has no size (${Math.round(box.width)}×${Math.round(box.height)}px): ${name(el.closest("section") ?? el)}`);
-    else if (!painted(el)) found.push(`a chart drew nothing: ${name(el.closest("section") ?? el)}`);
-  }
   for (const el of document.querySelectorAll<HTMLElement>("[data-graph]")) if (!painted(el)) found.push("the graph drew nothing");
   if (document.querySelector("#trends") && !document.querySelector("#trends .graph, #trends .empty")) found.push("the numbers drew nothing");
   for (const el of document.querySelectorAll<HTMLElement>("#trends .graph")) if (!painted(el)) found.push(`a graph drew nothing: ${name(el.closest("section") ?? el)}`);
@@ -94,19 +87,6 @@ export async function checkSite(origin: string, headers: Record<string, string>,
           const found = [...errors, ...(await page.evaluate(inspect))];
           stage.now = "taking its screenshot";
           if (screenshot) await page.screenshot({ path: screenshot, fullPage: true });
-          // the year of training: pick a sport, then its newest day. only that sport's numbers stay, and that day's sessions open
-          if (await page.$(".year")) {
-            stage.now = "picking a sport and a day";
-            const sport = await page.$eval(".chips button:nth-child(2)", (b) => { (b as HTMLElement).click(); return (b as HTMLElement).dataset.kind!; });
-            await page.$$eval(".squares button:not(:disabled)", (days) => (days.at(-1) as HTMLElement).click());
-            const shown = await page.evaluate(() => ({
-              sports: [...document.querySelectorAll<HTMLElement>("[data-sport]")].filter((s) => s.getBoundingClientRect().height).map((s) => s.dataset.sport),
-              sessions: [...document.querySelectorAll<HTMLElement>(".picked li")].filter((l) => l.getBoundingClientRect().height).map((l) => l.dataset.kind),
-            }));
-            if (shown.sports.some((s) => s !== sport) || !shown.sessions.length || shown.sessions.some((k) => k !== sport)) found.push(`picking ${sport} and a day showed ${JSON.stringify(shown)}`);
-            found.push(...(await page.evaluate(inspect)).map((f) => `with a day open: ${f}`));
-            if (screenshot) await page.screenshot({ path: screenshot.replace(".png", "-picked.png"), fullPage: true });
-          }
           // a page of numbers: its days open in a card where the graph was pressed, and the card links to the day's page
           const graph = page.locator("#trends .graph").first();
           if (await graph.count()) {

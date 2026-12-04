@@ -66,12 +66,31 @@ an activity garmin has no file for, or one with no distance in it, is settled as
 
 ## the page
 
-two views, both in [`src/sports.ts`](../private/snrintern/src/sports.ts), under the search. there is no list of sessions: the year opens any day, a chart's dot opens its session, and a search lists whatever matches.
+the browser draws it from every session at once, the same code as the health page ([`src/trends/`](../private/snrintern/src/trends); [`health.md`](health.md) says why the sums are done there). two views of the definition say what's on it: `year` and `sports`. there is no list of sessions: a lit day, a point of a graph or the search opens a day, and its card links to each session's own page.
 
-- **the year.** a square a day for 53 weeks. the green is how long you trained that day against your own days of the year (its quarters). a session with no length logged still happened, so it gets a middle green. a sport's button leaves that sport's days and numbers.
-- **the sports.** a heading for each sport done in those 53 weeks, the most often done first. under it, every exercise done at least twice, the last trained on top, then the sport's numbers: the latest on the right, the best underneath, the last 14 as dots. a sport with none of those shows how long it took.
+- **the days.** a pill for each day of the last year, or as many as fit, lit when he trained. a sport's button leaves only that sport's days and numbers.
+- **the list.** every exercise under the part of the body it's for, the last trained on top, then every sport with its numbers. the part comes from the `exercises` tab, a row per exercise that the agent adds with a new one, so it's data and not code. an exercise without a row is under "other lifts".
+- **the graph** of the one he picks, with the last time's sets and the best ever under it.
 
-nothing in the code names a sport, an exercise or a number. a sport is whatever `type` says, an exercise is whatever `lifts` says, and the numbers (distance, pace, fastest 5k, elevation) are listed in the definition. so a new sport or exercise appears after its second session, and a new number is one entry in the definition.
+**how it's judged.** now is the last time he did it. usual is the average of the other times in the last month. with no other time in that month there is nothing to compare, so no percentage. a heading's percentage is the average of its lifts'. a month and not health's three, because a lift changes in weeks.
+
+**a day of a lift is its heaviest set**, and between equal weights the one with more reps. a lift he does with his own weight has no weight to compare, so it's counted in reps, and weight added to it has to count for something, or 25 lb more for 6 reps would look worse than nothing more for 10. **epley's formula** (1985) estimates the most someone could lift once from a set: weight × (1 + reps / 30). we use it backwards: how many reps with nothing added would give the same estimate.
+
+```text
+he weighs 150 lb and does a pull up with 25 lb added, 6 times
+
+  his own weight + 25                   175 lb
+  could lift once    175 × (1 + 6/30) = 210 lb
+  with nothing added 150 × (1 + r/30) = 210 lb
+                              r = 12 reps
+so it beats a set of 10 with nothing added
+```
+
+his weight is the last weigh-in before that day. the formula is an estimate and gets worse past about 10 reps; here it only decides which of his own sets was harder.
+
+a `+` on an exercise never done with bodyweight alone (plates on a machine whose own weight nobody knows) stays a weight: there is no bodyweight in it.
+
+nothing in the code names a sport, an exercise or a number. a sport is whatever `type` says, an exercise is whatever `lifts` says, and the numbers (distance, pace, fastest 5k, climbed, time) are listed in the definition. a sport with none of them shows how long it took.
 
 ## what the agent reads
 
@@ -91,6 +110,8 @@ the agent reads `/_views` instead of redoing the sums: a few lines instead of hu
 **wrong:** garmin is the source of truth for training, so its rows should replace the agent's. **why it fails:** garmin knows the heart rate of a gym session but not one lift in it; the agent's log is the only record of what you lifted and how it felt. **instead:** each side owns what only it can know, and either alone is a real session.
 
 **wrong:** a session is the same if the type matches. **why it fails:** the agent writes what you said ("a walk with friends"); garmin writes what you pressed on the watch ("hiking"). **instead:** match on time: same local day, starts within 2 hours, closest first.
+
+**wrong:** every `+` in a lift is weight on top of his own. **why it fails:** a machine's plates are written the same way, and counting his body in them made a press look like a pull up. **instead:** a lift is his own weight only if he has ever done it with nothing added.
 
 **wrong:** we can write the agent's notes back to garmin. **why it fails:** the personal api only has GET endpoints. **instead:** the merge happens in senior intern; garmin stays the watch's record.
 
@@ -115,6 +136,7 @@ the agent reads `/_views` instead of redoing the sums: a few lines instead of hu
 
 - **a new garmin number:** map it in `fromList` or `fromDetail` in `src/activities.ts`, add the field to the training definition (`PUT /api/_tabs/training`, and `test/fixtures/tabs.json`), extend `test/fake-garmin.ts`, run `bun test`. old rows get it after a refetch: delete `garmin_activities` from `meta`.
 - **a new sport:** nothing to do. `sport()` gives garmin's long names one word (trail running is a run); a sport it doesn't know keeps garmin's own word.
+- **a new exercise:** the agent logs it and adds a row to `exercises` with its part.
 - **a new number for a sport:** add it to `numbers` on the `sports` view in the definition.
 
 ## open questions
