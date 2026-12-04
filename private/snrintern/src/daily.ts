@@ -46,9 +46,9 @@ const weekHref = (c: Ctx, date: string) => (weekAround(c, date).start === weekAr
 const switcher = (c: Ctx, on: Route["kind"]) => `<nav class="horizons">${([["daily", "day", ""], ["weekly", "week", "/week"], ["visions", "visions", "/visions"]] as const)
   .map(([label, k, href]) => `<a class="${k === on ? "on" : ""}" href="/${c.tab.slug}${href}"${k === on ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
 /** the top line every page shares: ‹ and › at the two ends; between them where you are, what's under it and the ways on, centred */
-function topline(label: string, under: string, step?: { prev: string; next: string; links: [string, string][] }): string {
+function topline(label: string, more: string, step?: { prev: string; next: string; links: [string, string][] }): string {
   const arrow = (href: string, name: string, sign: string) => `<a class="arrow" href="${href}" aria-label="${name}">${sign}</a>`;
-  return `<div class="topline">${step ? arrow(step.prev, "earlier", "‹") : "<span></span>"}<div><b class="here">${escape(label)}</b>${under}`
+  return `<div class="topline">${step ? arrow(step.prev, "earlier", "‹") : "<span></span>"}<div><div class="at"><b class="here">${escape(label)}</b>${more}</div>`
     + (step?.links.length ? `<p class="acts">${step.links.map(([name, href]) => `<a href="${href}">${escape(name)}</a>`).join("")}</p>` : "")
     + `</div>${step ? arrow(step.next, "later", "›") : "<span></span>"}</div>`;
 }
@@ -126,11 +126,12 @@ export const DAILY_CSS = `
   .horizons { display: flex; gap: 6px; margin-top: 20px; }
   .horizons a { text-decoration: none; padding: 2px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-small); }
   .horizons a.on { background: var(--text); color: var(--bg); box-shadow: none; }
-  /* one layout at every width: ‹ and › at the ends, and where you are centred over the bottleneck. the title wraps instead of
+  /* one layout at every width: ‹ and › at the ends, and where you are beside the bottleneck, on one line. a title too long for it wraps instead of
      pushing the arrows off the screen */
-  .topline { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: start; gap: 4px 16px; margin-top: 22px; text-align: center; }
+  .topline { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: start; gap: 4px 8px; margin-top: 22px; text-align: center; }
   .topline .arrow { text-decoration: none; color: var(--muted); font-size: var(--fs-title); line-height: 1.3; }
   .topline .here { display: block; font-weight: 450; font-size: var(--fs-title); color: var(--bright); line-height: 1.3; }
+  .topline .at:has(.bottleneck) { display: flex; justify-content: center; align-items: baseline; gap: 10px; text-align: left; } .topline .here { flex: none; }
   .bottleneck { text-decoration: none; color: var(--text); font-size: var(--fs-small); line-height: 1.35; }
   .bottleneck span { font-size: var(--fs-tiny); color: var(--faint); }
   .topline .acts { display: flex; justify-content: center; gap: 16px; margin-top: 6px; font-size: var(--fs-small); color: var(--muted); }
