@@ -6,13 +6,13 @@ import { createRoot } from "react-dom/client";
 import { DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
 import { UiContext, type Landing, type Ui } from "./bits.tsx";
 import { Board } from "./board.tsx";
-import { Full, Grid, PX, type Stretch } from "./calendar.tsx";
-import { dateOf, feeds, isCarried, spanOf, titlesOf, type Task } from "./model.ts";
+import { AllDay, Full, Grid, PX, type Stretch } from "./calendar.tsx";
+import { dateOf, feeds, isCarried, spanOf, titlesOf, type CalendarState, type Task } from "./model.ts";
 import { canLeave, move } from "./moves.ts";
 import { Search } from "./search.tsx";
 import { Sheet } from "./sheet.tsx";
 import { read, Store, useStore } from "./store.ts";
-import { lengthOf, snap, STEP } from "./time.ts";
+import { lengthOf, partsOf, snap, STEP } from "./time.ts";
 import { grabbed, landsOn, Visions, type Vision } from "./visions.tsx";
 import { Weeks } from "./weeks.tsx";
 
@@ -35,17 +35,23 @@ function grab(e: DragStartEvent) {
   if (h.kind === "vision") grabbed.year = Number(document.elementsFromPoint(x, y).map((n) => n.closest<HTMLElement>("[data-year]")).find(Boolean)?.dataset.year ?? 0);
   return h;
 }
+/** A calendar that hasn't answered for a quarter of an hour: what's drawn from it may be old. */
+function Quiet({ calendars }: { calendars: CalendarState[] }) {
+  const lost = calendars.filter((c) => c.problem && Date.now() - Date.parse(c.read_at ?? "1970-01-01") > 900_000);
+  return lost.map((c) => <p key={c.name} className="quiet">{c.name}'s meetings {c.read_at ? `are from ${new Date(c.read_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).toLowerCase()}` : "are missing"}: {c.problem}</p>);
+}
 const same = (a: object | null, b: object | null) => JSON.stringify(a) === JSON.stringify(b);
 
 function App({ store }: { store: Store }) {
-  const { model, items, problem } = useStore(store), { page, date, today } = model, live = page === "day" && date === today;
+  const { model, items, meetings, calendars, problem } = useStore(store), { page, date, today } = model, live = page === "day" && date === today;
   const [open, setOpen] = useState<number | null>(null), [q, setQ] = useState("");
   const [drag, setDrag] = useState<Held | null>(null), [landing, setLanding] = useState<Landing | null>(null), [stretch, setStretch] = useState<Stretch>(null);
   // a mouse picks up after a few pixels; a finger after a short hold, so the page still scrolls
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 5 } }), useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }));
   const show = useCallback((id: number) => setOpen(id), []);
   const lists = useMemo(() => ({ items, tasks: items.filter((t) => t.level === "day"), titles: titlesOf(items) }), [items]), { tasks, titles } = lists;
-  const ui = useMemo<Ui>(() => ({ store, date, today, live, ...lists, q, open: show, landing }), [store, date, today, live, lists, q, show, landing]);
+  const parts = useMemo(() => meetings.flatMap(partsOf), [meetings]);
+  const ui = useMemo<Ui>(() => ({ store, date, today, live, ...lists, meetings: parts, q, open: show, landing }), [store, date, today, live, lists, parts, q, show, landing]);
 
   const over = () => { setDrag(null); setLanding(null); setStretch(null); };
   // a move still names the zone it came from, so crossing into one is followed too
@@ -72,7 +78,7 @@ function App({ store }: { store: Store }) {
     <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={(e) => { setDrag(grab(e)); document.body.classList.add("dragging"); }}
       onDragMove={follow} onDragOver={follow}
       onDragEnd={(e) => { document.body.classList.remove("dragging"); drop(e); }} onDragCancel={() => { document.body.classList.remove("dragging"); over(); }}>
-      {page === "week" ? <Weeks /> : page === "visions" ? <Visions /> : model.calendar ? <Full model={model} stretch={stretch} /> : <div className="day2"><Board /><div className="cal2"><Grid days={[date]} stretch={stretch} /></div></div>}
+      {page === "week" ? <Weeks /> : page === "visions" ? <Visions /> : model.calendar ? <Full model={model} stretch={stretch} /> : <div className="day2"><Board /><div className="cal2"><AllDay date={date} /><Grid days={[date]} stretch={stretch} /><Quiet calendars={calendars} /></div></div>}
       <DragOverlay dropAnimation={null}>{drag && drag.kind !== "stretch" ? <div className="ghost" hidden={!!landing}>{drag.task.title}</div> : null}</DragOverlay>
     </DndContext>
     {t && <Sheet t={t} show={show} close={() => setOpen(null)} />}

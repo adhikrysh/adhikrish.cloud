@@ -2,12 +2,12 @@
 // is saved the server's row replaces it; when it fails it is taken off again, so the page never shows something that isn't stored.
 // Saves go one at a time, in order, and send only the fields that changed (an agent may be editing the same task).
 import { useEffect, useSyncExternalStore } from "react";
-import { dateOf, dayMonth, fedBy, taskOf, type DayModel, type Task } from "./model.ts";
+import { dateOf, dayMonth, fedBy, monthOf, taskOf, type CalendarState, type DayModel, type Meeting, type Task } from "./model.ts";
 
 export type Change = { [K in keyof Omit<Task, "id">]?: Task[K] | null }; // null removes the field
 type Edit = (tasks: Task[]) => Task[];
 type Op = { show: Edit; save: () => Promise<Edit> };
-type State = { model: DayModel; items: Task[]; problem: string };
+type State = { model: DayModel; items: Task[]; meetings: Meeting[]; calendars: CalendarState[]; problem: string };
 
 const merge = (t: Task, change: Change): Task => Object.fromEntries(Object.entries({ ...t, ...change }).filter(([, v]) => v !== null)) as Task;
 /** A goal or vision with a new title takes what feeds it along, as the server does. */
@@ -30,7 +30,7 @@ export class Store {
 
   constructor(private model: DayModel) {
     this.saved = model.items;
-    this.state = { model, items: model.items, problem: "" };
+    this.state = { model, items: model.items, meetings: model.meetings ?? [], calendars: [], problem: "" };
   }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.state;
@@ -40,7 +40,7 @@ export class Store {
   private real = (id: number) => this.ids.get(id) ?? id;
 
   private draw(problem = this.state.problem) {
-    this.state = { model: this.model, items: this.ops.reduce((items, op) => op.show(items), this.saved), problem };
+    this.state = { ...this.state, model: this.model, items: this.ops.reduce((items, op) => op.show(items), this.saved), problem };
     for (const f of this.listeners) f();
   }
   private async request(method: string, path: string, body?: unknown): Promise<any> {
@@ -117,6 +117,15 @@ export class Store {
     this.saved = fresh.items;
     this.draw();
   }
+  /** Has his calendars asked, and draws their meetings as they are now. Until it answers, and when it doesn't, the last known ones stay. */
+  async meet() {
+    if (this.model.page !== "day") return;
+    const { first, last } = monthOf(this.model.date);
+    const r = await fetch(`/api/_meetings?from=${first}&to=${last}`, { redirect: "manual" }).catch(() => null);
+    if (!r?.ok) return;
+    this.state = { ...this.state, ...((await r.json()) as Pick<State, "meetings" | "calendars">) };
+    for (const f of this.listeners) f();
+  }
 }
 
 export const read = (doc: Document): DayModel | null => { const el = doc.querySelector("#day-data"); return el && JSON.parse(el.textContent!); };
@@ -124,7 +133,8 @@ export const read = (doc: Document): DayModel | null => { const el = doc.querySe
 export function useStore(store: Store): State {
   const state = useSyncExternalStore(store.subscribe, store.snapshot);
   useEffect(() => {
-    const look = () => { if (document.visibilityState === "visible") void store.refresh(); }, every = setInterval(look, 60_000);
+    const look = () => { if (document.visibilityState === "visible") { void store.refresh(); void store.meet(); } }, every = setInterval(look, 60_000);
+    void store.meet();
     const leave = (e: BeforeUnloadEvent) => { if (store.busy) e.preventDefault(); }; // a save is on its way: the browser asks first
     document.addEventListener("visibilitychange", look);
     addEventListener("focus", look);

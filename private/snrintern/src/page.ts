@@ -6,6 +6,7 @@ import { TRAINING } from "./activities.ts";
 import { CHART_CSS, withCharts } from "./charts.ts";
 import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
 import * as db from "./db.ts";
+import type { Meeting } from "./day/model.ts";
 import { todayHere } from "./here.ts";
 import { NOTES } from "./memory.ts";
 import { instructions } from "./api.ts";
@@ -284,8 +285,8 @@ const NOTES_CSS = `
 `;
 
 /** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
-export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string): string {
-  return page(site, { title: tab.label, at: tab.slug, body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday), css: DAILY_CSS });
+export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string, meetings: Meeting[] = []): string {
+  return page(site, { title: tab.label, at: tab.slug, body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday, meetings), css: DAILY_CSS });
 }
 
 /** Rows a page shows. A tab grouped by a value is one page: its groups are collapsed, and pages would split one. */

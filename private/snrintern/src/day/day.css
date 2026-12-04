@@ -25,7 +25,8 @@
   .ev.short { padding-block: 0; display: flex; gap: 10px; align-items: center; white-space: nowrap; line-height: 1.1; } .ev.short .tt { white-space: nowrap; } .ev .dot { --d: 11px; }
   .ev.mine:not(.short) { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 0 8px; align-content: start; } .ev.mine:not(.short) .dot { top: 4px; } .ev.mine:not(.short) span { grid-column: 2; } .ev:not(.short) span { white-space: normal; }
   .ev.mine { background: var(--ghost); color: var(--bright); cursor: grab; } .ev.mine.in-progress { background: var(--text); color: var(--bg); } .ev.mine.in-progress .dot { background: linear-gradient(90deg, var(--bg) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--bg); } .ev.mine.done, .ev.mine.partly { background: var(--raised); color: var(--muted); }
-  .ev.theirs { color: var(--text); box-shadow: inset 0 0 0 1px var(--ghost); background: repeating-linear-gradient(135deg, var(--bg) 0 5px, var(--surface) 5px 10px); }
+  .allday { display: grid; gap: 3px; margin: 0 0 8px 45px; font-size: var(--fs-small); line-height: 1.35; } .allday p { padding: 3px 10px; border-radius: 7px; overflow-wrap: anywhere; } .quiet { margin-top: 10px; font-size: var(--fs-tiny); color: var(--bad); }
+  .theirs { color: var(--text); box-shadow: inset 0 0 0 1px var(--ghost); background: repeating-linear-gradient(135deg, var(--bg) 0 5px, var(--surface) 5px 10px); }
   .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: ns-resize; }
   .nowline { position: absolute; z-index: 2; left: 0; right: 0; height: 1px; background: var(--bright); pointer-events: none; } .nowline::before { content: ""; position: absolute; left: -4px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--bright); }
   .lifted { opacity: 0.3; } .dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }

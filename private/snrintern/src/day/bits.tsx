@@ -2,11 +2,12 @@
 import { createContext, useContext, useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import { isCarried, type Task, type Titles } from "./model.ts";
+import type { Part } from "./time.ts";
 import { canLeave, move } from "./moves.ts";
 import type { Store } from "./store.ts";
 
-/** `tasks` are the items that are a day's; `live` is today's own page, where working on something carried plans it for today. */
-export type Ui = { store: Store; date: string; today: string; live: boolean; items: Task[]; tasks: Task[]; titles: Titles; q: string; open: (id: number) => void; landing: Landing | null };
+/** `tasks` are the items that are a day's; `meetings` are his calendars', a part per day; `live` is today's own page, where working on something carried plans it for today. */
+export type Ui = { store: Store; date: string; today: string; live: boolean; items: Task[]; tasks: Task[]; meetings: Part[]; titles: Titles; q: string; open: (id: number) => void; landing: Landing | null };
 /** Where what's being dragged would land on a day's hours. */
 export type Landing = { date: string; start: number; length: number; title: string };
 export const UiContext = createContext<Ui>(null!);

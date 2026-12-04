@@ -23,7 +23,7 @@ function Feeds({ row, late, lit, light }: { row: Task; late: boolean; lit: numbe
 }
 function Four({ week, lit, light }: { week: Week; lit: number | null; light: (id: number | null) => void }) {
   const { store, items, tasks, titles, today, q } = useUi(), { now, slug } = store.state.model, days = daysOf(week), isNow = week.start === now.start;
-  const mine = tasks.filter((t) => t.source !== "calendar" && inWeek(t, week)).sort((a, b) => blockFrom(a) - blockFrom(b) || Math.abs(a.id) - Math.abs(b.id));
+  const mine = tasks.filter((t) => inWeek(t, week)).sort((a, b) => blockFrom(a) - blockFrom(b) || Math.abs(a.id) - Math.abs(b.id));
   const goals = items.filter((g) => g.level === "week" && inWeek(g, week)), limit = goals.find((g) => g.bottleneck === "yes");
   // the bottleneck, what attacks it, the rest, then what was carried, and last what this week's tasks feed from anywhere else
   const rank = (g: Task) => (g === limit ? 0 : limit && feeds(g, titles) === limit ? 1 : 2);

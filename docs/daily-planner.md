@@ -28,7 +28,7 @@ three pages sit behind one switch, through the `horizons` view: daily (`/daily`,
 - **daily** is a board (in progress, to do, done, and what was partly done or dropped under a fold) beside the day by the hour, on a phone too, so a finger can carry a task onto an hour. today's board also has what was carried: what's in progress after today's own, and what's still to do under a fold, "from earlier days", so old tasks never bury the day. a search opens a fold that has a match; dragging an old task onto a column plans it for today. **the calendar** (`?calendar=week` or `month`) is the same tasks filling the window.
 - **weekly** is four weeks, this one last. each has its days across and a line per goal (the bottleneck, what attacks it, the rest, then what was carried), with that goal's tasks under the days they're on. a task let go on another day moves there, and on another goal's line it feeds that goal. a goal opens to change its status, words, what it feeds, and whether it's the bottleneck; one left open from an earlier week can be taken into this one, which works like moving a task out of a day that's over.
 - **visions** is a life by decade, a column per year, labelled with the age he turns that year. a vision waits under "no time yet" until it's dragged onto a year; then it's a bar over its years. opened, it shows the goals that fed it lately. the years end at 28,000 days, the same life `src/live.ts` counts down.
-- **meetings** (`source: calendar`) are drawn on the hours, striped, and can't be moved. they're the planner's copies, so they're only as fresh as its last visit (open questions).
+- **meetings** are drawn on the hours, striped, and can't be moved; what lasts all day is above the hours. they come from his own calendars (below).
 - **weeks have no fixed start.** a week starts with its first goal and runs seven days, or until the next one starts. where nothing is planned they keep the weekday of the week before, so four weeks always line up without overlapping (`weekAround` in `src/daily.ts`). before there are any goals, a week is monday to sunday.
 - **nothing is computed into storage.** the chain, the backlog, the bottleneck and the week's span are worked out per request from the rows, the same as `_views` elsewhere.
 
@@ -47,6 +47,30 @@ after:  start ─┬► check the signature, keys from the cache ─┬─► th
 - **the signing keys are kept for a day** in the data center's cache (`src/auth.ts`). a signature by a key it doesn't know fetches them again.
 - **the next page is fetched when you point at its link** (chrome; other browsers skip it). any write from the site makes the browser drop those copies, so a click after an edit never shows the day before it.
 - **not done: drawing the day on the worker**, so it shows before any script runs. react took about 18 ms of cpu for the first drawing on a fresh copy, against the free plan's 10 ms a request, to save about 20 ms in the browser.
+
+## how his meetings get here
+
+each calendar has a private link that answers with the whole calendar as a file. the links are one worker secret, `CALENDARS` (`{"<name>": "<link>"}`), kept in 1password as `calendar links` (vault `Personal`). whoever has a link can read that calendar, so treat one like a password: if it leaks, make a new one at the provider and set the secret again. another calendar is another name in the secret, with no code. with none (`{}`), the page shows no meetings and the agents are told to read his calendars through their own access.
+
+a meeting moved in his calendar while the page was closed:
+
+```text
+the page opens with the meetings stored last time
+   │
+   ▼
+it asks GET /api/_meetings
+   ├─► links asked in the last 50 seconds: the stored meetings
+   └─► the rest: each file is read and worked out, and what changed is stored
+   │
+   ▼
+the meeting moves on screen. again each minute, and on coming back
+```
+
+- **why links and not signing in:** a link can't change anything. icloud's only sign-in for programs is an app password, which opens far more than one calendar, and a university can refuse outside apps.
+- **working a file out** (`src/meetings.ts`, `src/occurrences.ts`): `ical.js` turns repeats, days taken out or moved, and time zones into single meetings. cpu is what's scarce, so a file is first cut to the events and lines that matter, repeats start just before the days wanted, and a file that says the same as last time stops there.
+- **what's kept:** a month back to half a year on is worked out each time; older meetings stay as they were last read. the same invite on two calendars is drawn once.
+- **a link that fails** leaves its meetings as they were. after a quarter of an hour the day page says which calendar is quiet and since when, and the api says it at once.
+- **the planner's own blocks** go in a calendar named `planner`, which isn't among the links. they show on his phone, and the site draws the tasks themselves, so nothing is there twice.
 
 ## how a change on these pages is saved
 
@@ -93,12 +117,12 @@ the skill carries two ideas that are easy to get wrong.
 
 - the worker never calls an ai and never decides anything about a plan.
 - a day that's over isn't rewritten: what moves out of it is dropped there, with its result, and added where it went.
-- adhi's own edit wins; the planner plans around it (`docs/daily.md`). nothing done on the page touches his real calendar.
+- adhi's own edit wins; the planner plans around it (`docs/daily.md`). nothing done on the page touches his real calendars, and their links can only be read.
 - the daily planner owns the morning and night check-ins; the fitness coach owns the training plan and the planner places its sessions.
 - skill text states rules and reasons, never a narrow example of an answer; the one story it tells (the scout hike) explains how to reason, not what to conclude.
 
 ## open questions
 
-- **realtime calendars.** meetings should come straight from his calendars when the page opens, replacing the planner's copies. which accounts, how each signs in, and how to avoid drawing a task twice when the planner also put it on his calendar are undecided.
+- **how fast each calendar's link follows a change** is the provider's doing. google's, icloud's and outlook's haven't been timed yet; if one lags, that calendar needs its provider's api instead.
 - **the check-ins' schedule** lives in the agent's harness, not here. whether it runs reliably isn't verified.
 - **whether one item shape holds up** with months of rows: fine for now, revisit if the day pages get slow or the tab gets noisy.

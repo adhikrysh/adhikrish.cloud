@@ -14,6 +14,7 @@
 //   GET    /api/<tab>/_views               what the tab's page opens on, as numbers (verdicts, load, limits, records)
 //   GET    /api/_agents                    everything an agent starts with: adhi's AGENTS.md (personal, so in d1, never in
 //                                          this public repo), then core.md (the api and the skills), joined per request
+//   GET    /api/_meetings?from=&to=        his meetings, read from his own calendars when asked (src/meetings.ts)
 //   PUT    /api/_agents                    replace the AGENTS.md part: adhi only, signed in through access; never an agent
 // the contract, bundled at deploy so it always matches the running code: core.md, then a page per tab and schema.md
 const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs/*.md", { query: "?raw", import: "default", eager: true }))
@@ -28,6 +29,7 @@ import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
 import { linksTo, renamed, resolve } from "./refs.ts";
+import { meetings } from "./meetings.ts";
 import { NOTES, overCap, report, usage } from "./memory.ts";
 import { checkDefinition, checkRow, SLUG } from "./schema.ts";
 import { computeViews } from "./views.ts";
@@ -46,6 +48,7 @@ const API = {
   skills: "GET /api/_skills (name and when to use each); GET /api/_skills/<name> (follow it when it applies)",
   docs: "GET /api/_docs/<tab> (that tab's rules: read before your first write to it); GET /api/_docs/schema (changing tabs)",
   data: ["GET /api", "GET /api/<tab>?q=&limit=&offset= (pages: next_offset is null on the last)", "GET /api/<tab>/_views (the page's views as numbers: start here)", "GET /api/<tab>/<id>", "POST /api/<tab>", "PATCH /api/<tab>/<id>", "DELETE /api/<tab>/<id>"],
+  meetings: "GET /api/_meetings?from=&to= (his own calendars' meetings, read now; dates, today and a week on without them)",
   schema: ["GET /api/_tabs/<slug>", "PUT /api/_tabs/<slug>", "DELETE /api/_tabs/<slug>", "GET /api/_log"],
   field_types: ["text", "int (min, max, unit)", "number (decimals; min, max, unit)", "date (2026-11-18)", "datetime (2026-11-18 or 2026-11-18T09:30-08:00; time: true requires the time and offset)",
     "url", "enum (options: [...])", "lifts ('flat db press: 45x10, 50x8; pull up: bwx10, +25x6'; 50x8x3 = three sets; unit lb by default)",
@@ -54,7 +57,7 @@ const API = {
     "load (field)", "limit (field, where, days, over)", "weeks (by, fields, zones, weeks)", "records (records: [{ label, field, best: max|min, where }], days)", "graph (label): rows as nodes, refs as edges"],
 };
 
-export async function handleApi(request: Request, database: D1Database, who: string, birthday?: string): Promise<Response> {
+export async function handleApi(request: Request, database: D1Database, who: string, { BIRTHDAY: birthday, CALENDARS }: { BIRTHDAY?: string; CALENDARS?: string }): Promise<Response> {
   const url = new URL(request.url);
   const [, , first, second, extra] = url.pathname.split("/"); // "", "api", first, second
   const body = () => request.json().catch(() => undefined);
@@ -94,6 +97,13 @@ export async function handleApi(request: Request, database: D1Database, who: str
     if (text.length > 100_000) return fail(400, "instructions must be under 100,000 characters");
     await db.setMeta(database, AGENTS, text).run();
     return json({ saved: text.length, by: who });
+  }
+
+  if (first === "_meetings") {
+    if (second !== undefined) return fail(404, "use /api/_meetings?from=&to=");
+    if (request.method !== "GET") return fail(405, "use GET: his meetings are changed in his own calendars");
+    const answer = await meetings(database, CALENDARS, url.searchParams);
+    return typeof answer === "string" ? fail(400, answer) : json(answer);
   }
 
   if (first === "_log") {

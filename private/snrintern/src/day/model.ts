@@ -5,18 +5,22 @@
 /** One item of the daily tab, as the api stores it: what the page reads and writes. */
 export type Task = {
   id: number; title: string; level: string; start?: string; end?: string; block?: string; status?: string; serves?: string;
-  description?: string; done_when?: string; links?: string; why?: string; result?: string; bottleneck?: string; source?: string;
+  description?: string; done_when?: string; links?: string; why?: string; result?: string; bottleneck?: string;
 };
-const FIELDS = ["id", "title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "result", "bottleneck", "source"] as const satisfies (keyof Task)[];
+const FIELDS = ["id", "title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "result", "bottleneck"] as const satisfies (keyof Task)[];
 /** Only the fields above: the row's own bookkeeping (who, when) stays behind. */
 export const taskOf = (t: Task) => Object.fromEntries(FIELDS.filter((f) => t[f] !== undefined).map((f) => [f, t[f]])) as Task;
+/** A meeting from his own calendars: when, with its offset, or dates when it's all day, the end being the day after its last. */
+export type Meeting = { title: string; start: string; end: string; place?: string };
+/** One of his calendars: when it last answered, and why it didn't the last time it was asked. */
+export type CalendarState = { name: string; read_at: string | null; problem: string | null };
 export type Week = { start: string; end: string };
 /** A page's data: which page, its date, today's date, and the items it draws at every level, with whatever those feed. `weeks` is
  * what it shows (the day's own week, or four of them), `now` the week today is in. `calendar` is the full calendar, with `from`
- * the day it was opened on. `born` and `last` are the first and last year of a life. */
+ * the day it was opened on. `meetings` are the ones stored; the browser asks for newer. `born` and `last` are the first and last year of a life. */
 export type DayModel = {
   slug: string; hint: string; page: "day" | "week" | "visions"; date: string; today: string; now: Week; weeks: Week[]; items: Task[];
-  calendar?: "week" | "month"; from?: string; born?: number; last?: number;
+  calendar?: "week" | "month"; from?: string; born?: number; last?: number; meetings?: Meeting[];
 };
 
 export const BLOCKS: [name: string, from: number, to: number][] = [["morning", 0, 720], ["afternoon", 720, 1020], ["evening", 1020, 1260], ["night", 1260, 1440]];
@@ -36,16 +40,15 @@ export function monthOf(d: string): { first: string; last: string } {
 }
 export const nice = (d: string) => `${weekday(d)} ${dayMonth(d)}`;
 
-type Dated = { id?: number; start?: unknown; end?: unknown; status?: unknown; source?: unknown };
+type Dated = { id?: number; start?: unknown; end?: unknown; status?: unknown };
 /** An item's day: the date part of its start. */
 export const dateOf = (t: Dated) => String(t.start ?? "").slice(0, 10);
 /** Its wall clock, as written: "08:30", or "" when it has a date only. */
 export const clockOf = (v: unknown) => (String(v ?? "").includes("T") ? String(v).slice(11, 16) : "");
-export const isMeeting = (t: Dated) => t.source === "calendar";
 /** Not finished either way: still to do, or being done. */
 export const isOpen = (t: Dated) => !t.status || t.status === "open" || t.status === "in progress";
 /** Still open after its day: today's page brings it along. */
-export const isCarried = (t: Dated, today: string) => !isMeeting(t) && isOpen(t) && dateOf(t) !== "" && dateOf(t) < today;
+export const isCarried = (t: Dated, today: string) => isOpen(t) && dateOf(t) !== "" && dateOf(t) < today;
 export const inWeek = (t: Dated, w: Week) => dateOf(t) >= w.start && dateOf(t) <= w.end;
 /** A goal's last day, as written, or a week from its first. */
 export const weekEnd = (t: Dated) => String(t.end ?? "").slice(0, 10) || shift(dateOf(t), 6);

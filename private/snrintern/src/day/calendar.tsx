@@ -3,30 +3,36 @@
 import { useEffect, useRef, useState } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { Dot, statusClass, statusOf, Title, usePick, useUi } from "./bits.tsx";
-import { clockOf, dateOf, dayMonth, isMeeting, monday, MONTH, monthOf, shift, weekday, type DayModel, type Task } from "./model.ts";
-import { clock, lanes, lengthOf, startOf, type Span } from "./time.ts";
+import { clockOf, dateOf, dayMonth, monday, MONTH, monthOf, shift, weekday, type DayModel, type Task } from "./model.ts";
+import { clock, lanes, lengthOf, startOf, type Part, type Span } from "./time.ts";
 
 export const PX = 54 / 60; // an hour is 54px
 const SHORT = 45; // up to this long, the title and times share a line
-const drawn = (t: Task) => isMeeting(t) || statusOf(t) !== "dropped";
-const times = (t: Task) => `${clock(startOf(t)!)} to ${clock(startOf(t)! + lengthOf(t))}`;
+const drawn = (t: Task | Part) => "meeting" in t || statusOf(t) !== "dropped";
+const times = (t: Task | Part) => `${clock(startOf(t)!)} to ${clock(startOf(t)! + lengthOf(t))}`;
 
 /** The first hour drawn: six, or earlier when something starts earlier. */
-export const firstMinute = (tasks: Task[], days: string[]) => Math.min(360, ...tasks.filter((t) => drawn(t) && days.includes(dateOf(t)) && startOf(t) !== null).map((t) => Math.floor(startOf(t)! / 60) * 60));
+export const firstMinute = (tasks: (Task | Part)[], days: string[]) => Math.min(360, ...tasks.filter((t) => drawn(t) && days.includes(dateOf(t)) && startOf(t) !== null).map((t) => Math.floor(startOf(t)! / 60) * 60));
 
 const box = (s: Span, from: number) => ({ top: (s.from - from) * PX, height: Math.max(20, (s.to - s.from) * PX - 2), left: `${(s.lane / s.of) * 100}%`, width: `calc(${100 / s.of}% - 3px)` });
-function Mine({ s, from, stretch }: { s: Span; from: number; stretch: number | null }) {
-  const { props, more } = usePick(s.task, "block"), grip = useDraggable({ id: `grip:${s.task.id}`, data: { kind: "stretch", task: s.task } });
+function Mine({ s, from, stretch }: { s: Span<Task>; from: number; stretch: number | null }) {
+  const { props, more } = usePick(s.item, "block"), grip = useDraggable({ id: `grip:${s.item.id}`, data: { kind: "stretch", task: s.item } });
   const style = box(stretch === null ? s : { ...s, to: s.from + stretch }, from);
-  return <div className={`ev mine ${statusClass(s.task)}${s.to - s.from <= SHORT ? " short" : ""}${more}`} style={style} {...props}>
-    <Dot t={s.task} /><Title t={s.task} /><span>{stretch === null ? times(s.task) : `${clock(s.from)} to ${clock(s.from + stretch)}`}</span>
+  return <div className={`ev mine ${statusClass(s.item)}${s.to - s.from <= SHORT ? " short" : ""}${more}`} style={style} {...props}>
+    <Dot t={s.item} /><Title t={s.item} /><span>{stretch === null ? times(s.item) : `${clock(s.from)} to ${clock(s.from + stretch)}`}</span>
     <i className="grip" ref={grip.setNodeRef} {...grip.listeners} onMouseDown={(e) => { e.stopPropagation(); grip.listeners?.onMouseDown(e); }} onTouchStart={(e) => { e.stopPropagation(); grip.listeners?.onTouchStart(e); }} />
   </div>;
 }
-const Meeting = ({ s, from }: { s: Span; from: number }) => {
+const missed = ({ meeting: { title, place = "" } }: Part, q: string) => (q.toLowerCase().split(/\s+/).every((w) => `${title} ${place}`.toLowerCase().includes(w)) ? "" : " nomatch");
+const Meeting = ({ s, from }: { s: Span<Part>; from: number }) => {
   const { q } = useUi();
-  return <div className={`ev theirs${s.to - s.from <= SHORT ? " short" : ""}${q && !s.task.title.toLowerCase().includes(q.toLowerCase()) ? " nomatch" : ""}`} style={box(s, from)}><b>{s.task.title}</b><span>{times(s.task)}</span></div>;
+  return <div className={`ev theirs${s.to - s.from <= SHORT ? " short" : ""}${missed(s.item, q)}`} style={box(s, from)}><b>{s.item.meeting.title}</b><span>{times(s.item)}</span></div>;
 };
+/** The day's own page: what lasts all day, above the hours. */
+export function AllDay({ date }: { date: string }) {
+  const { meetings, q } = useUi(), here = meetings.filter((m) => m.start === date);
+  return here.length ? <div className="allday">{here.map((m, i) => <p key={i} className={`theirs${missed(m, q)}`}>{m.meeting.title}</p>)}</div> : null;
+}
 
 function Now({ from }: { from: number }) {
   const [now, set] = useState(() => new Date());
@@ -35,16 +41,16 @@ function Now({ from }: { from: number }) {
   return m < from ? null : <div className="nowline" style={{ top: (m - from) * PX }} />;
 }
 function Hours({ date, from, stretch }: { date: string; from: number; stretch: Stretch }) {
-  const { tasks, today, landing } = useUi(), { setNodeRef, isOver } = useDroppable({ id: `time:${date}`, data: { kind: "time", date, from } });
+  const { tasks, meetings, today, landing } = useUi(), { setNodeRef, isOver } = useDroppable({ id: `time:${date}`, data: { kind: "time", date, from } });
   return <div ref={setNodeRef} data-date={date} className={`calday${isOver ? " over" : ""}`} style={{ "--hour": `${60 * PX}px` } as React.CSSProperties}>
     {date === today && <Now from={from} />}
-    {lanes(tasks.filter((t) => drawn(t) && dateOf(t) === date && startOf(t) !== null)).map((s) => isMeeting(s.task) ? <Meeting key={s.task.id} s={s} from={from} /> : <Mine key={s.task.id} s={s} from={from} stretch={stretch?.id === s.task.id ? stretch.length : null} />)}
+    {lanes<Task | Part>([...tasks, ...meetings].filter((t) => drawn(t) && dateOf(t) === date && startOf(t) !== null)).map((s, i) => "meeting" in s.item ? <Meeting key={`m${i}`} s={s as Span<Part>} from={from} /> : <Mine key={s.item.id} s={s as Span<Task>} from={from} stretch={stretch?.id === s.item.id ? stretch.length : null} />)}
     {landing?.date === date && <div className="landing" style={{ top: (landing.start - from) * PX, height: landing.length * PX - 2 }}>{clock(landing.start)} to {clock(landing.start + landing.length)} {landing.title}</div>}
   </div>;
 }
 export type Stretch = { id: number; length: number } | null;
 export function Grid({ days, stretch }: { days: string[]; stretch: Stretch }) {
-  const { tasks } = useUi(), from = firstMinute(tasks, days), hours = Array.from({ length: (1440 - from) / 60 }, (_, i) => from + i * 60);
+  const { tasks, meetings } = useUi(), from = firstMinute([...tasks, ...meetings], days), hours = Array.from({ length: (1440 - from) / 60 }, (_, i) => from + i * 60);
   return <div className="calbody" style={{ height: (1440 - from) * PX, gridTemplateColumns: `42px repeat(${days.length}, minmax(0, 1fr))` }}>
     <div className="hours">{hours.map((h) => <span key={h} style={{ top: (h - from) * PX }}>{clock(h)}</span>)}</div>
     {days.map((d) => <Hours key={d} date={d} from={from} stretch={stretch} />)}
@@ -58,10 +64,10 @@ export function Line({ t, timed }: { t: Task; timed: boolean }) {
 }
 /** A day as a box of lines: the month's cells, and the week's row of things with no time. */
 function Cell({ date, untimed, className = "", children }: { date: string; untimed?: boolean; className?: string; children?: React.ReactNode }) {
-  const { tasks } = useUi(), { setNodeRef, isOver } = useDroppable({ id: `cell:${date}`, data: { kind: untimed ? "untimed" : "day", date } });
-  const here = tasks.filter((t) => drawn(t) && dateOf(t) === date && (!untimed || startOf(t) === null)).sort((a, b) => (startOf(a) ?? -1) - (startOf(b) ?? -1));
+  const { tasks, meetings, q } = useUi(), { setNodeRef, isOver } = useDroppable({ id: `cell:${date}`, data: { kind: untimed ? "untimed" : "day", date } });
+  const here = [...tasks, ...meetings].filter((t) => drawn(t) && dateOf(t) === date && (!untimed || startOf(t) === null)).sort((a, b) => (startOf(a) ?? -1) - (startOf(b) ?? -1));
   return <div ref={setNodeRef} data-cell={date} className={`fc${className}${isOver ? " over" : ""}`}>{children}
-    {here.map((t) => (isMeeting(t) ? <p key={t.id} className="fe">{clockOf(t.start)} {t.title}</p> : <Line key={t.id} t={t} timed={!untimed} />))}</div>;
+    {here.map((t, i) => ("meeting" in t ? <p key={`m${i}`} className={`fe${missed(t, q)}`}>{clockOf(t.start)} {t.meeting.title}</p> : <Line key={t.id} t={t} timed={!untimed} />))}</div>;
 }
 export function Full({ model, stretch }: { model: DayModel; stretch: Stretch }) {
   const { slug, date, today, calendar, from = today } = model, body = useRef<HTMLDivElement>(null), week = calendar === "week";

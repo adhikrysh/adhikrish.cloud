@@ -12,7 +12,8 @@ what adhi lives for, what this stretch must move, and what he does each day: one
 - `links`: where the work lives, one url per line.
 - `why`: the reason, where it isn't obvious; on a bottleneck, the evidence for it.
 - `bottleneck: yes`: the one week item that is the current limit, stated as what's missing. it serves the vision it limits; the week items that attack it serve it, so their work reaches that vision through it.
-- `source: calendar`: a meeting copied from his calendar, with its start and end times. his page draws it beside his tasks and he can't change it there, so keep it true when it moves or is cancelled.
+
+his meetings aren't items. `GET /api/_meetings?from=<date>&to=<date>` (today and a week on without them) reads them from his own calendars when you ask, and his page draws the same ones. never copy one here. under `calendars`, one with a `problem` didn't answer: its meetings are as of `read_at`, so say so. when `calendars` is empty, none are linked yet and no meetings there doesn't mean he has none: read his calendars through your own access, and still don't copy them here.
 
 rules:
 

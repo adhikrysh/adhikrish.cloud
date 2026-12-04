@@ -11,6 +11,7 @@ send the two access headers on every request (they're in your config, never in a
 - `GET /api`: every tab, its fields and its row count. tabs change; read this instead of assuming.
 - `GET /api/_docs/<tab>`: that tab's rules. **read it before your first write to a tab in a conversation.**
 - `GET /api/<tab>/_views`: how things stand, already computed (health's verdicts, training's load and records). use these numbers; never recompute them from rows.
+- `GET /api/_meetings?from=<date>&to=<date>`: his meetings, read from his own calendars as you ask. read only.
 - `GET /api/<tab>?q=<text>&limit=<n>&offset=<n>`: rows, newest or largest first. `q` matches any value. repeat with `offset=next_offset` until it's `null`.
 - `GET /api/<tab>/<id>`, `POST /api/<tab>`, `PATCH /api/<tab>/<id>` (only the fields that change; `null` clears one), `DELETE /api/<tab>/<id>`.
 - `GET /api/_docs/schema`: only when adhi asks you to track something new.

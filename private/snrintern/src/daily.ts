@@ -13,12 +13,12 @@
 import { escape } from "../../../design/html.ts";
 import * as db from "./db.ts";
 import { lifeYears, liveLabel } from "./live.ts";
-import { anchor, at, chain, dateOf, DAY, dayMonth, fedBy, isCarried, isLate, isMeeting, latelyFed, monday, monthOf, nice, shift, taskOf, titlesOf, weekEnd, type DayModel, type Task, type Titles, type Week } from "./day/model.ts";
+import { anchor, at, chain, dateOf, DAY, dayMonth, fedBy, isCarried, isLate, latelyFed, monday, monthOf, nice, shift, taskOf, titlesOf, weekEnd, type DayModel, type Meeting, type Task, type Titles, type Week } from "./day/model.ts";
 import dayCss from "./day/day.css?raw";
 import type { Tab } from "./schema.ts";
 import { path } from "virtual:day"; // the page's browser code (src/day), a file named after its contents
 
-export const HORIZON_FIELDS = ["level", "start", "end", "block", "status", "serves", "result", "bottleneck", "source"] as const;
+export const HORIZON_FIELDS = ["level", "start", "end", "block", "status", "serves", "result", "bottleneck"] as const;
 export type Route = { kind: "day"; date?: string; calendar?: "week" | "month"; from?: string } | { kind: "week"; date?: string } | { kind: "visions" }; // no date: today
 
 type Ctx = { tab: Tab; rows: db.Row[]; items: Task[]; titles: Titles; today: string };
@@ -60,20 +60,25 @@ function model(c: Ctx, page: DayModel["page"], date: string, weeks: Week[], draw
 }
 const drawnBy = (m: DayModel) => `<div id="day"></div><script type="application/json" id="day-data">${JSON.stringify(m).replaceAll("<", "\\u003c")}</script><script src="${path}"></script>`; // a "</script>" written in a task can't end this one
 
+/** The days a day's page can draw. Asked before the database has said where he is, so today is utc's and a week is left on each side. */
+export function drawnDays(route: { date?: string }): [first: string, last: string] {
+  const { first, last } = monthOf(route.date ?? new Date().toISOString().slice(0, 10));
+  return [shift(first, -7), shift(last, 7)];
+}
 /** the day: the items of every week its month touches, whatever is carried, and its week's goals to feed */
-function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>): string {
+function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>, meetings: Meeting[]): string {
   const base = `/${c.tab.slug}`, date = route.date ?? c.today, isToday = date === c.today, week = weekAround(c, date), bn = bottleneckOf(week.items), { first, last } = monthOf(date);
   const drawn = [...level(c, "day").filter((r) => (dateOf(r) >= first && dateOf(r) <= last) || isCarried(r, c.today)), ...week.items];
   const top = topline(isToday ? "today" : nice(date), bn ? `<a class="bottleneck" href="${weekHref(c, date)}#${anchor(bn.title)}"><span>bottleneck</span> ${escape(bn.title)}</a>` : "",
     { prev: `${base}/${shift(date, -1)}`, next: `${base}/${shift(date, 1)}`, links: [["calendar", `${base}/${date}?calendar=week&amp;from=${date}`], ...(isToday ? [] : [["today", base] as [string, string]])] });
-  return (route.calendar ? "" : `<div id="day-search"></div>${switcher(c, "day")}${top}`) + drawnBy(model(c, "day", date, [week], drawn, { calendar: route.calendar, from: route.from }));
+  return (route.calendar ? "" : `<div id="day-search"></div>${switcher(c, "day")}${top}`) + drawnBy(model(c, "day", date, [week], drawn, { calendar: route.calendar, from: route.from, meetings }));
 }
 /** four weeks, the last one around the date: their goals and tasks, and on this week's the goals still open from before */
 function weekBody(c: Ctx, date: string): string {
   const base = `/${c.tab.slug}`, now = weekAround(c, c.today), weeks = [weekAround(c, date)];
   while (weeks.length < 4) weeks.unshift(weekAround(c, shift(weeks[0].start, -1)));
   const [first, last] = [weeks[0], weeks[3]], shows = (t: Task) => dateOf(t) >= first.start && dateOf(t) <= last.end;
-  const drawn = [...level(c, "day").filter((t) => !isMeeting(t) && shows(t)), ...level(c, "week").filter((t) => shows(t) || (weeks.some((w) => w.start === now.start) && isLate(t, now))), ...level(c, "life")];
+  const drawn = [...level(c, "day").filter(shows), ...level(c, "week").filter((t) => shows(t) || (weeks.some((w) => w.start === now.start) && isLate(t, now))), ...level(c, "life")];
   return `<div id="day-search"></div>${switcher(c, "week")}${topline(`${dayMonth(first.start)} to ${dayMonth(last.end)}`, "", { prev: `${base}/week/${shift(last.start, -1)}`, next: weekHref(c, shift(last.end, 1)),
     links: [["a month back", `${base}/week/${shift(first.start, -1)}`], ...(last.start === now.start ? [] : [["this week", `${base}/week`] as [string, string]]), ["a month on", weekHref(c, shift(last.start, 28))]] })}`
     + drawnBy(model(c, "week", date, weeks, drawn));
@@ -85,9 +90,9 @@ function visionsBody(c: Ctx, birthday: string | undefined): string {
   return `<div id="day-search"></div>${switcher(c, "visions")}${topline("a life", left)}${drawnBy(model(c, "visions", c.today, [], drawn, birthday ? lifeYears(birthday) : {}))}`;
 }
 
-export function dailyBody(tab: Tab, rows: db.Row[], today: string, route: Route, birthday?: string): string {
+export function dailyBody(tab: Tab, rows: db.Row[], today: string, route: Route, birthday?: string, meetings: Meeting[] = []): string {
   const c = ctx(tab, rows, today);
-  return route.kind === "visions" ? visionsBody(c, birthday) : route.kind === "week" ? weekBody(c, route.date ?? today) : dayBody(c, route);
+  return route.kind === "visions" ? visionsBody(c, birthday) : route.kind === "week" ? weekBody(c, route.date ?? today) : dayBody(c, route, meetings);
 }
 
 /** After a goal or vision got a new title: what fed it names it by the new one. */
@@ -107,7 +112,7 @@ export function dailyData(tab: Tab, rows: db.Row[], today: string): Record<strin
     life: level(c, "life").sort((a, b) => a.id - b.id).map((r) => ({ id: r.id, title: r.title, start: r.start ?? null, end: r.end ?? null, status: r.status ?? null, why: r.why ?? null, description: r.description ?? null })),
     week: { start: week.start, end: week.end, items: week.items.map(brief) },
     bottleneck: bn ? { ...brief(bn), why: bn.why ?? null } : null,
-    today_items: level(c, "day").filter((r) => dateOf(r) === today).map((r) => ({ ...brief(r), block: r.block ?? null, done_when: r.done_when ?? null, end: r.end ?? null, source: r.source ?? null })),
+    today_items: level(c, "day").filter((r) => dateOf(r) === today).map((r) => ({ ...brief(r), block: r.block ?? null, done_when: r.done_when ?? null, end: r.end ?? null })),
     carried: [...level(c, "day").filter((r) => isCarried(r, today)), ...level(c, "week").filter((w) => isLate(w, week))].map(brief),
   };
 }

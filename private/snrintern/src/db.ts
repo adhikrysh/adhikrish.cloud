@@ -17,19 +17,19 @@ export async function tabs(db: D1Database): Promise<Tab[]> {
 }
 
 /** What every page needs, in one trip: the tabs (the bar on top), who has written notes (the links at the bottom) and whatever `also`
- * asks. `slug` is the tab being opened, or "" for the first one: when it has the horizons view its rows come along, in the order
+ * asks, each question's rows in turn. `slug` is the tab being opened, or "" for the first one: when it has the horizons view its rows come along, in the order
  * `list` gives, because its page draws from them. */
-export async function frame<T>(db: D1Database, slug: string | null, also: D1PreparedStatement): Promise<{ tabs: Tab[]; writers: string[]; rows: Row[]; also: T | undefined }> {
-  const [t, writers, rows, other] = await db.batch<any>([
+export async function frame<T extends unknown[][]>(db: D1Database, slug: string | null, also: D1PreparedStatement[]): Promise<{ tabs: Tab[]; writers: string[]; rows: Row[]; also: T }> {
+  const [t, writers, rows, ...others] = await db.batch<any>([
     db.prepare("SELECT slug, position, definition FROM tabs ORDER BY position, slug"),
     db.prepare("SELECT DISTINCT json_extract(data, '$.coach') AS coach FROM rows WHERE tab = ? AND coach IS NOT NULL").bind(NOTES),
     db.prepare(`SELECT rows.id, rows.data, rows.created_at, rows.updated_at, rows.updated_by FROM tabs JOIN rows ON rows.tab = tabs.slug
       WHERE tabs.slug = CASE ?1 WHEN '' THEN (SELECT slug FROM tabs WHERE json_extract(definition, '$.hidden') IS NOT 1 ORDER BY position, slug LIMIT 1) ELSE ?1 END
       AND EXISTS (SELECT 1 FROM json_each(tabs.definition, '$.views') WHERE json_extract(value, '$.kind') = 'horizons')
       ORDER BY json_extract(rows.data, '$.' || json_extract(tabs.definition, '$.sort')) DESC, rows.id DESC`).bind(slug),
-    also,
+    ...also,
   ]);
-  return { tabs: t.results.map(toTab), writers: writers.results.map((r: { coach: string }) => r.coach), rows: rows.results.map(toRow), also: other.results[0] };
+  return { tabs: t.results.map(toTab), writers: writers.results.map((r: { coach: string }) => r.coach), rows: rows.results.map(toRow), also: others.map((o) => o.results) as T };
 }
 
 export async function tab(db: D1Database, slug: string): Promise<Tab | null> {

@@ -8,6 +8,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { Database } from "bun:sqlite";
+import { startFakeCalendars } from "./fake-calendars.ts";
 import { BROKEN, HISTORY, LATE, NO_FILE, NOT_WORN, VO2_DAY, numbers, startFakeGarmin } from "./fake-garmin.ts";
 
 const root = join(import.meta.dir, "..");
@@ -79,12 +81,21 @@ function scoreByHand(rows: any[], today: string) {
 
 /** A date `days` from today (negative = past), as yyyy-mm-dd. */
 const day = (days: number) => new Date(Date.now() - 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10); // pacific, like every timed seed (-08:00)
+const calendars = startFakeCalendars(day);
+/** The worker asks a link once in 50 seconds; this makes every one due. */
+function dueNow() {
+  for (const f of new Bun.Glob("**/*.sqlite").scanSync(state)) {
+    const d = new Database(join(state, f));
+    if (d.query("SELECT 1 FROM sqlite_master WHERE name = 'calendars'").get()) { d.exec("PRAGMA busy_timeout = 3000"); d.run("UPDATE calendars SET tried_at = '2000-01-01T00:00:00.000Z'"); }
+    d.close();
+  }
+}
 
 async function startWorker() {
   port = 20000 + Math.floor(Math.random() * 20000);
   worker = Bun.spawn(["npx", "vite", "dev", "--mode", "test", "--port", String(port), "--strictPort"], {
     cwd: root,
-    env: { ...process.env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, GARMIN_URL: garmin.url },
+    env: { ...process.env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
     stdout: "pipe", stderr: "pipe",
   });
   for (let i = 0; i < 100; i++) {
@@ -167,6 +178,7 @@ afterAll(async () => {
   await stopWorker();
   jwks.stop();
   garmin.server.stop();
+  calendars.server.stop();
   writeFileSync(join(artifacts, "e2e-report.json"), JSON.stringify({ ranAt: new Date().toISOString(), calls: report }, null, 2));
   rmSync(state, { recursive: true, force: true });
 });
@@ -1091,10 +1103,9 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
   await add({ title: "zone 2 run", level: "day", start: day(0), block: "morning", serves: "4 zone 2 runs", status: "done", result: "62 minutes, steady" });
   await add({ title: "chapter 3, exercises", level: "day", start: day(0), block: "afternoon", serves: "finish chapter 3", status: "partly", result: "stuck on the third" });
   await add({ title: "groceries", level: "day", start: day(0), block: "evening", status: "open", description: "oats, bananas" });
-  await add({ title: "standup", level: "day", start: `${day(0)}T09:30-08:00`, end: `${day(0)}T10:00-08:00`, source: "calendar" });
   expect((await send(agent, "/api/daily", { title: "x", level: "day", block: "midday" })).body.error).toStartWith('"block" must be one of: morning, afternoon, evening, night');
   // a horizons view needs its fields
-  expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck, source");
+  expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck");
 
   const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="day-data">')[1].split("</script>")[0]);
 
@@ -1105,7 +1116,7 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
   expect(today).toContain(`<div class="topline"><a class="arrow" href="/daily/${day(-1)}" aria-label="earlier">‹</a><div><div class="at"><b class="here">today</b><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a></div><p class="acts"><a href="/daily/${day(0)}?calendar=week&amp;from=${day(0)}">calendar</a></p></div><a class="arrow" href="/daily/${day(1)}" aria-label="later">›</a></div>`);
   const of = (m: any, level: string) => m.items.filter((t: any) => t.level === level).map((t: any) => t.title);
   expect(model(today)).toMatchObject({ slug: "daily", page: "day", date: day(0), today: day(0), now: { start: day(-4), end: day(2) } });
-  expect(model(today).items.filter((t: any) => t.level === "day" && t.start.slice(0, 10) === day(0)).map((t: any) => t.title).sort()).toEqual(["chapter 3, exercises", "groceries", "prototype: auth flow", "standup", "zone 2 run"]);
+  expect(model(today).items.filter((t: any) => t.level === "day" && t.start.slice(0, 10) === day(0)).map((t: any) => t.title).sort()).toEqual(["chapter 3, exercises", "groceries", "prototype: auth flow", "zone 2 run"]);
   // its week's goals, and the visions they reach: one through the bottleneck it attacks
   expect(of(model(today), "week")).toEqual(expect.arrayContaining(["no protected deep work time", "two 3-hour mornings on the prototype", "4 zone 2 runs", "finish chapter 3"]));
   expect(of(model(today), "life").sort()).toEqual(["founding a decacorn", "triathlons"]);
@@ -1129,7 +1140,7 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
   expect(four.weeks).toEqual([-25, -18, -11, -4].map((n) => ({ start: day(n), end: day(n + 6) })));
   expect(week).toContain(`aria-label="earlier">‹</a>`);
   expect(of(four, "week")).toContain("learn flip turns");
-  expect(of(four, "day")).not.toContain("standup"); // meetings belong to the day
+  expect(four.meetings).toBeUndefined(); // meetings belong to the day
   expect(four.items.map((t: any) => t.result)).toEqual(expect.arrayContaining(["pool closed", "slept through it"]));
   // a step back: last week is last, and there's a way back
   const last = (await call("daily last week", `/daily/week/${day(-5)}`, { token })).body as string;
@@ -1170,7 +1181,53 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
   writeFileSync(join(artifacts, "page-daily-visions.html"), visions);
 });
 
+test("his meetings come straight from his calendars: repeats, zones, all day, one invite on two calendars once; a change shows, a failing link keeps what it had", async () => {
+  const token = await me(), agent = await dots();
+  const ask = async (query = "", as = agent) => (await call(`meetings ${query}`, `/api/_meetings${query}`, { token: as })).body;
+  await findHere();
+  expect(here).toBe(-480);
+  const all = await ask(`?from=${day(0)}&to=${day(4)}`), on = (d: string, list = all.meetings) => list.filter((m: any) => m.start.slice(0, 10) === d).map((m: any) => [m.title, m.start.slice(11), m.end]);
+  // seven in los angeles, worked out here from the browser's own zone tables: an hour earlier by his -08:00 clock in summer
+  const seven = (n: number) => { const la = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(new Date(`${day(n)}T07:00-08:00`))); return `0${7 - (la - 7)}`; };
+  expect(all.meetings.find((m: any) => m.title === "standup")).toEqual({ title: "standup", start: `${day(0)}T09:30-08:00`, end: `${day(0)}T10:00-08:00`, place: "the long table by the window, second floor, past the kitchen and the stairs" });
+  expect(on(day(0))).toEqual(expect.arrayContaining([["trip", "", day(2)], ["stretch call", `${seven(0)}:00-08:00`, `${day(0)}T${seven(0)}:15-08:00`]]));
+  expect(on(day(1))).toEqual([["late film", "23:00-08:00", `${day(2)}T01:00-08:00`]]); // the repeat skips tomorrow
+  expect(on(day(2)).map((m: any) => m[0])).toEqual(["stretch call, moved"]); // and the moved one is there once, not at seven
+  expect(on(day(3))).toContainEqual(["dentist", "15:00-08:00", `${day(3)}T15:30-08:00`]);
+  expect(on(day(3))).toContainEqual(["lecture", "18:00-08:00", `${day(3)}T20:00-08:00`]); // ten in singapore is the evening before
+  expect(on(day(4)).filter((m: any) => m[0] === "on both")).toHaveLength(1);
+  expect(JSON.stringify(all)).not.toMatch(/called off|ended long ago|old \d/);
+  expect(all.calendars.map((c: any) => [c.name, c.problem, typeof c.read_at])).toEqual([["google", null, "string"], ["icloud", null, "string"], ["nus", null, "string"]]);
+  expect(JSON.stringify(all)).not.toContain(".ics"); // a link is a password
+  // the day's page starts with what's stored and the same instants; a month ahead works too
+  const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="day-data">')[1].split("</script>")[0]);
+  expect(model((await call("a day with meetings", "/daily", { token })).body).meetings).toContainEqual(all.meetings.find((m: any) => m.title === "standup"));
+  expect((await ask(`?from=${day(60)}&to=${day(60)}`)).meetings.map((m: any) => m.title)).toEqual(["stretch call"]);
+  for (const n of [30, 90, 150]) expect((await ask(`?from=${day(n)}&to=${day(n)}`)).meetings.map((m: any) => m.start)).toEqual([`${day(n)}T${seven(n)}:00-08:00`]); // whichever side of daylight saving
+
+  // asked again at once, the links are left alone; once due, what changed shows and the rest stays
+  const before = calendars.asked.length;
+  await ask(); expect(calendars.asked.length).toBe(before);
+  calendars.at.standup = "09:45"; dueNow();
+  const moved = await ask();
+  expect(calendars.asked.length).toBe(before + 3);
+  expect(moved).toMatchObject({ from: day(0), to: day(7) });
+  expect(moved.meetings.filter((m: any) => m.title === "standup").map((m: any) => m.start)).toEqual([`${day(0)}T09:45-08:00`]);
+  // a link that answers with a sign-in page: its meetings stay, and it says so; then it's back
+  calendars.down.add("icloud"); calendars.at.standup = "09:30"; dueNow();
+  const lost = await ask();
+  expect(lost.calendars.find((c: any) => c.name === "icloud")).toMatchObject({ problem: "it didn't answer with a calendar", read_at: moved.calendars[1].read_at });
+  expect(lost.meetings.map((m: any) => m.title)).toContain("dentist");
+  expect(lost.meetings.find((m: any) => m.title === "standup").start).toBe(`${day(0)}T09:30-08:00`); // the others went on
+  calendars.down.clear(); dueNow();
+  expect((await ask()).calendars.map((c: any) => c.problem)).toEqual([null, null, null]);
+  // read only, and dates are checked
+  expect((await send(agent, "/api/_meetings", { title: "x" })).status).toBe(405);
+  expect((await ask("?from=soon")).error).toContain("must be dates");
+});
+
 test("the daily, weekly and visions pages are yours to change, on a desktop and an iphone: add, drag, stretch, edit, a failed save, the planner at the same time", async () => {
+  calendars.at.standup = "09:15"; dueNow(); // moved in his calendar since the last read: the page opens on 09:30 and must correct itself
   const run = Bun.spawn(["node", join(import.meta.dir, "day.ts"), `http://localhost:${port}`, await me(), await instinct(), day(0), artifacts], { stdout: "pipe", stderr: "pipe" });
   const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
   if (code !== 0) throw new Error(err);

@@ -14,10 +14,12 @@ import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
 import { sync, syncTrack } from "./garmin.ts";
-import { dailyRoute } from "./daily.ts";
+import { dailyRoute, drawnDays } from "./daily.ts";
+import { meetingsStatement, written } from "./meetings.ts";
+import type { Meeting } from "./day/model.ts";
 import { agentsPage, coachPage, dailyPage, exercisePage, metricHistoryPage, rowPage, skillPage, sportNumberPage, tabPage, type Site } from "./page.ts";
 
-type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string };
+type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
 const design = { base, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
@@ -45,7 +47,7 @@ export default {
     // Each trip to the database is about 20 ms, most of it getting there. A page reads its frame, and a daily page its rows, in one,
     // while the signature is being checked; nothing is answered from it until the check has passed.
     const [, slug, id, name] = url.pathname.split("/"), route = RESERVED.has(slug) ? null : dailyRoute(id, name, url.searchParams);
-    const reading = request.method === "GET" && slug !== "api" && request.headers.has("cf-access-jwt-assertion") ? db.frame<{ at: string }>(env.DB, route ? slug : null, offsetStatement(env.DB)) : null;
+    const reading = request.method === "GET" && slug !== "api" && request.headers.has("cf-access-jwt-assertion") ? db.frame<[{ at: string }[], Required<Meeting>[]]>(env.DB, route ? slug : null, [offsetStatement(env.DB), ...(route?.kind === "day" ? [meetingsStatement(env.DB, ...drawnDays(route))] : [])]) : null;
     reading?.catch(() => {}); // awaited below, if it's still wanted
     const who = await caller(request, ctx);
     if (!who) return Response.json({ error: "not signed by cloudflare access" }, { status: 401 });
@@ -60,7 +62,7 @@ export default {
     if (request.method !== "GET" && origin !== null && origin !== url.origin) return Response.json({ error: "writes from another site are refused" }, { status: 403 });
 
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-      const answer = await handleApi(request, env.DB, who.who, env.BIRTHDAY);
+      const answer = await handleApi(request, env.DB, who.who, env);
       if (request.method === "GET" || origin === null) return answer;
       const headers = new Headers(answer.headers); // a page the browser fetched ahead (src/page.ts) may show what this write changed
       headers.set("clear-site-data", '"prefetchCache"');
@@ -79,7 +81,10 @@ export default {
     const tab = read.tabs.find((t) => (slug ? t.slug === slug : !t.hidden));
     if (!tab) return html("not found", 404);
     // day, week and visions pages; a number is still a row's own page
-    if (route && tab.views?.some((v) => v.kind === "horizons")) return html(dailyPage(site, tab, read.rows, dayAt(offsetOf(read.also)), route, env.BIRTHDAY));
+    if (route && tab.views?.some((v) => v.kind === "horizons")) {
+      const offset = offsetOf(read.also[0][0]);
+      return html(dailyPage(site, tab, read.rows, dayAt(offset), route, env.BIRTHDAY, written(read.also[1] ?? [], offset)));
+    }
     if (!id) return html(await tabPage(site, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1)));
     if (id === "metrics" && name) {
       const metric = await metricHistoryPage(site, env.DB, tab, decodeURIComponent(name));

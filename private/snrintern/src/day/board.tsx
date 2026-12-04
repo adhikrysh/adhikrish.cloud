@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { Add, Dot, matches, statusClass, statusOf, Title, usePick, useUi } from "./bits.tsx";
-import { BLOCKS, clockOf, dateOf, isCarried, isMeeting, weekday, type Task } from "./model.ts";
+import { BLOCKS, clockOf, dateOf, isCarried, weekday, type Task } from "./model.ts";
 import { startOf } from "./time.ts";
 
 /** A card's own words, also what you hold while dragging. */
@@ -36,7 +36,7 @@ function Fold({ label, tasks }: { label: string; tasks: Task[] }) {
 }
 export function Board() {
   const { tasks, date, today } = useUi();
-  const here = tasks.filter((t) => !isMeeting(t) && (dateOf(t) === date || (date === today && isCarried(t, today)))).sort(order), by = (s: string) => here.filter((t) => statusOf(t) === s);
+  const here = tasks.filter((t) => dateOf(t) === date || (date === today && isCarried(t, today))).sort(order), by = (s: string) => here.filter((t) => statusOf(t) === s);
   const todo = by("open"), old = (t: Task) => dateOf(t) !== date;
   return <div className="side">
     <Column status="in progress" label="in progress" tasks={by("in progress")} />

@@ -64,7 +64,10 @@ async function open(browser: import("playwright").Browser, context: object) {
   assert.equal(await card(page, "renew passport").isVisible(), false);
   assert.match(await column(page, "done").innerText(), /zone 2 run/);
   assert.equal(await page.locator(".card", { hasText: "standup" }).count(), 0);
-  assert.match(await block(page, "standup").innerText(), /09:30 to 10:00/);
+  assert.match(await page.locator("#day-data").textContent() ?? "", /T09:30-08:00","end":"[^"]*T10:00-08:00"/); // what the page came with
+  await page.locator(".ev.theirs", { hasText: "09:15 to 10:00" }).waitFor(); // and what his calendar says now, with no reload
+  assert.equal(await page.locator(".ev", { hasText: "standup" }).count(), 1);
+  assert.deepEqual(await page.locator(".allday p").allInnerTexts(), ["trip"]); // what lasts all day is above the hours
   await page.getByText("partly and dropped").click();
   await card(page, "prototype: auth flow").waitFor();
   await page.screenshot({ path: join(out, "desktop-day.png"), fullPage: true });
