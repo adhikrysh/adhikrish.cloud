@@ -11,7 +11,10 @@ import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { GRAPH_CSS, withGraph } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
-import { amount, dayWords, LIFT_CSS, liftPage, matches, metricName, metricPage, renderViews, VIEW_CSS } from "./views.ts";
+import { amount, metricName, metricsOf } from "./measure.ts";
+import { OVERALL_CSS, PARTS_CSS } from "./overall.ts";
+import { sportPage, SPORTS_CSS } from "./sports.ts";
+import { dayWords, LIFT_CSS, liftPage, matches, metricPage, renderViews, VIEW_CSS } from "./views.ts";
 
 /** Asks the browser to fetch a page when you point at its link or start to press it, so it's already here when you click. Browsers
  * that don't know this skip it. Every page is a plain read, and a write from the site drops what was fetched (src/index.ts). */
@@ -58,6 +61,9 @@ const CSS = `
   dl.pairs { margin-top: 32px; }
   .views + .search { margin-top: 40px; }
   .searching .views { display: none; }
+  /* a page without a list: the search is on top, and looks through the page's own rows as well as everything ever logged */
+  .searching .views.found { display: grid; } .views.found .miss { display: none; }
+  .search + .views { margin-top: 28px; }
   .empty { color: var(--muted); margin-top: 32px; }
   /* pages as white rounded squares; the one you're on is outlined, like a state pill */
   .pager { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 40px; }
@@ -96,9 +102,12 @@ const CSS = `
 `;
 
 // Live search over every row, not just this page: typing asks the server for the matching first page and swaps the results in
-// (views hide while searching). Answers that arrive out of order are dropped; the url follows, so back and reload keep the search.
+// (views hide while searching; on a page without a list, the rows on it that match stay). Answers that arrive out of order are dropped; the url follows, so back and reload keep the search.
 const LIVE_SEARCH = `<script>(()=>{const i=document.querySelector(".search input"),box=document.querySelector(".results");if(!i||!box)return;
-let n=0,t;const run=()=>{const q=i.value.trim(),k=++n,u=new URL(location.href);u.search=q?"?q="+encodeURIComponent(q):"";
+const views=document.querySelector(".views.found"),look=q=>{if(!views)return;const w=q.toLowerCase().split(/\\s+/).filter(Boolean);
+for(const s of views.querySelectorAll(".view")){const h=s.querySelector("h2")?.textContent??"",rows=[...s.querySelectorAll(".metric")];for(const r of rows)r.classList.toggle("miss",!w.every(x=>(h+" "+r.textContent).toLowerCase().includes(x)));
+s.classList.toggle("miss",!!w.length&&!rows.some(r=>!r.classList.contains("miss")))}};look(i.value);if(views)document.body.classList.toggle("searching",!!i.value.trim());
+let n=0,t;const run=()=>{const q=i.value.trim(),k=++n,u=new URL(location.href);u.search=q?"?q="+encodeURIComponent(q):"";look(q);
 document.body.classList.toggle("searching",!!q);
 fetch(u).then(r=>r.text()).then(h=>{if(k!==n)return;const d=new DOMParser().parseFromString(h,"text/html").querySelector(".results");if(d)box.innerHTML=d.innerHTML;history.replaceState(null,"",u)})};
 i.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(run,180)});
@@ -305,16 +314,16 @@ const PAGE = 50;
 export async function tabPage(design: Design, database: D1Database, tab: Tab, q: string, at: number): Promise<string> {
   const groupBy = tab.group ? field(tab, tab.group) : undefined;
   const byDay = groupBy && (groupBy.type === "date" || groupBy.type === "datetime") ? groupBy : undefined;
-  const paged = !groupBy || !!byDay;
+  const paged = !groupBy || !!byDay, listed = tab.list !== false || !!q; // a tab without a list shows its rows only to a search
   const [rows, views, total, today] = await Promise.all([
-    db.list(database, tab, { q: q || undefined, ...(paged ? { limit: PAGE, offset: (at - 1) * PAGE } : {}) }),
-    q || at > 1 ? Promise.resolve("") : renderViews(tab, database),
-    paged ? db.countMatching(database, tab, q || undefined) : Promise.resolve(0),
+    listed ? db.list(database, tab, { q: q || undefined, ...(paged ? { limit: PAGE, offset: (at - 1) * PAGE } : {}) }) : Promise.resolve([]),
+    (q || at > 1) && tab.list !== false ? Promise.resolve("") : renderViews(tab, database),
+    listed && paged ? db.countMatching(database, tab, q || undefined) : Promise.resolve(0),
     todayHere(database),
   ]);
   // a tab whose metrics carry good / bad words (health): each day in the list reads as its big picture instead of numbers
   let words: Map<number, string> | null = null;
-  if (tab.sort !== "id" && rows.length && tab.views?.some((v) => v.kind === "metrics" && v.metrics.some((m) => m.log?.good || m.log?.bad))) {
+  if (tab.sort !== "id" && rows.length && metricsOf(tab).some((m) => m.log?.good || m.log?.bad)) {
     const dateF = tab.sort, dates = rows.map((r) => String(r[dateF] ?? "").slice(0, 10)).filter(Boolean).sort();
     const from = new Date(Date.parse(`${dates[0]}T00:00:00Z`) - 28 * 86_400_000).toISOString().slice(0, 10);
     const [context, newest] = await Promise.all([db.since(database, tab, dateF, from), db.list(database, tab, { limit: 1 })]);
@@ -354,15 +363,17 @@ export async function tabPage(design: Design, database: D1Database, tab: Tab, q:
       `<details class="group"${q ? " open" : ""}><summary>${escape(key || `no ${label(groupBy.name)}`)}</summary>${ul(rows.filter((r) => String(r[groupBy.name] ?? "") === key))}</details>`).join("\n");
   } else list = ul(rows);
   const icon = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>`;
+  const search = `      <form class="search" action="/${tab.slug}" role="search">${icon}<input type="search" name="q" value="${escape(q)}" placeholder="search" aria-label="search ${escape(tab.slug)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>`;
+  const top = tab.list === false ? `${search}\n${views.replace('class="views"', 'class="views found"')}` : `${views ? `      ${views}\n` : ""}${search}`;
   const body = `      <h1>${escape(tab.label)}</h1>
-${views ? `      ${views}\n` : ""}      <form class="search" action="/${tab.slug}" role="search">${icon}<input type="search" name="q" value="${escape(q)}" placeholder="search" aria-label="search ${escape(tab.slug)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>
+${top}
       <div class="results">
-${rows.length ? `      <div class="rows">\n${list}\n      </div>` : `      <p class="empty">${q ? `nothing matches "${escape(q)}"` : at > 1 ? "nothing older" : "nothing yet"}.</p>`}
+${!listed ? "" : rows.length ? `      <div class="rows">\n${list}\n      </div>` : `      <p class="empty">${q ? `nothing matches "${escape(q)}"` : at > 1 ? "nothing older" : "nothing yet"}.</p>`}
 ${pager(tab, q, at, Math.ceil(total / PAGE))}
       </div>
       ${schemaLink(tab)}
       ${LIVE_SEARCH}`;
-  return page({ design, title: `${tab.label} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + VIEW_CSS });
+  return page({ design, title: `${tab.label} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + VIEW_CSS + (tab.views?.some((v) => v.kind === "overall") ? OVERALL_CSS : "") + (tab.views?.some((v) => v.kind === "year" || v.kind === "sports") ? SPORTS_CSS : "") });
 }
 
 /** The pages under a paged list, newest first: every page when there are few, else 1 2 3, the pages beside the one you're on and
@@ -481,10 +492,16 @@ export function rowPage(design: Design, tab: Tab, row: db.Row, series: db.Series
 export async function metricHistoryPage(design: Design, database: D1Database, tab: Tab, name: string): Promise<string | null> {
   const body = await metricPage(tab, database, name);
   if (!body) return null;
-  return page({ design, title: `${metricName(name)} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body, css: CSS + LIFT_CSS });
+  return page({ design, title: `${metricName(name)} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body, css: CSS + LIFT_CSS + (name === "overall" ? PARTS_CSS : "") });
 }
 
-/** One exercise's history (from the tab's progress view): a full chart and every session. */
+/** One number of one sport (from the tab's sports view): /training/run/pace. */
+export async function sportNumberPage(design: Design, database: D1Database, tab: Tab, kind: string, name: string): Promise<string | null> {
+  const found = await sportPage(tab, database, kind, name);
+  return found && page({ design, title: `${found.title} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body: found.body, css: CSS + LIFT_CSS });
+}
+
+/** One exercise's history (from the tab's sports view): a full chart and every session. */
 export async function exercisePage(design: Design, database: D1Database, tab: Tab, exercise: string): Promise<string | null> {
   const body = await liftPage(tab, database, exercise);
   if (!body) return null;

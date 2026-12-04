@@ -49,7 +49,7 @@ const API = {
   field_types: ["text", "int (min, max, unit)", "number (decimals; min, max, unit)", "date (2026-11-18)", "datetime (2026-11-18 or 2026-11-18T09:30-08:00; time: true requires the time and offset)",
     "url", "enum (options: [...])", "lifts ('flat db press: 45x10, 50x8; pull up: bwx10, +25x6'; 50x8x3 = three sets; unit lb by default)",
     "ref (to: <tab>; the title of a row there, like \"Acme\"; many: true for a list; a name with no row creates it)"],
-  views: ["progress (lifts field)", "strip (date field, label, days)", "line (field, tab)", "upcoming (date field, where, limit)", "calibration (confidence, verdict, right, min)", "list (label, where, sort, aside)", "metrics (label, metrics: [{ field, better, finished, change, stream, limit, per, goal, label, scale, log }])",
+  views: ["year (field: a date, by, amount, also)", "sports (by, time, lifts, numbers: [{ field, over, label, better, only }])", "overall: one line from every metric on the tab that has better", "line (field, tab)", "upcoming (date field, where, limit)", "calibration (confidence, verdict, right, min)", "list (label, where, sort, aside)", "metrics (label, metrics: [{ field, better, finished, change, yours, stream, limit, per, goal, label, scale, log }], or tab: that tab's metrics)",
     "load (field)", "limit (field, where, days, over)", "weeks (by, fields, zones, weeks)", "records (records: [{ label, field, best: max|min, where }], days)", "graph (label): rows as nodes, refs as edges"],
 };
 

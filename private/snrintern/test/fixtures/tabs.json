@@ -184,12 +184,16 @@
   "sort": "at",
   "views": [
    {
-    "kind": "line",
-    "field": "bodyweight_kg"
-   },
-   {
-    "kind": "line",
-    "field": "bodyfat_percentage"
+    "kind": "metrics",
+    "label": "body",
+    "metrics": [
+     {
+      "field": "bodyweight_kg"
+     },
+     {
+      "field": "bodyfat_percentage"
+     }
+    ]
    }
   ],
   "fields": [
@@ -238,9 +242,49 @@
   "snippet": "notes",
   "views": [
    {
-    "kind": "strip",
+    "kind": "year",
     "field": "at",
-    "label": "sessions"
+    "by": "type",
+    "amount": "duration_min",
+    "also": [
+     "distance_km",
+     "focus"
+    ]
+   },
+   {
+    "kind": "sports",
+    "by": "type",
+    "time": "duration_min",
+    "lifts": "lifts",
+    "numbers": [
+     {
+      "field": "distance_km",
+      "better": "higher"
+     },
+     {
+      "field": "moving_min",
+      "over": "distance_km",
+      "label": "pace",
+      "better": "lower",
+      "only": [
+       "run"
+      ]
+     },
+     {
+      "field": "fastest_5k_s",
+      "better": "lower",
+      "only": [
+       "run"
+      ]
+     },
+     {
+      "field": "elevation_m",
+      "better": "higher",
+      "only": [
+       "hike"
+      ]
+     }
+    ]
    },
    {
     "kind": "load",
@@ -271,20 +315,6 @@
      "hr_zone_5_min"
     ],
     "page": false
-   },
-   {
-    "kind": "progress",
-    "field": "lifts"
-   },
-   {
-    "kind": "line",
-    "tab": "body",
-    "field": "bodyweight_kg"
-   },
-   {
-    "kind": "line",
-    "tab": "body",
-    "field": "bodyfat_percentage"
    },
    {
     "kind": "records",
@@ -333,7 +363,8 @@
       "field": "elevation_m",
       "best": "max"
      }
-    ]
+    ],
+    "page": false
    }
   ],
   "fields": [
@@ -345,17 +376,7 @@
    },
    {
     "name": "type",
-    "type": "enum",
-    "options": [
-     "strength",
-     "run",
-     "hike",
-     "climb",
-     "swim",
-     "ride",
-     "sport",
-     "other"
-    ]
+    "type": "text"
    },
    {
     "name": "title",
@@ -579,7 +600,8 @@
     "name": "notes",
     "type": "text"
    }
-  ]
+  ],
+  "list": false
  },
  "health": {
   "label": "health",
@@ -615,6 +637,9 @@
   ],
   "views": [
    {
+    "kind": "overall"
+   },
+   {
     "kind": "metrics",
     "label": "recovery",
     "metrics": [
@@ -641,7 +666,8 @@
       "stream": "overnight hrv",
       "log": {
        "bad": "under-recovered"
-      }
+      },
+      "better": "higher"
      },
      {
       "field": "body_battery_at_wake",
@@ -670,7 +696,8 @@
       "log": {
        "good": "well recovered",
        "bad": "under-recovered"
-      }
+      },
+      "better": "higher"
      }
     ]
    },
@@ -692,7 +719,13 @@
       "log": {
        "good": "slept well",
        "bad": "poor sleep"
-      }
+      },
+      "better": "higher"
+     },
+     {
+      "field": "sleep_min",
+      "better": "higher",
+      "yours": true
      },
      {
       "field": "stress_avg",
@@ -720,7 +753,8 @@
       "log": {
        "good": "calm day",
        "bad": "stressful day"
-      }
+      },
+      "better": "lower"
      }
     ]
    },
@@ -734,13 +768,17 @@
       "finished": true,
       "log": {
        "good": "active day"
-      }
+      },
+      "better": "higher",
+      "yours": true
      },
      {
       "field": "intensity_min",
       "goal": "intensity_goal",
       "per": "week",
-      "finished": true
+      "finished": true,
+      "better": "higher",
+      "yours": true
      }
     ]
    },
@@ -759,6 +797,11 @@
       "change": true
      }
     ]
+   },
+   {
+    "kind": "metrics",
+    "label": "body",
+    "tab": "body"
    }
   ],
   "fields": [
@@ -1078,7 +1121,8 @@
     "type": "number",
     "section": "fitness"
    }
-  ]
+  ],
+  "list": false
  },
  "people": {
   "label": "people",

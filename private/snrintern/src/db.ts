@@ -187,13 +187,14 @@ export async function since(db: D1Database, t: Tab, dateField: string, from: str
     .bind(t.slug, from).all<RowRecord>()).results.map(toRow);
 }
 
-/** Several numbers' whole history, one entry per row that has the first of them, oldest first: sqlite picks the values out, so
+/** Several numbers' whole history, one entry per row that has any of them, oldest first: sqlite picks the values out, so
  * years of rows cost no json parsing here. values[i] is fields[i] (null where the row lacks it). */
 export async function history(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<{ id: number; date: string; values: (number | null)[] }[]> {
   const cols = fields.map((_, i) => `json_extract(data, ?${i + 2}) AS v${i}`).join(", ");
-  const r = await db.prepare(`SELECT id, ${field(dateField)} AS date, ${cols} FROM rows WHERE tab = ?1 AND v0 IS NOT NULL AND date IS NOT NULL ORDER BY date`)
+  const r = await db.prepare(`SELECT id, ${field(dateField)} AS date, ${cols} FROM rows WHERE tab = ?1 AND date IS NOT NULL ORDER BY date`)
     .bind(t.slug, ...fields.map((f) => `$.${f}`)).all<Record<string, number | string | null>>();
-  return r.results.map((x) => ({ id: Number(x.id), date: String(x.date), values: fields.map((_, i) => (x[`v${i}`] === null ? null : Number(x[`v${i}`]))) }));
+  return r.results.map((x) => ({ id: Number(x.id), date: String(x.date), values: fields.map((_, i) => (x[`v${i}`] === null ? null : Number(x[`v${i}`]))) }))
+    .filter((x) => x.values.some((v) => v !== null));
 }
 
 /** The newest `n` days of a tab that have series, newest first, with their streams. */

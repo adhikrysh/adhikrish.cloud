@@ -10,7 +10,10 @@ import { dailyData } from "./daily.ts";
 import { graphBox } from "./graph.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
-import { parseLifts, type Field, type Metric, type Tab, type View } from "./schema.ts";
+import { ago, amount, DAY, dateField, dayOf, dotBox, filled, finite, fmt, instantOf, isoDay, liftSeries, mean, metricName, metricsOf, perDay, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
+import { overall, overallPage } from "./overall.ts";
+import { type Metric, type Tab, type View } from "./schema.ts";
+import { sports, year } from "./sports.ts";
 
 export const VIEW_CSS = `
   .views { margin-top: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
@@ -18,13 +21,6 @@ export const VIEW_CSS = `
   .view .big { font-size: var(--fs-title); color: var(--bright); letter-spacing: -0.02em; line-height: 1.2; }
   .view .sub { color: var(--muted); font-size: var(--fs-small); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .view a { color: inherit; }
-  .strip-head { display: flex; justify-content: space-between; align-items: baseline; }
-  .strip-head h2 { margin-bottom: 14px; }
-  .strip-head > span { color: var(--muted); font-size: var(--fs-small); }
-  .strip { display: flex; gap: 1px; }
-  .strip i { flex: 1; height: 22px; border-radius: 1px; background: var(--line); }
-  .strip i.up { background: var(--good); }
-  .strip-ends { display: flex; justify-content: space-between; color: var(--faint); font-size: var(--fs-tiny); margin-top: 6px; }
   .score { display: flex; flex-wrap: wrap; gap: 8px 48px; align-items: flex-end; }
   .score .said { color: var(--muted); }
   .score + .pairs { margin-top: 16px; }
@@ -42,11 +38,6 @@ export const VIEW_CSS = `
   .card .sub { display: block; }
   .card .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--faint); font-size: var(--fs-tiny); }
   .card .foot svg { color: var(--muted); flex: none; margin-left: auto; }
-  .lifts { display: grid; gap: 16px; }
-  .lift { display: grid; grid-template-columns: minmax(0, 1fr) 120px; column-gap: 16px; align-items: center; }
-  .lift .name { color: var(--bright); }
-  .lift .sub { grid-column: 1; margin-top: 2px; }
-  .lift svg.box { grid-column: 2; grid-row: 1 / span 2; }
   .rowlist { list-style: none; display: grid; gap: 10px; }
   .rowlist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: baseline; }
   .rowlist small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
@@ -70,124 +61,6 @@ export const VIEW_CSS = `
   svg.box circle { fill: var(--text); } svg.box circle.today { fill: var(--bright); }
   svg.box circle.today.good { fill: var(--good); } svg.box circle.today.bad { fill: var(--bad); }
 `;
-
-const DAY = 86_400_000;
-// `today` everywhere below is the date where you are (src/here.ts), as a utc midnight, never the utc clock
-// dates are parsed many times per page (every view reads every row), always to the same answer, so each string is parsed once
-// per isolate; the caches are cleared if they ever grow past a few years of distinct dates
-const DAYS_SEEN = new Map<string, number | null>(), INSTANTS_SEEN = new Map<string, number>();
-const remember = <T>(cache: Map<string, T>, key: string, make: () => T): T => {
-  let v = cache.get(key);
-  if (v === undefined && !cache.has(key)) { if (cache.size > 20_000) cache.clear(); cache.set(key, (v = make())); }
-  return v as T;
-};
-/** A date's utc midnight from its first ten characters (yyyy-mm-dd), or null. */
-const dayOf = (v: unknown) => { const s = String(v ?? ""); return remember(DAYS_SEEN, s, () => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; }); };
-/** Date.parse, remembered. */
-const instantOf = (v: unknown) => { const s = String(v); return remember(INSTANTS_SEEN, s, () => Date.parse(s)); };
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const short = (t: number) => { const d = new Date(t); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
-const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-function ago(t: number, today: number): string {
-  const days = Math.round((t - today) / DAY);
-  if (days === 0) return "today";
-  if (days === -1) return "yesterday";
-  const n = Math.abs(days);
-  const [c, u] = n < 14 ? [n, "day"] : n < 60 ? [Math.round(n / 7), "week"] : n < 730 ? [Math.round(n / 30.44), "month"] : [Math.round(n / 365.25), "year"];
-  const span = `${c} ${u}${c === 1 ? "" : "s"}`;
-  return days < 0 ? `${span} ago` : `in ${span}`;
-}
-
-type Ctx = { tab: Tab; rows: db.Row[]; database: D1Database; recent: () => Promise<db.Row[]>; today: number };
-const dateField = (tab: Tab) => (tab.sort !== "id" ? tab.sort : tab.group ?? "created_at");
-const title = (tab: Tab, row: db.Row) => escape(row[tab.title] ?? "untitled");
-// every view is headed by a white pill, the way admin labels its sections
-const pill = (heading: string) => `<h2><span class="pill">${escape(heading)}</span></h2>`;
-const section = (heading: string, body: string) => `<section class="view">${pill(heading)}${body}</section>`;
-/** A view's answer: its numbers for the api and its html for the page. */
-export type ViewResult = { kind: View["kind"]; label: string; data: Record<string, unknown>; html: string; page?: boolean };
-const result = (kind: View["kind"], label: string, data: Record<string, unknown>, body: string): ViewResult => ({ kind, label, data, html: section(label, body) });
-
-type Point = { t: number; top: number; reps: number; label: string; sets: string[]; row: db.Row };
-const setLabel = (s: { load: number | null; added: boolean; reps: number }, bodyweight: boolean, unit: string) =>
-  s.load === null ? `bw × ${s.reps}` : `${bodyweight ? "+" : ""}${fmt(s.load)}${bodyweight ? "" : ` ${unit}`} × ${s.reps}`;
-
-/** Every exercise's sessions in date order: the best set (bodyweight work counts added weight, bw = 0) and all sets. */
-function liftSeries(tab: Tab, rows: db.Row[], field: string): Map<string, Point[]> {
-  const unit = tab.fields.find((f) => f.name === field)?.unit ?? "lb";
-  const series = new Map<string, Point[]>();
-  for (const row of rows) {
-    const t = dayOf(row[dateField(tab)]);
-    const lifts = typeof row[field] === "string" ? parseLifts(String(row[field])) : [];
-    if (t === null || typeof lifts === "string") continue;
-    for (const lift of lifts) {
-      const bodyweight = lift.sets.some((s) => s.load === null || s.added);
-      const load = (s: (typeof lift.sets)[number]) => s.load ?? 0;
-      const best = lift.sets.reduce((a, s) => (load(s) > load(a) || (load(s) === load(a) && s.reps > a.reps) ? s : a));
-      series.set(lift.exercise, [...(series.get(lift.exercise) ?? []),
-        { t, top: load(best), reps: best.reps, label: setLabel(best, bodyweight, unit), sets: lift.sets.map((s) => setLabel(s, bodyweight, unit)), row }]);
-    }
-  }
-  for (const pts of series.values()) pts.sort((a, b) => a.t - b.t);
-  return series;
-}
-
-/** Values as dots joined by a line in a small box, evenly spaced, the last one white: the shape of a recent run at a glance. */
-function dotBox(values: number[]): string {
-  const W = 120, H = 36, P = 4, lo = Math.min(...values), hi = Math.max(...values), range = hi - lo || 1;
-  const X = (i: number) => (values.length === 1 ? W / 2 : P + (i / (values.length - 1)) * (W - 2 * P)), Y = (y: number) => (hi === lo ? H / 2 : P + (1 - (y - lo) / range) * (H - 2 * P));
-  const line = values.length > 1 ? `<polyline points="${values.map((y, i) => `${X(i).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")}"/>` : "";
-  return `<svg class="box" viewBox="0 0 ${W} ${H}" aria-hidden="true">${line}${values.map((y, i) => `<circle${i === values.length - 1 ? ' class="today"' : ""} cx="${X(i).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="${i === values.length - 1 ? 3.5 : 2}"/>`).join("")}</svg>`;
-}
-
-/** Each exercise done on 2+ days: its best set over time, linking to its own page. */
-function progress(v: Extract<View, { kind: "progress" }>, { tab, rows }: Ctx): ViewResult | null {
-  const series = liftSeries(tab, rows, v.field);
-  const items = [...series].map(([name, pts]) => ({ name, pts })).filter((s) => s.pts.length >= 2)
-    .sort((a, b) => b.pts.at(-1)!.t - a.pts.at(-1)!.t);
-  if (!items.length) return null;
-  const exercises: Record<string, unknown>[] = [];
-  const html = items.map(({ name, pts }) => {
-    const first = pts[0], last = pts.at(-1)!;
-    const best = pts.reduce((a, p) => (p.top > a.top || (p.top === a.top && p.reps > a.reps) ? p : a));
-    // green: the latest session is the best and beats the first. red: the latest is below the best.
-    const tone = last === best && last.top > first.top ? "good" : last.top < best.top ? "bad" : "";
-    const latest = last === best ? "" : `<span>latest ${escape(last.label)}</span>`;
-    // the box on the right, like a health row: one dot per session (the last 14), the latest in white
-    const href = `/${tab.slug}/lifts/${encodeURIComponent(name)}`;
-    exercises.push({ exercise: name, best: best.label, best_on: isoDay(best.t), latest: last.label, latest_on: isoDay(last.t), sessions: pts.length,
-      trend: tone === "good" ? "new best" : tone === "bad" ? "below best" : "steady" });
-    return `<div class="lift"><a class="name" href="${href}">${escape(name)}</a><span class="sub"><span class="${tone}">best ${escape(best.label)}</span>${latest}</span>${dotBox(pts.slice(-14).map((p) => p.top))}</div>`;
-  });
-  return result("progress", "progress", { exercises }, `<div class="lifts">${html.join("")}</div>`);
-}
-
-/** One tick per day from the first row (at most `days` back, default 182) to today, green on days that have a row; how many a week,
- * and how long since the last, red once this gap is longer than any gap between earlier rows (your own history, no fixed number).
- * `label` is the heading ("sessions"); the last line uses it without the s. */
-function strip(v: Extract<View, { kind: "strip" }>, { rows, today: now }: Ctx): ViewResult | null {
-  const dated = rows.map((r) => dayOf(r[v.field])).filter((d): d is number => d !== null && d <= now);
-  if (!dated.length) return null;
-  const days = new Set(dated), sorted = [...days].sort((a, b) => a - b), last = sorted.at(-1)!;
-  const longest = sorted.slice(1).reduce((gap, t, i) => Math.max(gap, t - sorted[i]), 0);
-  const start = Math.max(Math.min(...dated), now - ((v.days ?? 182) - 1) * DAY);
-  const ticks: string[] = [];
-  for (let t = start; t <= now; t += DAY) ticks.push(`<i class="${days.has(t) ? "up" : ""}" title="${short(t)}"></i>`);
-  const perWeek = dated.filter((d) => d >= start).length / Math.max(1, (now - start + DAY) / (7 * DAY));
-  const heading = v.label ?? "entries", late = sorted.length > 1 && now - last > longest;
-  const html = `<section class="view"><div class="strip-head">${pill(heading)}<span>${fmt(Math.round(perWeek * 10) / 10)} a week</span></div>
-<div class="strip">${ticks.join("")}</div><div class="strip-ends"><span>${short(start)}</span><span>today</span></div>
-<p class="sub"><span class="${late ? "bad" : ""}">last ${escape(heading.replace(/s$/, ""))} ${ago(last, now)}</span></p></section>`;
-  return { kind: "strip", label: heading, html, data: { per_week: Math.round(perWeek * 10) / 10, since: isoDay(start), last: isoDay(last),
-    days_since_last: Math.round((now - last) / DAY), longest_gap_days: Math.round(longest / DAY), longer_gap_than_ever: late } };
-}
-
-/** Chart points, one per day (a day with two rows keeps the later). */
-function perDay(pts: { t: number; y: number; id: number }[]): ChartPoint[] {
-  const byDay = new Map<string, ChartPoint>();
-  for (const p of pts) { const d = isoDay(p.t); byDay.set(d, [d, p.y, p.id]); }
-  return [...byDay.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-}
 
 /** A number over time: the latest, the change since the first, and a line. `tab` reads another tab's rows. No targets: it shows what happened. */
 async function line(v: Extract<View, { kind: "line" }>, { tab, rows, database }: Ctx): Promise<ViewResult | null> {
@@ -253,31 +126,6 @@ function list(v: Extract<View, { kind: "list" }>, { tab, rows, today }: Ctx): Vi
 
 const RECENT = 125; // rows a metrics view reads: 90 days for "highest in 3 months", 28 for the band, 7 to spare
 const BOX = 14; // days in a row's box
-const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
-
-/** A whole number with commas every three digits, as toLocaleString("en-US") writes it, without the cost of a locale lookup
- * on every call (it was the largest single cost of the health page). */
-const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-/** A value in its unit, as precise as the field: whole numbers for int fields, one decimal otherwise; minutes past an hour read "7h 40m". */
-export function amount(f: Field | undefined, v: number): string {
-  if (f?.unit === "s" && Math.abs(v) >= 60) { // a time: 28:22, 1:02:05
-    const t = Math.round(Math.abs(v)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = String(t % 60).padStart(2, "0");
-    return `${v < 0 ? "-" : ""}${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${sec}`;
-  }
-  if (f?.unit === "min" && Math.abs(v) >= 60) return `${Math.floor(Math.abs(v) / 60) * Math.sign(v)}h${Math.round(Math.abs(v) % 60) ? ` ${Math.round(Math.abs(v) % 60)}m` : ""}`;
-  const n = Math.abs(v) >= 100 || f?.type === "int" ? grouped(Math.round(v)) : fmt(Math.round(v * 10) / 10);
-  return f?.unit ? `${n}${f.unit === "%" ? "" : " "}${f.unit}` : n;
-}
-/** "resting_hr" -> "resting hr", "hrv_ms" -> "hrv": the unit is shown with the value. */
-export const metricName = (name: string) => name.replace(/_(ms|min|kg|km|bpm|s|m)$/, "").replaceAll("_", " ");
-const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
-const finite = (y: number) => Number.isFinite(y);
-type Pt = { t: number; y: number };
-/** The q-th quantile (0..1) of numbers, interpolated. */
-function quantile(xs: number[], q: number): number {
-  const s = [...xs].sort((a, b) => a - b), i = (s.length - 1) * q, lo = Math.floor(i);
-  return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo);
-}
 export type Verdict = { day: db.Row; value: number; word: string; tone: "" | "good" | "bad"; band: [number, number] | null; box: { t: number; y: number }[]; soFar?: number };
 
 /** Judges one metric's newest day (or newest finished day), or the day `on`, by the first rule it has. rows: oldest first. */
@@ -334,7 +182,6 @@ export function judge(tab: Tab, m: Metric, rows: db.Row[], newestDate: string | 
   const box = pts.filter((p) => p.t <= day.t && p.t > day.t - BOX * DAY).map((p) => ({ t: p.t, y: p.y }));
   return { day: day.row, value, word, tone, band, box, soFar };
 }
-const filled = (v: unknown) => v !== undefined && v !== null && v !== "";
 /** The newest date if it is today where you are (garmin's dates are local, so today or yesterday in utc), else null: a tab that
  * hasn't synced for days has no "today", so nothing reads as today, yesterday or "so far". */
 const liveDay = (d: string | null, today: number) => (d !== null && (dayOf(d) ?? 0) >= today - DAY ? d : null);
@@ -347,7 +194,7 @@ const liveDay = (d: string | null, today: number) => (d !== null && (dayOf(d) ??
  */
 export function dayWords(tab: Tab, rows: db.Row[], date: string, newestDate: string | null, today: number): { text: string; tone: "" | "good" | "bad" }[] {
   const out: { text: string; tone: "good" | "bad" }[] = [];
-  for (const m of tab.views?.flatMap((v) => (v.kind === "metrics" ? v.metrics : [])) ?? []) {
+  for (const m of metricsOf(tab)) {
     if ((!m.log?.good && !m.log?.bad) || m.change || (m.finished && date === liveDay(newestDate, today))) continue;
     const v = judge(tab, m, rows, newestDate, today, date);
     const text = v?.tone === "good" ? m.log?.good : v?.tone === "bad" ? m.log?.bad : undefined;
@@ -375,13 +222,19 @@ function box(v: Verdict, end: number): string {
   return `<svg class="box" viewBox="0 0 ${W} ${H}" aria-hidden="true">${band}${lines}${dots}</svg>`;
 }
 
+/** The last 14 readings, evenly spaced, for a number that doesn't come daily. */
+const rare = (rows: db.Row[], dateF: string, field: string) => { const ys = points(rows, dateF, field).map((p) => p.y); return ys.length > 1 ? dotBox(ys.slice(-BOX)) : "<span></span>"; };
+
 /** Each metric as one line: its name and the judged day's value, the words under them, the 14-day box on the right.
  * The whole row opens the metric's full page. */
-async function metrics(v: Extract<View, { kind: "metrics" }>, { tab, recent, today }: Ctx): Promise<ViewResult | null> {
-  const rows = await recent(), dateF = dateField(tab);
+async function metrics(v: Extract<View, { kind: "metrics" }>, { tab: own, recent, database, today }: Ctx): Promise<ViewResult | null> {
+  const tab = v.tab ? await db.tab(database, v.tab) : own;
+  if (!tab) return null;
+  // another tab's numbers come when they come (a weigh-in), so all of them are read, not the last months'
+  const rows = v.tab ? (await db.list(database, tab)).reverse() : await recent(), list = v.tab ? metricsOf(tab) : v.metrics ?? [], dateF = dateField(tab);
   const newestDate = rows.length ? String(rows.at(-1)![dateF]) : null, newestT = newestDate ? dayOf(newestDate) : null;
   const data: Record<string, unknown>[] = [];
-  const items = v.metrics.map((m) => {
+  const items = list.map((m) => {
     const f = tab.fields.find((x) => x.name === m.field), verdict = judge(tab, m, rows, newestDate, today);
     if (!verdict) return "";
     const t = dayOf(verdict.day[dateF])!;
@@ -393,7 +246,7 @@ async function metrics(v: Extract<View, { kind: "metrics" }>, { tab, recent, tod
     data.push({ field: m.field, name: metricName(m.field), value: verdict.value, shown, verdict: verdict.word || null, tone: verdict.tone || null,
       day: String(verdict.day[dateF]).slice(0, 10), when, ...(m.per === "week" ? { per: "week" } : {}),
       ...(verdict.soFar !== undefined ? { today_so_far: verdict.soFar } : {}), ...(verdict.band ? { usual: verdict.band.map((x) => Math.round(x * 10) / 10) } : {}) });
-    return `<a class="metric" href="/${tab.slug}/metrics/${m.field}"><span class="name">${escape(metricName(m.field))}</span><span class="val${verdict.tone ? ` ${verdict.tone}` : ""}">${escape(shown)}</span><span class="why">${words.join("")}</span>${verdict.box.length > 1 ? box(verdict, t) : "<span></span>"}</a>`;
+    return `<a class="metric" href="/${tab.slug}/metrics/${m.field}"><span class="name">${escape(metricName(m.field))}</span><span class="val${verdict.tone ? ` ${verdict.tone}` : ""}">${escape(shown)}</span><span class="why">${words.join("")}</span>${verdict.box.length > 1 ? box(verdict, t) : rare(rows, dateF, m.field)}</a>`;
   }).filter(Boolean);
   return items.length ? result("metrics", v.label, { metrics: data }, `<div class="metrics">${items.join("")}</div>`) : null;
 }
@@ -403,7 +256,8 @@ const STREAM_DAYS = 3; // the newest days whose streams a full page carries (1d,
 /** One metric's full page: its streams first (1d, 3d) when it has them, then every day since the first as dots on a scale
  * fitted to them; your usual band as two dashed lines; the best week in green; the last two weeks listed, each opening its day. */
 export async function metricPage(tab: Tab, database: D1Database, name: string): Promise<string | null> {
-  const metric = tab.views?.flatMap((v) => (v.kind === "metrics" ? v.metrics : [])).find((m) => m.field === name);
+  if (name === "overall" && tab.views?.some((v) => v.kind === "overall")) return overallPage(tab, database, await todayHere(database));
+  const metric = metricsOf(tab).find((m) => m.field === name);
   const f = tab.fields.find((x) => x.name === name);
   if (!metric || !f) return null;
   const today = await todayHere(database);
@@ -462,7 +316,7 @@ function calibration(v: Extract<View, { kind: "calibration" }>, { rows }: Ctx): 
 
 /** One exercise: every session on a zoomable chart (a dot opens its session), then every session's sets, the best in green. */
 export async function liftPage(tab: Tab, database: D1Database, exercise: string): Promise<string | null> {
-  const field = tab.views?.find((v): v is Extract<View, { kind: "progress" }> => v.kind === "progress")?.field;
+  const field = tab.views?.find((v): v is Extract<View, { kind: "sports" }> => v.kind === "sports")?.lifts;
   if (!field) return null;
   const pts = liftSeries(tab, await db.list(database, tab), field).get(exercise);
   if (!pts) return null;
@@ -653,15 +507,17 @@ function cards(v: Extract<View, { kind: "cards" }>, { tab, rows }: Ctx): ViewRes
 
 /** Every view of a tab that has something to say, in order: its numbers and its html. Every row is loaded only for views that
  * need them all; metrics read a window of recent rows and let sqlite find the bests, so a tab with years of days stays cheap. */
-export async function computeViews(tab: Tab, database: D1Database): Promise<ViewResult[]> {
-  if (!tab.views?.length) return [];
+export async function computeViews(all: Tab, database: D1Database, only: (v: View) => boolean = () => true): Promise<ViewResult[]> {
+  const tab = { ...all, views: (all.views ?? []).filter(only) };
+  if (!tab.views.length) return [];
   let recent: Promise<db.Row[]> | undefined;
-  const [rows, today] = await Promise.all([tab.views.some((v) => v.kind !== "metrics") ? db.list(database, tab) : [], todayHere(database)]);
+  const [rows, today] = await Promise.all([tab.views.some((v) => v.kind !== "metrics" && v.kind !== "overall") ? db.list(database, tab) : [], todayHere(database)]);
   const ctx: Ctx = { tab, rows, database, today, recent: () => (recent ??= db.since(database, tab, dateField(tab), isoDay(today - (RECENT - 1) * DAY))) };
   const parts = await Promise.all(tab.views.map((v) => {
     switch (v.kind) {
-      case "progress": return progress(v, ctx);
-      case "strip": return strip(v, ctx);
+      case "year": return year(v, ctx);
+      case "sports": return sports(v, ctx);
+      case "overall": return overall(all, ctx);
       case "line": return line(v, ctx);
       case "upcoming": return upcoming(v, ctx);
       case "calibration": return calibration(v, ctx);
@@ -681,8 +537,8 @@ export async function computeViews(tab: Tab, database: D1Database): Promise<View
   return out;
 }
 
-/** The views as the page shows them. */
+/** The views as the page shows them; the ones kept for the agents aren't worked out. */
 export async function renderViews(tab: Tab, database: D1Database): Promise<string> {
-  const html = (await computeViews(tab, database)).filter((v) => v.page).map((v) => v.html).join("\n");
+  const html = (await computeViews(tab, database, (v) => v.page !== false)).map((v) => v.html).join("\n");
   return html ? `<div class="views">\n${html}\n</div>` : "";
 }

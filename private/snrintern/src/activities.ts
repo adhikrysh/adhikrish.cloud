@@ -29,7 +29,8 @@ export const PAGE = 100; // most activities listed in one backfill call
 type Activity = Record<string, any>;
 export const hasAgent = (row: Data) => AGENT_ONLY.some((k) => row[k] !== undefined && row[k] !== null && row[k] !== "");
 
-/** garmin's activity type ("trail_running", "lap_swimming") as one of the training tab's types */
+/** garmin's activity type as the sport you'd say: every kind of run is a run, and one nobody planned for keeps garmin's own word
+ * ("rock climbing" is a climb, "padel" is padel), so a new sport has its own place the first time you do it */
 export function sport(key: string): string {
   if (/run/.test(key)) return "run";
   if (/swim/.test(key)) return "swim";
@@ -37,8 +38,8 @@ export function sport(key: string): string {
   if (/hik/.test(key)) return "hike";
   if (/climb|boulder/.test(key)) return "climb";
   if (/strength/.test(key)) return "strength";
-  if (/soccer|football|tennis|basketball|volleyball|badminton|squash|pickleball|padel|golf|hockey|rugby|cricket|baseball|softball|ultimate/.test(key)) return "sport";
-  return "other";
+  if (key === "soccer") return "football";
+  return words(key) ?? "other";
 }
 
 /** an offset in minutes as "-07:00" */

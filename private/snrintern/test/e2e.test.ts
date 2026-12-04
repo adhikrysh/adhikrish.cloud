@@ -47,6 +47,29 @@ const lived = () => Math.round((todayHere() - Date.parse(`${BIRTHDAY}T00:00:00Z`
 const weeksLeft = () => `${((28_000 - lived()) / 7).toFixed(2)} weeks`;
 const feltLeft = () => `${((1 - Math.log(lived() / 365.25 / 7) / Math.log(28_000 / 365.25 / 7)) * 100).toFixed(2)}% of perceptive time`;
 
+/** The health line worked out the slow way from its description (docs/health.md), to check the worker's fast way against. */
+function overallByHand(rows: any[], metrics: { field: string; better: string; finished?: boolean }[], today: string) {
+  const DAY = 86_400_000, t = (d: string) => Date.parse(`${d}T00:00:00Z`), avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+  const numbers = metrics.map((m) => {
+    const all = rows.filter((r) => typeof r[m.field] === "number" && !(m.finished && r.date === today)).map((r) => ({ t: t(r.date), v: r[m.field] as number })).sort((a, b) => a.t - b.t);
+    const start = avg(all.slice(0, 90).map((p) => p.v)), middle = avg(all.map((p) => p.v)), swing = Math.sqrt(avg(all.map((p) => (p.v - middle) ** 2))) || 1;
+    return { all, points: (at: number, days: number, enough: number) => {
+      const inside = all.filter((p) => p.t <= at && p.t > at - days * DAY).map((p) => p.v);
+      return inside.length < enough ? null : ((m.better === "higher" ? 1 : -1) * (avg(inside) - start) * 10) / swing;
+    } };
+  }).filter((n) => n.all.length > 90);
+  const value = (at: number, days: number, enough: number) => {
+    const got = numbers.map((n) => n.points(at, days, enough)).filter((x): x is number => x !== null);
+    return got.length >= Math.ceil(numbers.length * 0.75) ? Math.round((100 + avg(got)) * 10) / 10 : null;
+  };
+  const days = rows.map((r) => t(r.date)), out: { date: string; week: number; normal: number }[] = [];
+  for (let at = Math.min(...days); at <= Math.max(...days); at += DAY) {
+    const week = value(at, 7, 4), normal = value(at, 90, 30);
+    if (week !== null && normal !== null) out.push({ date: new Date(at).toISOString().slice(0, 10), week, normal });
+  }
+  return out;
+}
+
 /** A date `days` from today (negative = past), as yyyy-mm-dd. */
 const day = (days: number) => new Date(Date.now() - 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10); // pacific, like every timed seed (-08:00)
 
@@ -168,7 +191,6 @@ test("lifts are normalized on the way in, and malformed ones are refused with th
     [{ at: `${day(0)}T09:00-08:00`, lifts: "bench 100x8" }, '"lifts" is not valid: "bench 100x8" needs "exercise: sets"'],
     [{ at: `${day(0)}T09:00-08:00`, lifts: "bench: heavy" }, '"lifts" is not valid: "heavy" in bench must look like 50x8'],
     [{ at: `${day(0)}T09:00-08:00`, distance_km: "far" }, '"distance_km" must be a number'],
-    [{ at: `${day(0)}T09:00-08:00`, type: "yoga" }, '"type" must be one of: strength, run, hike, climb, swim, ride, sport, other'],
     [{ at: `${day(0)}T09:00-08:00`, rpe: 11 }, '"rpe" must be at most 10'],
     [{ title: "no date" }, '"at" is required'],
   ];
@@ -198,48 +220,59 @@ test("the agent adds, edits, finds and deletes rows", async () => {
   expect((await call("second agent deletes", `/api/people/${other.body.row.id}`, { method: "DELETE", token: await instinct() })).status).toBe(200);
 });
 
-test("the training page is built from the data: a strip of sessions, progress, bodyweight", async () => {
-  const token = await me();
-  const page = (await call("training page", "/training", { token })).body as string;
-  // a tick per day from the first session (20 days ago) to today, green on the 4 days trained; no goals anywhere
-  const strip = page.split('<div class="strip">')[1].split("</div>")[0];
-  expect(strip.match(/<i /g)).toHaveLength(21);
-  expect(strip.match(/class="up"/g)).toHaveLength(4);
-  expect(page).toContain('<h2><span class="pill">sessions</span></h2><span>1.3 a week</span>');
-  // the gap since the last session (2 days) is shorter than the longest before it (7): not red
-  expect(page).toContain('<span class="">last session 2 days ago</span>');
-  expect(page).not.toContain("this week");
-  expect(page).not.toContain("last trained");
-  // grouped by day: the heading is the date alone, and rows carry no time
-  expect(page).not.toContain("6:00 pm");
-  expect(page).not.toMatch(/<h2>[^<]*<small>/);
-  // flat db press: 50 -> 60 over two sessions, latest is the best: green
-  expect(page).toContain('flat db press</a><span class="sub"><span class="good">best 60 lb × 6</span>');
-  // pull up tracked by added weight: bw x10 then +25x6
-  expect(page).toContain('pull up</a><span class="sub"><span class="good">best +25 × 6</span>');
-  // bodyweight line from the body tab: what happened, no target to compare against
-  expect(page).toContain("69.4 kg");
-  expect(page).toContain("<span>+1.4 kg since");
-  expect(page).not.toContain(" to 75");
-  expect(page).toContain('<h2><span class="pill">bodyfat</span></h2>'); // body is hidden, its trends live on training
-  // a brand-new exercise shows up in progress after a second session, with no code change
-  const dotsToken = await dots();
-  await send(dotsToken, "/api/training", { at: `${day(-9)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 30x10" });
-  await send(dotsToken, "/api/training", { at: `${day(-1)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 25x12" });
-  const after = (await call("training page after new exercise", "/training", { token })).body as string;
-  expect(after).toContain('hammer curl</a><span class="sub"><span class="bad">best 30 lb × 10</span><span>latest 25 lb × 12</span>');
-  expect(after.split('<div class="strip">')[1].split("</div>")[0].match(/class="up"/g)).toHaveLength(6);
-  expect(after).toContain("last session yesterday");
-  expect(after).toContain('<nav aria-label="site"><a class="back" href="/" aria-label="back to senior intern">←</a><a class="external"'); // a tab goes back home
-  expect(charts(after).some((c) => c.base === "/body/")).toBe(true); // bodyweight: every weigh-in, each dot opening its day
-  // each exercise in progress: a box of dots on the right, one per session, the latest white
-  const press = after.split('flat db press</a>')[1].split('</div>')[0];
+test("the training page is built from the data: a year of days, and every sport with its exercises and numbers", async () => {
+  const token = await me(), dotsToken = await dots();
+  const get = async (scenario: string) => (await call(scenario, "/training", { token })).body as string;
+  const square = (page: string, date: string) => new RegExp(`<button type="button" class="g(\\d)" data-day="${date}" data-all="\\d" data-by="([^"]*)" title="([^"]*)"`).exec(page);
+  const sport = (page: string, name: string) => page.split(`data-sport="${name}">`)[1]?.split("</section>")[0];
+  const line = (page: string, href: string) => page.split(`<a class="metric" href="${href}">`)[1]?.split("</a>")[0];
+  const page = await get("training page");
+  // 53 weeks up to today, a square a day: the 4 days trained can be opened, every other day is empty
+  expect(page.split('<div class="squares">')[1].split("</div>")[0].match(/<(button|i) /g)!.length).toBeGreaterThan(52 * 7);
+  expect(page.match(/data-day="/g)).toHaveLength(4);
+  // the longest session is darker than the shortest, and one with no length logged is the middle shade
+  expect(square(page, day(-20))!.slice(1, 3)).toEqual(["4", "strength:4"]);
+  expect(square(page, day(-2))!.slice(1, 3)).toEqual(["1", "run:1"]);
+  expect(square(page, day(-13))![1]).toBe("2");
+  expect(square(page, day(-2))![3]).toContain("easy run, 30 min");
+  // a day's sessions are in the page, hidden until it is picked, each opening its own page
+  expect(page).toMatch(new RegExp(`<li data-on="${day(-2)}" data-kind="run" hidden><a href="/training/\\d+">easy run</a>`));
+  // no list of sessions, and the search is above everything
+  expect(page).not.toContain('<div class="rows">');
+  expect(page.indexOf('<form class="search"')).toBeLessThan(page.indexOf('class="view year"'));
+  // flat db press: 50 -> 60 over two sessions, latest is the best: green. pull up: bw x10 then +25x6
+  const press = line(page, "/training/lifts/flat%20db%20press")!;
+  expect(press).toContain('<span class="name">flat db press</span><span class="val">60 lb × 6</span><span class="why"><span class="good">best 60 lb × 6</span>');
   expect(press.match(/<circle /g)).toHaveLength(2);
   expect(press).toContain('<circle class="today"');
   expect(press).toContain("<polyline ");
+  expect(line(page, "/training/lifts/pull%20up")).toContain('<span class="good">best +25 × 6</span>');
+  expect(page).not.toContain("69.4 kg"); // weight is on health
+  expect(page).toContain('<nav aria-label="site"><a class="back" href="/" aria-label="back to senior intern">←</a><a class="external"'); // a tab goes back home
+
+  // a brand-new exercise, a brand-new sport and its numbers show up with no code or definition change
+  await send(dotsToken, "/api/training", { at: `${day(-9)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 30x10" });
+  await send(dotsToken, "/api/training", { at: `${day(-1)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 25x12" });
+  const rows: number[] = [];
+  for (const [d, km, min] of [[-12, 4, 40], [-8, 5, 45]]) rows.push((await send(dotsToken, "/api/training", { at: `${day(d)}T12:00-08:00`, type: "kayak & row", title: "on the bay", distance_km: km, duration_min: min })).body.row.id);
+  for (const d of [-11, -7]) rows.push((await send(dotsToken, "/api/training", { at: `${day(d)}T12:00-08:00`, type: "yoga", title: "yoga", duration_min: 50 - d })).body.row.id);
+  const after = await get("training page after a new exercise and two new sports");
+  expect(line(after, "/training/lifts/hammer%20curl")).toContain('<span class="val">25 lb × 12</span><span class="why"><span class="bad">best 30 lb × 10</span><span>yesterday</span>');
+  expect(after.match(/data-day="/g)).toHaveLength(10);
+  expect(after).toContain('<button type="button" data-kind="kayak &amp; row" aria-pressed="false">kayak &amp; row</button>');
+  expect(sport(after, "kayak &amp; row")).toContain('<span class="name">distance</span><span class="val">5 km</span><span class="why"><span class="good">best 5 km</span>');
+  expect(sport(after, "kayak &amp; row")).not.toContain("pace"); // the view gives pace to runs only
+  expect(sport(after, "yoga")).toContain('<span class="name">duration</span><span class="val">57 min</span>'); // nothing else measured: how long it took
+  const kayak = (await call("a new sport's number", "/training/kayak%20%26%20row/distance", { token })).body as string;
+  expect(charts(kayak)[0].points.map((p: unknown[]) => p[1])).toEqual([4, 5]);
+  expect((await call("a number the sport doesn't have", "/training/yoga/pace", { token })).status).toBe(404);
+  expect((await call("a sport never done", "/training/curling/distance", { token })).status).toBe(404);
+  // search: the sessions that match, under the page's own rows (the browser hides the ones that don't match)
+  const found = (await call("search training", "/training?q=bay", { token })).body as string;
+  expect(found.split('<div class="rows">')[1].match(/<a class="head"/g)).toHaveLength(2);
   writeFileSync(join(artifacts, "page-training.html"), standalone(after));
+  for (const id of rows) expect((await call("remove the new sports", `/api/training/${id}`, { method: "DELETE", token: dotsToken })).status).toBe(200);
   // every lift opens its own page: each session plotted and listed, the best in green
-  expect(after).toContain('<a class="name" href="/training/lifts/flat%20db%20press">flat db press</a>');
   const lift = (await call("lift page", "/training/lifts/flat%20db%20press", { token })).body as string;
   // a zoomable chart: one dot per session day, each opening its session; the best one marked
   const liftChart = charts(lift)[0];
@@ -623,7 +656,7 @@ test("garmin fills health: full backfill under the request cap, merged days, int
 
   // the tab page: this week judged against the 28 days before it, in the right direction for each metric
   const tabPage = (await call("health page", "/health", { token })).body as string;
-  const row = (name: string) => tabPage.split(`href="/health/metrics/${name}">`)[1].split("</a>")[0];
+  const row = (name: string) => tabPage.split(`<a class="metric" href="/health/metrics/${name}">`)[1].split("</a>")[0];
   const word = (name: string) => row(name).split('<span class="why">')[1].split("</span>")[0];
   // each metric is one line: the judged day's value, one short verdict, the 14-day box; the verdict comes from garmin first
   expect(word("hrv_ms")).toBe("<span>balanced"); // garmin's hrv status, as garmin says it; balanced isn't coloured
@@ -647,12 +680,26 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(row("hrv_ms")).not.toContain('<rect class="usual"');
   expect(row("resting_hr")).toContain('<rect class="usual"');
   expect(row("body_battery_at_wake")).toContain('<circle class="today good"');
-  expect(tabPage).not.toContain('href="/health/metrics/weight_kg"'); // weigh-ins live in body now
+  expect(tabPage).toContain('<a class="metric" href="/body/metrics/bodyweight_kg">'); // the body tab's own numbers, shown here
   expect(tabPage).not.toContain('href="/health/metrics/vo2max"'); // never had a value: no row
-  expect(tabPage).not.toContain("data-chart"); // the dashboard is static svg; the charts live a click away
-  expect(tabPage.indexOf("recovery")).toBeLessThan(tabPage.indexOf('<form class="search"'));
-  // the log: each day as its big picture from the same verdicts (at most two, bad first)
-  const logRow = (date: string) => tabPage.split('<div class="rows">')[1].split("</li>").find((li) => li.includes(`href="/health/${rows.find((r) => r.date === date).id}"`))!;
+  // one line on top, worked out again here from the rows alone, one day at a time
+  const weighed = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health.views.flatMap((v: any) => v.metrics ?? []).filter((m: any) => m.better && !m.change);
+  const line = overallByHand(rows, weighed, iso(0));
+  expect(charts(tabPage)[0]).toMatchObject({ mini: true, href: "/health/metrics/overall" });
+  const whole = charts((await call("the line's page", "/health/metrics/overall", { token })).body)[0];
+  expect(whole.points.map((p: unknown[]) => [p[0], p[1]])).toEqual(line.map((l) => [l.date, l.week]));
+  expect(whole.against).toEqual(line.map((l) => [l.date, l.normal]));
+  expect(charts(tabPage)[0].points).toEqual(whole.points.slice(-30));
+  const sides = tabPage.split('<div class="sides">')[1].split("</section>")[0], [well, workOn] = sides.split("work on</h3>");
+  expect(well).toContain("going well</h3>");
+  for (const name of ["hrv_ms", "resting_hr"]) expect(well).toContain(`href="/health/metrics/${name}"`); // up and down this week, both the better way
+  expect(workOn).toContain('href="/health/metrics/stress_avg"'); // up this week, the worse way
+  // no list, and the search is above everything; a search still finds the days
+  expect(tabPage).not.toContain('<div class="rows">');
+  expect(tabPage.indexOf('<form class="search"')).toBeLessThan(tabPage.indexOf('class="view overall"'));
+  const foundDays = (await call("search health by month", `/health?q=${iso(20).slice(0, 7)}`, { token })).body + (await call("search health by this month", `/health?q=${iso(0).slice(0, 7)}`, { token })).body;
+  // a found day reads as its big picture from the same verdicts (at most two, bad first)
+  const logRow = (date: string) => foundDays.split("</li>").find((li) => li.includes(`href="/health/${rows.find((r) => r.date === date).id}"`))!;
   expect(logRow(iso(0))).toContain('<small class="aside words"><span class="good">well recovered</span></small>'); // body battery high; today's steps aren't judged
   expect(logRow(iso(20))).toContain('<span class="good">well recovered</span><span class="good">active day</span>'); // 11,460 steps, over the goal
   writeFileSync(join(artifacts, "page-health.html"), standalone(tabPage));
@@ -688,6 +735,26 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(stalePage).not.toContain("<span>today</span>");
   expect(stalePage).not.toContain("so far");
   expect(stalePage).toContain(`<span>${month} ${new Date(iso(30)).getUTCDate()}</span>`);
+
+  // the watch was off for 12 days: the line stops and starts again, with no jump drawn across; any tab with such numbers can have one
+  const gauge = { label: "gauge", about: "a watch left in a drawer", title: "date", sort: "date", hidden: true, list: false, fields: [{ name: "date", type: "date", required: true },
+    { name: "pulse", type: "int", unit: "bpm" }, { name: "walks", type: "int" }, { name: "naps", type: "int" }],
+    views: [{ kind: "overall" }, { kind: "metrics", label: "all", metrics: [{ field: "pulse", better: "lower" }, { field: "walks", better: "higher", yours: true }] }] };
+  expect((await send(agent, "/api/_tabs/gauge", gauge, "PUT")).status).toBe(201);
+  const worn: any[] = [];
+  for (let n = 0; n < 130; n++) if (n < 20 || n > 31) worn.push({ date: iso(n), pulse: 60 + ((n * 7) % 9), walks: 4000 + ((n * 613) % 3000), naps: (n * 5) % 4 });
+  for (const w of worn) await send(agent, "/api/gauge", w);
+  const drawn = async () => charts((await call("gauge, the line", "/gauge/metrics/overall", { token })).body)[0].points.map((p: unknown[]) => [p[0], p[1]]);
+  const two = gauge.views[1].metrics!, before = await drawn();
+  expect(before).toEqual(overallByHand(worn, two, iso(0)).map((l) => [l.date, l.week]));
+  expect(before.some(([d]: string[]) => d > iso(29) && d < iso(16))).toBe(false); // fewer than 4 of the last 7 days
+  expect(before.map(([d]: string[]) => d)).toContain(iso(16));
+  expect(before.at(-1)[0]).toBe(iso(0));
+  // a number added to the definition joins the line, the page and the two lists, with no code change
+  const three = [...two, { field: "naps", better: "higher" }];
+  expect((await send(agent, "/api/_tabs/gauge", { ...gauge, views: [gauge.views[0], { ...gauge.views[1], metrics: three }] }, "PUT")).status).toBe(200);
+  expect(await drawn()).toEqual(overallByHand(worn, three, iso(0)).map((l) => [l.date, l.week]));
+  expect((await call("gauge page", "/gauge", { token })).body).toContain('<a class="metric" href="/gauge/metrics/naps">');
 }, 240_000);
 
 test("garmin's activities and the agent's sessions are one log: merged both ways, garmin's measurements, the agent's words", async () => {
@@ -721,7 +788,7 @@ test("garmin's activities and the agent's sessions are one log: merged both ways
   // garmin alone: its type mapped to the tab's, its name as the title
   expect(by(9004)).toMatchObject({ type: "run", title: "menlo park running", updated_by: "garmin" });
   expect(by(9009).type).toBe("swim");
-  expect(by(9010).type).toBe("sport");
+  expect(by(9010).type).toBe("football"); // garmin says soccer
   // the agent alone: a legs day with no activity that day stays as it was
   expect(rows.find((r) => r.title === "legs").garmin_id).toBeUndefined();
 
@@ -789,13 +856,14 @@ test("training opens on what an agent needs, and /_views gives it the same numbe
   expect(record("most climbing").best_ever).toEqual(record("most climbing").best_last_90_days);
   expect(record("longest ride")).toBeUndefined(); // never ridden: no record
 
-  // load, the run limit and weeks are the agent's (page: false): off the page, which still opens on sessions, progress,
-  // bodyweight and records; drawn, they'd show exactly those numbers (the same computation)
+  // load, the run limit, weeks and records are the agent's (page: false): off the page, which opens on the year and the sports; drawn, they'd show exactly those numbers (the same computation)
   const shown = (await call("training page", "/training", { token })).body as string;
-  for (const label of ["load", "run limit", "weeks"]) expect(shown).not.toContain(`<span class="pill">${label}</span>`);
-  for (const label of ["sessions", "progress", "records"]) expect(shown).toContain(`<span class="pill">${label}</span>`);
+  for (const label of ["load", "run limit", "weeks", "records"]) expect(shown).not.toContain(`<span class="pill">${label}</span>`);
+  for (const label of ["strength", "run"]) expect(shown).toContain(`<span class="pill">${label}</span>`);
+  expect(view("sports").sports.find((s: any) => s.sport === "run").numbers.map((n: any) => n.name)).toEqual(["distance", "pace", "fastest 5k"]);
+  expect(view("year")).toMatchObject({ last: day(-1), days_since_last: 1 });
   expect(view("load").on_page).toBe(false);
-  expect(view("records").on_page).toBe(true);
+  expect(view("records").on_page).toBe(false);
   const { slug: _s, position: _p, ...def } = (await call("training schema", "/api/_tabs/training", { token })).body.tab;
   expect((await send(token, "/api/_tabs/training", { ...def, views: def.views.map(({ page: _x, ...v }: any) => v) }, "PUT")).status).toBe(200);
   const page = (await call("training page, every view drawn", "/training", { token })).body as string;
@@ -809,13 +877,14 @@ test("training opens on what an agent needs, and /_views gives it the same numbe
   expect(block("records")).toContain('<span class="name">fastest 5 km</span><span class="val">28:22</span>');
   expect(block("records")).toContain("<span>best 26:55");
   expect(block("records")).toContain('<span class="name">most climbing</span><span class="val good">963 m</span>');
-  expect(page.indexOf('<span class="pill">records</span>')).toBeLessThan(page.indexOf('<form class="search"')); // right above search
   writeFileSync(join(artifacts, "page-training-views.html"), standalone(page));
 
   // health: the agent reads the page's verdicts instead of redoing the maths over raw rows
   const health = (await call("health views", "/api/health/_views", { token: agent })).body.views;
   const healthPage = (await call("health page again", "/health", { token })).body as string;
-  const all = health.flatMap((v: any) => v.metrics);
+  const all = health.flatMap((v: any) => (v.kind === "metrics" && v.label !== "body" ? v.metrics : []));
+  expect(health[0]).toMatchObject({ kind: "overall", this_week: expect.any(Number), baseline: expect.any(Number) });
+  expect(health[0].going_well.length).toBeGreaterThan(0);
   expect(all.find((m: any) => m.field === "sleep_score")).toMatchObject({ value: 84, shown: "84", verdict: "good" });
   for (const m of all) expect(healthPage).toContain(`href="/health/metrics/${m.field}"><span class="name">${m.name}</span><span class="val${m.tone ? ` ${m.tone}` : ""}">${m.shown}</span>`);
   writeFileSync(join(artifacts, "health-views.json"), JSON.stringify(health, null, 1));
@@ -1051,9 +1120,9 @@ test("tabs and columns are added through the api, with no migration, and every c
   const bad: [unknown, string][] = [
     [{ ...thoughts, fields: [{ name: "id", type: "text" }] }, 'field name "id" is reserved'],
     [{ ...thoughts, fields: [{ name: "mood", type: "enum" }] }, 'field "mood": enum fields need "options"'],
-    [{ ...thoughts, views: [{ kind: "progress", field: "text" }] }, 'views[0] (progress): "field" must name a lifts field'],
+    [{ ...thoughts, views: [{ kind: "year", field: "text", by: "text", amount: "text" }] }, 'views[0] (year): "field" must name a date field'],
     [{ ...thoughts, views: [{ kind: "line", field: "nope" }] }, 'views[0] (line): "field" must name a number field'],
-    [{ ...thoughts, views: [{ kind: "weekly" }] }, "views[0]: kind must be one of progress, strip, line, upcoming, calibration, list"],
+    [{ ...thoughts, views: [{ kind: "weekly" }] }, "views[0]: kind must be one of year, sports, overall, line, upcoming, calibration, list"],
     [{ ...thoughts, views: [{ kind: "list", label: "now", where: { nope: "x" } }] }, 'views[0] (list): "where" must map fields to values'],
   ];
   for (const [d, message] of bad) expect((await send(token, "/api/_tabs/scratch", d, "PUT")).body.error).toStartWith(message);
@@ -1119,9 +1188,9 @@ test("today is where you are, not in utc: a session minutes ago, in a place whos
   const r = await send(agent, "/api/training", { at: `${local}T${clock}${offset}`, type: "strength", title: "midnight lift", lifts: "pull up: bwx5" });
   expect(r.status).toBe(201);
   try {
-    const strip = (await call("strip, where you are", "/api/training/_views", { token: agent })).body.views.find((v: any) => v.kind === "strip");
-    expect(strip).toMatchObject({ last: local, days_since_last: 0 });
-    expect((await call("training page, where you are", "/training", { token: await me() })).body).toContain("last session today");
+    const year = (await call("the year, where you are", "/api/training/_views", { token: agent })).body.views.find((v: any) => v.kind === "year");
+    expect(year).toMatchObject({ last: local, days_since_last: 0 });
+    expect((await call("training page, where you are", "/training", { token: await me() })).body).toContain(`data-day="${local}"`);
     // the list under it says so too: the row's date reads as today, and the live label counts from the same day
     await findHere();
     expect(here).toBe(minutes);

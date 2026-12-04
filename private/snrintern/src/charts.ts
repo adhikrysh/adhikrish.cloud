@@ -1,7 +1,6 @@
 // Charts: TradingView's lightweight-charts (Apache-2.0), served as a file beside this worker so pages need nothing from outside.
 // The server writes each chart's days into the page as json (date, value, row id); one small script draws them all.
-//   mini   a glance: the newest day's stream where there is one (heart rate every 2 min), else the last 10 days; no zoom;
-//          a click opens the metric's full page
+//   mini   a glance: the days it is given, with their axes; no buttons, no zoom; a click opens `href`
 //   full   like a stock chart: 1d / 3d of the streams, then 10d / 1m / 3m / 1y / all of days as dots on a scale fitted to
 //          them, your usual band as two dashed lines; pinch, wheel and drag zoom and pan; the crosshair shows the time and
 //          value; a click opens that day
@@ -16,13 +15,14 @@ export type ChartPoint = [date: string, value: number, id: number];
 export type ChartStream = { date: string; id: number; points: [number, number][] };
 export type Chart = {
   points: ChartPoint[]; // oldest first, one per day
-  streams?: ChartStream[]; // the newest days' streams, oldest first: the mini shows the newest, the full chart opens on them
+  streams?: ChartStream[]; // the newest days' streams, oldest first: the chart opens on them
   mini?: boolean;
   href?: string; // mini: where a click goes
   base: string; // a dot (or any point of a day's stream) opens base + that day's row id
   unit?: string; // "min" reads 7h 40m
   int?: boolean; // whole numbers
   best?: [from: string, to: string]; // drawn in green over the line
+  against?: [date: string, value: number][]; // a second, dashed line on the same scale (your baseline); both lines stop at a missing day and start again after it
   usual?: [low: number, high: number]; // your usual band, as two dashed lines
 };
 
@@ -37,7 +37,7 @@ export function chart(c: Chart): string {
 }
 
 export const CHART_CSS = `
-  .lw.mini { height: 56px; margin-top: 8px; grid-column: 1 / -1; cursor: pointer; }
+  .lw.mini { height: 190px; margin-top: 12px; cursor: pointer; }
   .lw-wrap { margin-top: 24px; }
   .lw.full { height: 280px; margin-top: 10px; }
   .ranges { display: flex; gap: 16px; flex-wrap: wrap; }
@@ -52,37 +52,45 @@ export const CHART_CSS = `
 const SCRIPT = `(()=>{const L=window.LightweightCharts;if(!L)return;
 const css=getComputedStyle(document.documentElement),v=n=>css.getPropertyValue(n).trim(),font=getComputedStyle(document.body).fontFamily;
 const fmt=(c,y)=>{if(c.unit==="min"&&y>=60){const h=Math.floor(y/60),m=Math.round(y%60);return h+"h"+(m?" "+m+"m":"")}
+if(c.unit==="s"&&y>=60||c.unit&&c.unit.startsWith("min/")){const t=Math.round(c.unit==="s"?y:y*60),h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=String(t%60).padStart(2,"0");return(h?h+":"+String(m).padStart(2,"0"):m)+":"+s+(c.unit==="s"?"":" "+c.unit.slice(3))}
 const n=Math.abs(y)>=100||c.int?Math.round(y).toLocaleString("en-US"):String(Math.round(y*10)/10);return c.unit?n+(c.unit==="%"?"":" "+c.unit):n};
 const day=s=>Date.UTC(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10))/1e3,D=86400;
 for(const el of document.querySelectorAll("[data-chart]")){const c=JSON.parse(el.dataset.chart);
 if(!c.points.length&&!(c.streams&&c.streams.length))continue;
 const chart=L.createChart(el,{autoSize:true,
  layout:{background:{color:"transparent"},textColor:v("--faint"),fontSize:12,fontFamily:font,attributionLogo:false},
- grid:{vertLines:{visible:false},horzLines:{visible:!c.mini,color:v("--line")}},
- rightPriceScale:{visible:!c.mini,borderVisible:false,scaleMargins:{top:.12,bottom:.08}},leftPriceScale:{visible:false},
- timeScale:{visible:!c.mini,borderVisible:false,fixLeftEdge:true,fixRightEdge:true},
- crosshair:{mode:c.mini?L.CrosshairMode.Hidden:L.CrosshairMode.Magnet,vertLine:{color:v("--ghost"),labelBackgroundColor:v("--raised")},horzLine:{color:v("--ghost"),labelBackgroundColor:v("--raised")}},
+ grid:{vertLines:{visible:false},horzLines:{visible:true,color:v("--line")}},
+ rightPriceScale:{borderVisible:false,entireTextOnly:true,scaleMargins:{top:.12,bottom:.08}},leftPriceScale:{visible:false},
+ timeScale:{borderVisible:false,fixLeftEdge:true,fixRightEdge:true},
+ crosshair:{mode:L.CrosshairMode.Magnet,vertLine:{color:v("--ghost"),labelBackgroundColor:v("--raised")},horzLine:{color:v("--ghost"),labelBackgroundColor:v("--raised")}},
  handleScroll:!c.mini,handleScale:!c.mini,localization:{priceFormatter:y=>fmt(c,y)}});
 const common={priceLineVisible:false,lastValueVisible:false,priceFormat:{type:"custom",formatter:y=>fmt(c,y),minMove:c.int?1:.1}};
 const ids=new Map(c.points.map(p=>[day(p[0]),p[2]]));for(const s of c.streams||[])ids.set(day(s.date),s.id);
 let series=[];const add=(type,opts,data)=>{const s=chart.addSeries(type,{...common,...opts});s.setData(data);series.push(s);return s};
 const clear=()=>{for(const s of series)chart.removeSeries(s);series=[]};
-const line=(data,opts={})=>add(L.LineSeries,{color:v("--muted"),lineWidth:1.5,pointMarkersVisible:!c.mini||data.length<15,pointMarkersRadius:c.mini?2:2.5,crosshairMarkerRadius:5,crosshairMarkerBackgroundColor:v("--bright"),...opts},data);
+const line=(data,opts={})=>add(L.LineSeries,{color:v("--muted"),lineWidth:1.5,pointMarkersVisible:true,pointMarkersRadius:2.5,crosshairMarkerRadius:5,crosshairMarkerBackgroundColor:v("--bright"),...opts},data);
 // a day's streams, as one line through the chosen days; a gap of over 20 minutes (watch off) leaves the line open
 const drawStreams=n=>{const days=(c.streams||[]).slice(-n),pts=[];
  for(const s of days){for(const[m,y]of s.points)pts.push({time:day(s.date)+m*60,value:y})}
  pts.sort((a,b)=>a.time-b.time);const data=[];for(let i=0;i<pts.length;i++){if(i&&pts[i].time-pts[i-1].time>1200)data.push({time:pts[i-1].time+60});data.push(pts[i])}
  line(data.filter((p,i,a)=>!i||p.time>a[i-1].time),{pointMarkersVisible:false,lineWidth:1.5})};
-const drawDays=()=>{const t=p=>day(p[0]),s=line(c.points.map(p=>({time:t(p),value:p[1]})));
+// the library joins a line across missing days, so a line that must stop at them is one series for each run of days, over an empty one that holds every day's place
+const runs=a=>a.reduce((r,p)=>{const l=r.at(-1);if(l&&day(p[0])-day(l.at(-1)[0])===D)l.push(p);else r.push([p]);return r},[]);
+const drawDays=(dots=true)=>{const t=p=>day(p[0]),at=p=>({time:t(p),value:p[1]});let s;
+ if(c.against){const every=[];for(let d=t(c.points[0]);d<=t(c.points.at(-1));d+=D)every.push({time:d});s=line(every);
+  for(const r of runs(c.against))add(L.LineSeries,{color:v("--faint"),lineWidth:1,lineStyle:L.LineStyle.Dashed,crosshairMarkerVisible:false},r.map(at));
+  for(const r of runs(c.points))line(r.map(at),{color:v("--text"),lineWidth:2,pointMarkersVisible:dots||r.length===1})}
+ else s=line(c.points.map(at),{pointMarkersVisible:dots});
  if(c.usual)for(const[y,label]of[[c.usual[1],"usual"],[c.usual[0],""]])s.createPriceLine({price:y,color:v("--muted"),lineWidth:1,lineStyle:L.LineStyle.Dashed,axisLabelVisible:true,title:label});
  if(c.best)add(L.LineSeries,{color:v("--good"),lineWidth:3,pointMarkersVisible:true,pointMarkersRadius:3.5,crosshairMarkerVisible:false},c.points.filter(p=>p[0]>=c.best[0]&&p[0]<=c.best[1]).map(p=>({time:t(p),value:p[1]})))};
 chart.subscribeClick(p=>{if(c.mini){if(c.href)location.href=c.href;return}if(typeof p.time!=="number")return;const id=ids.get(p.time-((p.time%D)+D)%D);if(id)location.href=c.base+id});
-if(c.mini){c.streams&&c.streams.length?drawStreams(1):drawDays();chart.timeScale().fitContent();continue}
+if(c.mini){drawDays();chart.timeScale().fitContent();continue}
 const buttons=el.parentElement.querySelectorAll("[data-range]");
 const show=r=>{buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.range===r)));clear();
  const intraday=r==="1d"||r==="3d";chart.applyOptions({timeScale:{timeVisible:intraday,secondsVisible:false}});
  if(intraday){drawStreams(r==="1d"?1:3);chart.timeScale().fitContent();return}
- drawDays();if(!c.points.length)return;const last=day(c.points.at(-1)[0]),first=day(c.points[0][0]);
+ if(!c.points.length)return;const last=day(c.points.at(-1)[0]),first=day(c.points[0][0]);
+ drawDays(c.points.filter(p=>r==="all"||day(p[0])>last-r*D).length<=120); // more dots than that are a smear
  if(r==="all"||last-(+r-1)*D<=first){chart.timeScale().fitContent();return}
  chart.timeScale().setVisibleRange({from:last-(+r-1)*D,to:last})};
 buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.range)));

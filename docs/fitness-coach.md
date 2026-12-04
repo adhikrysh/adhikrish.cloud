@@ -85,7 +85,7 @@ every conversation
 - **everything goes through the api,** so any agent can be the coach.
 - **no etl.** garmin is merged at ingestion; the numbers are computed per request.
 - **the agent reads `/_views`, not raw rows.**
-- **the frontend is for observability.** numbers that only the agent acts on (load, run limit, weeks) are kept off the training page (`page: false`) and stay in `/_views`. sessions, lift progress, bodyweight and records stay on the page.
+- **the frontend is for observability.** numbers that only the agent acts on (load, run limit, weeks, records) are kept off the training page (`page: false`) and stay in `/_views`. the year, and each sport's exercises and numbers, are on the page; weight is on health.
 - **no acute:chronic ratio.** dividing 7-day load by 28-day load, with a 0.8 to 1.3 "sweet spot" (gabbett, 2016), doesn't hold up: the 7 days sit inside the 28, so part of the link is arithmetic (lolli et al., 2019), the ratio hides how much work it describes, and the curve wasn't validated (impellizzeri et al., 2020). in the 2025 garmin runners study, weekly ratio spikes went with *fewer* injuries.
 - **no targets we invent.** a judgement comes from the source of truth (garmin's labels and bands, a clinical bound, a study) or from your own history.
 - **the run limit applies to runs only,** because the study covers recreational runners and running distance and nothing else.

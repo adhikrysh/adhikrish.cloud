@@ -42,9 +42,18 @@ the activity steps share the sync's 48 calls (the free plan allows 50):
 
 a backfill of 188 activities takes a handful of hourly runs; after that it costs 1 call every third hour.
 
+## the page
+
+two views, both in [`src/sports.ts`](../private/snrintern/src/sports.ts), under the search. there is no list of sessions: the year opens any day, a chart's dot opens its session, and a search lists whatever matches.
+
+- **the year.** a square a day for 53 weeks. the green is how long you trained that day against your own days of the year (its quarters). a session with no length logged still happened, so it gets a middle green. a sport's button leaves that sport's days and numbers.
+- **the sports.** a heading for each sport done in those 53 weeks, the most often done first. under it, every exercise done at least twice, the last trained on top, then the sport's numbers: the latest on the right, the best underneath, the last 14 as dots. a sport with none of those shows how long it took.
+
+nothing in the code names a sport, an exercise or a number. a sport is whatever `type` says, an exercise is whatever `lifts` says, and the numbers (distance, pace, fastest 5k, elevation) are listed in the definition. so a new sport or exercise appears after its second session, and a new number is one entry in the definition.
+
 ## what the agent reads
 
-load, the run limit and weeks are numbers for the agent, not for you: they have `page: false`, so the training page doesn't draw them (it opens on sessions, lift progress, bodyweight and records), and `GET /api/training/_views` computes every view from these rows whenever it's asked. one function returns both the numbers and the html, so a view switched back onto a page draws exactly what the agent reads ([`src/views.ts`](../private/snrintern/src/views.ts)). nothing is stored, so nothing goes stale when the backfill adds an old run, you delete an activity or the agent fixes a row. every window counts whole local days ending today where you are (the newest row's offset says where that is).
+load, the run limit, weeks and records are numbers for the agent, not for you: they have `page: false`, so the training page doesn't draw or work them out, and `GET /api/training/_views` computes every view from these rows whenever it's asked. one function returns both the numbers and the html, so a view switched back onto a page draws exactly what the agent reads ([`src/views.ts`](../private/snrintern/src/views.ts)). nothing is stored, so nothing goes stale when the backfill adds an old run, you delete an activity or the agent fixes a row. every window counts whole local days ending today where you are (the newest row's offset says where that is).
 
 - **load.** the last 7 days of garmin's per-session training load, and the 4-week average a week. it says "higher" or "lower than usual" only against your own past weeks (10th and 90th percentile of up to a year), and never colours it.
 - **run limit.** the longest run of the last 30 days, the next run's limit 10% past it, and any run in those 30 days that went more than 10% past the longest of the 30 days before it, in red.
@@ -82,7 +91,8 @@ the agent reads `/_views` instead of redoing the sums: a few lines instead of hu
 ## changing it safely
 
 - **a new garmin number:** map it in `fromList` or `fromDetail` in `src/activities.ts`, add the field to the training definition (`PUT /api/_tabs/training`, and `test/fixtures/tabs.json`), extend `test/fake-garmin.ts`, run `bun test`. old rows get it after a refetch: delete `garmin_activities` from `meta`.
-- **a new sport:** `sport()` maps garmin's type keys to the tab's types; anything unknown is `other`, with garmin's own word in `garmin_type`.
+- **a new sport:** nothing to do. `sport()` gives garmin's long names one word (trail running is a run); a sport it doesn't know keeps garmin's own word.
+- **a new number for a sport:** add it to `numbers` on the `sports` view in the definition.
 
 ## open questions
 

@@ -92,6 +92,19 @@ export async function checkSite(origin: string, headers: Record<string, string>,
           const found = [...errors, ...(await page.evaluate(inspect))];
           stage.now = "taking its screenshot";
           if (screenshot) await page.screenshot({ path: screenshot, fullPage: true });
+          // the year of training: pick a sport, then its newest day. only that sport's numbers stay, and that day's sessions open
+          if (await page.$(".year")) {
+            stage.now = "picking a sport and a day";
+            const sport = await page.$eval(".chips button:nth-child(2)", (b) => { (b as HTMLElement).click(); return (b as HTMLElement).dataset.kind!; });
+            await page.$$eval(".squares button:not(:disabled)", (days) => (days.at(-1) as HTMLElement).click());
+            const shown = await page.evaluate(() => ({
+              sports: [...document.querySelectorAll<HTMLElement>("[data-sport]")].filter((s) => s.getBoundingClientRect().height).map((s) => s.dataset.sport),
+              sessions: [...document.querySelectorAll<HTMLElement>(".picked li")].filter((l) => l.getBoundingClientRect().height).map((l) => l.dataset.kind),
+            }));
+            if (shown.sports.some((s) => s !== sport) || !shown.sessions.length || shown.sessions.some((k) => k !== sport)) found.push(`picking ${sport} and a day showed ${JSON.stringify(shown)}`);
+            found.push(...(await page.evaluate(inspect)).map((f) => `with a day open: ${f}`));
+            if (screenshot) await page.screenshot({ path: screenshot.replace(".png", "-picked.png"), fullPage: true });
+          }
           stage.now = "reading its links";
           const links: string[] = await page.$$eval("a[href]", (as) => as.map((a) => (a as HTMLAnchorElement).href));
           return { found, links };

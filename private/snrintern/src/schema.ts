@@ -23,6 +23,7 @@ export type TabDefinition = {
   snippet?: string; // a text field previewed under each row in the list
   group?: string; // a date/datetime field groups the list by day ("wed, sep 17"); a text or enum field groups it by value
   views?: View[]; // what the tab opens on, above the list (see View)
+  list?: boolean; // false: the page is its views, and rows are found by searching (else they're listed under the views)
   hidden?: boolean; // left out of the nav and home (its data still feeds other tabs' views)
   parts?: Part[]; // on a row's page: one bar per part, each field a share of it (sleep: deep, light, rem, awake)
   live?: Live; // the description (about) becomes a number about your life, from the BIRTHDAY secret (src/live.ts); the label never changes
@@ -35,13 +36,14 @@ export type Part = { label: string; fields: string[] };
 // Every view is served at /api/<tab>/_views; `page: false` keeps it off the tab's page (numbers for the agents only).
 export type View = ViewKind & { page?: boolean };
 type ViewKind =
-  | { kind: "progress"; field: string } // lifts field: each exercise's top set over time
-  | { kind: "strip"; field: string; label?: string; days?: number } // a tick per day with a row, from the first (at most `days` back) to today
+  | { kind: "year"; field: string; by: string; amount: string; also?: string[] } // a square per day of the last 53 weeks, greener the more `amount` (minutes) it had, with a button for each value of `by` (a sport); a day opens its rows, each with its `also` fields
+  | { kind: "sports"; by: string; time: string; lifts?: string; numbers: SportNumber[] } // each value of `by` done in the last year under its own heading: its exercises (from the `lifts` field) and its numbers, the latest next to the best; one with neither shows `time`
   | { kind: "line"; field: string; tab?: string } // a number over time, from this tab or another
   | { kind: "upcoming"; field: string; where?: Record<string, string>; limit?: number; lead?: string } // the next rows by a date, overdue first, each with a bar for how near it is; `lead` (a number field, like confidence) before the title
   | { kind: "list"; label: string; where: Record<string, string>; sort?: string; aside?: string } // the rows matching `where`, by `sort` or in the tab's order
   | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how often each confidence level came true
-  | { kind: "metrics"; label: string; metrics: Metric[] } // each number's last 7 days against its usual, its best, 90 days of it
+  | { kind: "metrics"; label: string; metrics?: Metric[]; tab?: string } // each number's last 7 days against its usual, its best, 90 days of it; with `tab`, that tab's own metrics instead (weight, from body)
+  | { kind: "overall" } // one line for every metric on the tab with a `better`, against your own baseline; what's going well and what to work on (src/overall.ts)
   // sessions (training). every window ends today where you are and counts whole local days.
   | { kind: "load"; field: string; label?: string } // the last 7 days' total next to the 28 days' weekly average; "higher" or "lower than usual" against your own past weeks
   | { kind: "limit"; field: string; where?: Record<string, string>; days?: number; over?: number; label?: string } // the longest in `days` (30) and the next one's limit, `over` (10) % past it; sessions that went past it
@@ -52,6 +54,9 @@ type ViewKind =
   | { kind: "cards"; field: string; show: string[]; sub?: string; foot?: string; icon?: string; label?: string }; // a card per row whose enum `field` is one of `show`, in that order, the first outlined; `sub` under the title, `foot` bottom left, the enum `icon` as a picture bottom right
 /** One record: the largest (or smallest, `best: "min"`, for times) value of `field`, among rows matching `where`. */
 export type Record_ = { label: string; field: string; best: "max" | "min"; where?: Record<string, string> };
+/** One number a sport is measured by: a field, or with `over` the field divided by another (moving_min over distance_km is the pace).
+ * `label` names it, `better` says which end is the best, `only` keeps it to some sports. */
+export type SportNumber = { field: string; over?: string; label?: string; better?: "higher" | "lower"; only?: string[] };
 /** One number on a metrics view: a short verdict on its newest day and a box of its last 14 days. How a day is judged, in order
  * of trust (the closer to garmin, the better):
  *   label   garmin's own word for the day, from a text field (sleep score's "poor"); `good` / `bad` list which words colour
@@ -61,10 +66,12 @@ export type Record_ = { label: string; field: string; best: "max" | "min"; where
  *   else    your own history: higher or lower than 80% of the 28 days before (10th / 90th percentile), coloured by `better`;
  *           `limit`: a clinical bound above which a day is always bad (resting hr over 100)
  * finished: judge the newest finished day (today's tally isn't done). stream: a series the full page opens on (1d, 3d).
+ * better: which way is up; it also puts the number in the tab's overall line. yours: something you do (sleep, steps) rather than what your
+ * body answers with, so it comes first in what to work on.
  * log: the words a day earns in the tab's list when this metric judges it good or bad ("well recovered", "short night"). */
 export type Scale = { upTo: number; word: string; tone?: "good" | "bad" };
 export type Metric = {
-  field: string; better?: "higher" | "lower"; finished?: boolean; change?: boolean; stream?: string; limit?: number; per?: "week"; goal?: string;
+  field: string; better?: "higher" | "lower"; finished?: boolean; change?: boolean; yours?: boolean; stream?: string; limit?: number; per?: "week"; goal?: string;
   label?: { field: string; good?: string[]; bad?: string[] }; scale?: Scale[]; log?: { good?: string; bad?: string };
 };
 export type Tab = TabDefinition & { slug: string; position: number };
@@ -84,7 +91,7 @@ const validDate = (s: string) => !Number.isNaN(Date.parse(s.slice(0, 10)));
 export function checkDefinition(input: unknown): TabDefinition | string {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return "definition must be a json object";
   const d = input as Record<string, unknown>;
-  const known = new Set(["label", "about", "title", "aside", "line", "sort", "snippet", "group", "views", "hidden", "parts", "live", "fields"]);
+  const known = new Set(["label", "about", "title", "aside", "line", "sort", "snippet", "group", "views", "list", "hidden", "parts", "live", "fields"]);
   for (const key of Object.keys(d)) if (!known.has(key)) return `unknown key "${key}". keys: ${[...known].join(", ")}`;
   if (typeof d.label !== "string" || !d.label.trim()) return '"label" must be a non-empty string';
   if (typeof d.about !== "string") return '"about" must be a string';
@@ -185,9 +192,11 @@ export function checkDefinition(input: unknown): TabDefinition | string {
   const views = checkViews(d.views, types, fields);
   if (typeof views === "string") return views;
   if (d.hidden !== undefined && typeof d.hidden !== "boolean") return `"hidden" must be true or false`;
+  if (d.list !== undefined && typeof d.list !== "boolean") return `"list" must be true or false`;
+  if (d.list === false && !views.length) return `"list" can only be false on a tab with views: there would be nothing on its page`;
   if (d.live !== undefined && !LIVE.includes(d.live as Live)) return `"live" must be one of ${LIVE.join(", ")}`;
   return { label: d.label.trim(), about: d.about, title, aside, line, sort, ...(snippet ? { snippet } : {}),
-    ...(group ? { group } : {}), ...(views.length ? { views } : {}), ...(d.hidden ? { hidden: true } : {}), ...(parts.length ? { parts } : {}), ...(d.live ? { live: d.live as Live } : {}), fields };
+    ...(group ? { group } : {}), ...(views.length ? { views } : {}), ...(d.list === false ? { list: false } : {}), ...(d.hidden ? { hidden: true } : {}), ...(parts.length ? { parts } : {}), ...(d.live ? { live: d.live as Live } : {}), fields };
 }
 
 /** Checks one row body against a tab's fields. `partial` is for PATCH: only the given fields are checked. */
@@ -227,12 +236,25 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
     if (v.page !== undefined && typeof v.page !== "boolean") return `${where}: "page" must be true or false`;
     if (["load", "limit", "weeks", "records"].includes(v.kind) && v.label !== undefined && (typeof v.label !== "string" || !v.label.trim())) return `${where}: "label" must be a heading like "load"`;
     switch (v.kind) {
-      case "progress": if (!isField(v.field, ["lifts"])) return `${where}: "field" must name a lifts field`; break;
-      case "strip":
+      case "year":
         if (!isField(v.field, ["date", "datetime"])) return `${where}: "field" must name a date field`;
-        if (v.label !== undefined && (typeof v.label !== "string" || !v.label.trim())) return `${where}: "label" must be a word like "sessions"`;
-        if (v.days !== undefined && (!Number.isInteger(v.days) || v.days < 7 || v.days > 366)) return `${where}: "days" must be a whole number from 7 to 366`;
+        if (!isField(v.by, ["enum", "text"])) return `${where}: "by" must name an enum or text field, like "type"`;
+        if (!isField(v.amount, ["int", "number"])) return `${where}: "amount" must name a number field, like "duration_min"`;
+        if (v.also !== undefined && (!Array.isArray(v.also) || !v.also.every((n: unknown) => typeof n === "string" && types.has(n)))) return `${where}: "also" must list fields`;
         break;
+      case "sports":
+        if (!isField(v.by, ["enum", "text"])) return `${where}: "by" must name an enum or text field, like "type"`;
+        if (!isField(v.time, ["int", "number"])) return `${where}: "time" must name a number field, like "duration_min"`;
+        if (v.lifts !== undefined && !isField(v.lifts, ["lifts"])) return `${where}: "lifts" must name a lifts field`;
+        if (!Array.isArray(v.numbers)) return `${where}: "numbers" must be a list of { "field": <a number field>, ... }`;
+        for (const n of v.numbers as any[]) {
+          if (typeof n !== "object" || n === null || !isField(n.field, ["int", "number"]) || (n.over !== undefined && !isField(n.over, ["int", "number"])) || (n.label !== undefined && (typeof n.label !== "string" || !n.label.trim()))
+            || (n.better !== undefined && n.better !== "higher" && n.better !== "lower") || (n.only !== undefined && (!Array.isArray(n.only) || !n.only.length || !n.only.every((x: unknown) => typeof x === "string"))))
+            return `${where}: each number is { "field": <a number field>, "over": <another, to divide by>, "label": "pace", "better": "higher" or "lower", "only": ["run"] }, all but "field" optional`;
+          if (n.over !== undefined && n.label === undefined) return `${where}: a number with "over" needs a "label", like "pace"`;
+        }
+        break;
+      case "overall": break;
       case "line":
         if (typeof v.field !== "string" || (v.tab === undefined && !isField(v.field, ["number", "int"]))) return `${where}: "field" must name a number field (or set "tab" for another tab's field)`;
         if (v.tab !== undefined && !SLUG.test(v.tab)) return `${where}: "tab" must be a tab slug`;
@@ -252,14 +274,18 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         break;
       case "metrics":
         if (typeof v.label !== "string" || !v.label.trim()) return `${where}: "label" must be a heading like "sleep"`;
+        if (v.tab !== undefined) {
+          if (typeof v.tab !== "string" || !SLUG.test(v.tab) || v.metrics !== undefined) return `${where}: "tab" is the slug of a tab whose own metrics to show, and takes no "metrics" here`;
+          break;
+        }
         if (!Array.isArray(v.metrics) || !v.metrics.length) return `${where}: "metrics" must list { "field": <a number field>, ... }`;
         for (const m of v.metrics as any[]) {
           if (typeof m !== "object" || m === null || !isField(m.field, ["int", "number"])) return `${where}: each metric needs "field", a number field`;
-          const keys = ["field", "better", "finished", "change", "stream", "limit", "per", "goal", "label", "scale", "log"];
+          const keys = ["field", "better", "finished", "change", "yours", "stream", "limit", "per", "goal", "label", "scale", "log"];
           const bad = Object.keys(m).find((k) => !keys.includes(k));
           if (bad) return `${where}: unknown metric key "${bad}" (keys: ${keys.join(", ")})`;
           if (m.better !== undefined && m.better !== "higher" && m.better !== "lower") return `${where}: "better" must be "higher" or "lower"`;
-          for (const k of ["finished", "change"]) if (m[k] !== undefined && typeof m[k] !== "boolean") return `${where}: "${k}" must be true or false`;
+          for (const k of ["finished", "change", "yours"]) if (m[k] !== undefined && typeof m[k] !== "boolean") return `${where}: "${k}" must be true or false`;
           if (m.limit !== undefined && typeof m.limit !== "number") return `${where}: "limit" must be a number`;
           if (m.per !== undefined && m.per !== "week") return `${where}: "per" can only be "week"`;
           if (m.goal !== undefined && !isField(m.goal, ["int", "number"])) return `${where}: "goal" must name a number field`;
@@ -317,7 +343,7 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (!["life", "week", "day"].every((l) => levels.includes(l))) return `${where}: "level" must be an enum with life, week and day`;
         break;
       }
-      default: return `views[${i}]: kind must be one of progress, strip, line, upcoming, calibration, list, metrics, load, limit, weeks, records, graph, cards, horizons`;
+      default: return `views[${i}]: kind must be one of year, sports, overall, line, upcoming, calibration, list, metrics, load, limit, weeks, records, graph, cards, horizons`;
     }
     views.push(v as View);
   }

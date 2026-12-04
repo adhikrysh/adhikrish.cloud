@@ -2,7 +2,7 @@
 
 how does a day on the watch end up as a line on `seniorintern.adhikrish.cloud/health`, and how does that page decide what to say about it?
 
-**the short answer.** the watch uploads to garmin through the phone. every hour a cron trigger wakes the senior intern worker, which asks garmin's official personal api for the days it doesn't have yet and writes one row per day (the day's numbers) plus that day's streams (heart rate every 2 minutes, overnight hrv, body battery) into d1. nothing runs on the thinkpad. the page reads d1, judges each metric's newest day against your own last 28 days by fixed rules, and shows that verdict in words beside a small chart of the last 14 days.
+**the short answer.** the watch uploads to garmin through the phone. every hour a cron trigger wakes the senior intern worker, which asks garmin's official personal api for the days it doesn't have yet and writes one row per day (the day's numbers) plus that day's streams (heart rate every 2 minutes, overnight hrv, body battery) into d1. nothing runs on the thinkpad. the page reads d1, opens on one line for which way you're going against yourself, then judges each metric's newest day against your own last 28 days by fixed rules, and shows that verdict in words beside a small chart of the last 14 days.
 
 ## the objects
 
@@ -39,9 +39,33 @@ how does a day on the watch end up as a line on `seniorintern.adhikrish.cloud/he
 
 a recent day keeps changing (the phone syncs whenever it syncs), so recent days are fetched again every third hour; an older day is final. steady state is about 16 calls every third hour, about 130 a day. the weight range call's weigh-ins go to the body tab, not health. a full backfill of years of daily numbers takes a few days of hourly runs.
 
-## the page
+## the line on top
 
-the dashboard is one line per metric, defined by the tab's `metrics` views ([`src/views.ts`](../private/snrintern/src/views.ts), contract in [`docs/schema.md`](../private/snrintern/docs/schema.md)):
+the question is "am i doing better or worse than i was?", from one line instead of eight charts. code: [`src/overall.ts`](../private/snrintern/src/overall.ts). it counts every metric on the tab that has a better direction and over 90 readings: resting hr, hrv, body battery at wake, sleep score, time asleep, stress, steps and intensity minutes. fitness age and vo2max move over months, so they stay out.
+
+each number turns into points the same way. take a made-up sleeper:
+
+```text
+first 90 nights, averaged           420 min   this is 0 points
+how much a night normally swings     60 min   this is worth 10 points
+last 7 nights, averaged             390 min
+  30 min under the start, half a swing  ─►  -5 points
+
+the line today = 100 + the average of every number's points
+the baseline   = the same sum over the last 90 days, not 7
+```
+
+- **the swing** is the standard deviation over all your readings. it's what makes minutes, beats and steps comparable. for resting hr and stress, down is up.
+- **the baseline moves.** a better week lifts it a little; a better three months becomes your normal.
+- **missing days.** a number counts in a week with at least 4 of its 7 days (30 of the 90 for the baseline), and a day is drawn when at least three quarters of the numbers count. otherwise the line stops and starts again: without that rule, a number dropping out and coming back looked like a change in you.
+- **going well / work on** are the numbers that put the most points between this week and the baseline, three each. in "work on", things you do (`yours` in the definition: sleep, steps, intensity) come before what your body answers with.
+- **trending up or down** compares the last 7 points of the line with the 28 before them; a difference under 0.4 of their spread is "holding steady".
+
+**what it can't tell you.** it compares you with yourself, so 100 is where you started, not good health. the 10 and the equal weights are our choices, not a study's. sleep counts more than once (time asleep, the sleep score, and partly hrv and body battery), so a bad week of sleep moves it most.
+
+## the numbers under it
+
+the rest is one line per metric, defined by the tab's `metrics` views ([`src/views.ts`](../private/snrintern/src/views.ts), contract in [`docs/schema.md`](../private/snrintern/docs/schema.md)):
 
 ```text
 sleep score                          53     ┌──────────────┐
@@ -60,13 +84,13 @@ poor   today                                │ •─•  •─•─•   │
 | garmin's bands | stress | 0 to 25 rest (green), 26 to 50 low, 51 to 75 medium and 76 to 100 high (red) | garmin's stress scale |
 | garmin's goal | steps | goal met (green), or how far short | garmin's daily step goal, stored on the row |
 | garmin's goal | intensity | the week's minutes against garmin's weekly goal | garmin's weekly goal, stored on the row |
-| your history | resting hr | higher or lower than 80% of your previous 28 days (red / green), and red above 100 bpm | garmin gives no verdict; 100 is the clinical upper bound (american heart association) |
+| your history | resting hr, time asleep | higher or lower than 80% of your previous 28 days (red / green), and red above 100 bpm for resting hr | garmin gives no verdict; 100 is the clinical upper bound (american heart association) |
 
 garmin's labels are taken as garmin returns them for each day, never re-derived from numbers we believe garmin uses.
 
 - **steps and intensity** judge yesterday: today isn't finished, so it's shown as "so far" and never judged.
 - **"today" means today where you are** (garmin's dates are local, so today or yesterday in utc). if the newest synced day is older than that, nothing reads as today, yesterday or "so far": days show their dates, so stale data can't pass for current.
-- **the log** reads each day as its big picture: every metric judged good or bad that day gives its words ("poor sleep", "well recovered"), at most two, bad first, else "an ordinary day".
+- **there is no list of days.** a chart's dot opens its day, and a search (`2026-11`, `poor`) lists the days that match. a found day reads as its big picture: every metric judged good or bad that day gives its words ("poor sleep", "well recovered"), at most two, bad first, else "an ordinary day".
 - **a row opens the metric's page**: the value and its verdict, then a zoomable chart (lightweight-charts, a file beside the worker at `/_charts-<version>.js`). metrics with a stream open on `1d` / `3d` of it; `10d` to `all` show one dot per day; your usual shows as dashed lines only where the verdict is your own history. a click on a dot opens that day.
 
 all of this is arithmetic in the worker at render time: no model, so no cost, and the same numbers always read the same.
@@ -103,7 +127,7 @@ all of this is arithmetic in the worker at render time: no model, so no cost, an
 
 ## changing it safely
 
-- **a new metric on the dashboard:** add it to the `metrics` view in the definition (`PUT /api/_tabs/health`), keep `test/fixtures/tabs.json` in step, run `bun test`.
+- **a new metric on the dashboard:** add it to a `metrics` view in the definition (`PUT /api/_tabs/health`); with a `better` it also joins the line once it has over 90 readings, which moves the whole line, keep `test/fixtures/tabs.json` in step, run `bun test`.
 - **a new garmin field:** map it in `daily()` or `summary()` in `src/garmin.ts`, add the field to the definition, and extend the fake in `test/fake-garmin.ts` (real response shapes, made-up numbers).
 - **refetching history** (after adding a field): delete the `garmin_backfill` key from `meta`; the next runs walk back again and merge the new field in.
 

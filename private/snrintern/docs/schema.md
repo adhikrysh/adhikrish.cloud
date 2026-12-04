@@ -22,7 +22,7 @@ only when adhi asks to track something new. adding a tab or a column is one `PUT
 
 - `title`, `aside`, `line`: how a row reads in the list. `snippet`: a text field previewed under it. `sort`: `"id"` (newest first) or a field (largest first). `group`: a date field groups by day, a text or enum field by value.
 - field types: `text`, `int` and `number` (`min`, `max`, `unit`), `date`, `datetime` (`time: true` requires the time), `url`, `enum` (`options`; `colors` gives a value an outlined pill: `"outline"`, `"good"` green, `"bad"` red), `ref` (`to`: a tab; `many: true` for a list), `lifts`.
-- on a field: `required`, `hidden: true` (off the pages, still in the api), `section` (a heading on the row's page). on a tab: `hidden: true` (off home and the nav), `parts` (number fields drawn as one bar), `live` (`"weeks_left"` or `"felt_time_left"`: the description becomes a number worked out from his birthday).
+- on a field: `required`, `hidden: true` (off the pages, still in the api), `section` (a heading on the row's page). on a tab: `hidden: true` (off home and the nav), `list: false` (the page shows its views and no rows until he searches), `parts` (number fields drawn as one bar), `live` (`"weeks_left"` or `"felt_time_left"`: the description becomes a number worked out from his birthday).
 - slugs: lowercase letters, digits, hyphens. fields: snake_case. `id`, `created_at`, `updated_at`, `updated_by` are reserved.
 - never put in a target or threshold nobody gave you. a verdict comes from garmin's own labels, bands and goals, a clinical bound, or the number's own history.
 
@@ -32,12 +32,13 @@ what a tab's page opens on, and what `GET /api/<tab>/_views` returns. `"page": f
 
 | kind | shows | keys |
 |---|---|---|
-| `progress` | each exercise's best set over time | `field` (lifts) |
-| `strip` | a tick per day with a row; how many a week, the gap since the last | `field` (date), `label`, `days` |
+| `year` | a square a day for 53 weeks, greener the more `amount` it had, with a button for each value of `by`; a day opens its rows | `field` (date), `by`, `amount`, `also` |
+| `sports` | each value of `by` done in the last year: its exercises, then its numbers, the latest next to the best. a new sport or exercise appears by itself; a new number is one more entry in `numbers` (`over` divides by another field, `only` keeps it to some sports) | `by`, `time`, `lifts`, `numbers: [{ field, over, label, better, only }]` |
+| `overall` | one line made of every metric on the tab with a `better` (and no `change`) and over 90 readings, against his own baseline; what's going well, what to work on | |
 | `line` | a number over time, zoomable; `tab` reads another tab | `field`, `tab` |
 | `upcoming` | the next rows by a date, overdue in red, a bar for how near; `lead` before the title | `field`, `where`, `limit`, `lead` |
 | `list` | rows matching `where` under a heading | `label`, `where`, `sort`, `aside` |
-| `metrics` | each metric's day, one verdict from the closest source of truth (garmin's `label`, its `scale` bands, its `goal`, a slow `change`, else his own 28-day history), and 14 days of it | `label`, `metrics: [{ field, better, finished, change, stream, limit, per, goal, label, scale, log }]` |
+| `metrics` | each metric's day, one verdict from the closest source of truth (garmin's `label`, its `scale` bands, its `goal`, a slow `change`, else his own 28-day history), and 14 days of it | `label`, `metrics: [{ field, better, finished, change, yours, stream, limit, per, goal, label, scale, log }]`, or `tab` to show that tab's metrics. `yours`: something he does (sleep, steps), so it comes first in what to work on |
 | `load` | 7 days' total against his usual weeks; never a ratio | `field`, `label` |
 | `limit` | the longest session in `days` (30) and the next one's limit, `over` (10) % past it (Frandsen et al., BJSM 2025) | `field`, `where`, `days`, `over`, `label` |
 | `weeks` | per sport: time per week, zones over 28 days | `by`, `fields`, `zones`, `weeks`, `label` |
