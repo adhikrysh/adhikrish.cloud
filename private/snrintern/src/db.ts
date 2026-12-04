@@ -14,6 +14,19 @@ export async function tabs(db: D1Database): Promise<Tab[]> {
   return (await db.prepare("SELECT slug, position, definition FROM tabs ORDER BY position, slug").all<TabRecord>()).results.map(toTab);
 }
 
+/** A tab with what its daily page needs, in one trip: the tab, every row of it when it has the horizons view (none otherwise),
+ * in the order `list` gives, and whatever `also` asks. */
+export async function horizons<T>(db: D1Database, slug: string, also: D1PreparedStatement): Promise<{ tab: Tab | null; rows: Row[]; also: T | undefined }> {
+  const [t, rows, other] = await db.batch<any>([
+    db.prepare("SELECT slug, position, definition FROM tabs WHERE slug = ?").bind(slug),
+    db.prepare(`SELECT rows.id, rows.data, rows.created_at, rows.updated_at, rows.updated_by FROM tabs JOIN rows ON rows.tab = tabs.slug
+      WHERE tabs.slug = ? AND EXISTS (SELECT 1 FROM json_each(tabs.definition, '$.views') WHERE json_extract(value, '$.kind') = 'horizons')
+      ORDER BY json_extract(rows.data, '$.' || json_extract(tabs.definition, '$.sort')) DESC, rows.id DESC`).bind(slug),
+    also,
+  ]);
+  return { tab: t.results[0] ? toTab(t.results[0]) : null, rows: rows.results.map(toRow), also: other.results[0] };
+}
+
 export async function tab(db: D1Database, slug: string): Promise<Tab | null> {
   const r = await db.prepare("SELECT slug, position, definition FROM tabs WHERE slug = ?").bind(slug).first<TabRecord>();
   return r ? toTab(r) : null;

@@ -2,7 +2,7 @@
 // is saved the server's row replaces it; when it fails it is taken off again, so the page never shows something that isn't stored.
 // Saves go one at a time, in order, and send only the fields that changed (an agent may be editing the same task).
 import { useEffect, useSyncExternalStore } from "react";
-import { dateOf, dayMonth, type DayModel, type Task } from "./model.ts";
+import { dateOf, dayMonth, taskOf, type DayModel, type Task } from "./model.ts";
 
 export type Change = { [K in keyof Omit<Task, "id">]?: Task[K] | null }; // null removes the field
 type Edit = (tasks: Task[]) => Task[];
@@ -80,8 +80,8 @@ export class Store {
    * its own. The new one is written first, so a failure halfway can't lose the task. */
   again(id: number, change: Change): number {
     const old = this.find(id)!, stand = this.next--;
-    const { id: _id, result, status: _status, end: _end, ...rest } = old;
-    const fields = fieldsOf({ ...merge({ ...rest, id: 0 }, { status: "open", ...change }) });
+    const { id: _id, result, status: _status, end: _end, ...rest } = taskOf(old);
+    const { id: _none, ...fields } = merge({ ...rest, id: 0 }, { status: "open", ...change });
     const gone: Change = { status: "dropped", result: [result, `moved to ${dayMonth(dateOf(fields))}`].filter(Boolean).join("; ") };
     this.push({
       show: (tasks) => [...tasks.map((t) => (t.id === this.real(id) ? merge(t, gone) : t)), { ...fields, id: stand }],
@@ -111,10 +111,6 @@ export class Store {
     this.draw();
   }
 }
-
-/** Only what the api takes: the row's own bookkeeping (who, when) stays behind. */
-const FIELDS = ["title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "source"] as const;
-const fieldsOf = (t: Task) => Object.fromEntries(FIELDS.filter((f) => t[f] !== undefined).map((f) => [f, t[f]])) as Omit<Task, "id">;
 
 export const read = (doc: Document): DayModel | null => { const el = doc.querySelector("#day-data"); return el && JSON.parse(el.textContent!); };
 

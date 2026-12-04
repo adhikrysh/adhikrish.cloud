@@ -38,14 +38,17 @@ function App({ store }: { store: Store }) {
   const ui = useMemo<Ui>(() => ({ store, date, today, tasks, q, open: show, landing }), [store, date, today, tasks, q, show, landing]);
 
   const over = () => { setDrag(null); setLanding(null); setStretch(null); };
+  // a move still names the zone it came from, so crossing into one is followed too
+  const follow = (e: DragMoveEvent) => { const l = landingAt(e, today), s = stretched(e); setLanding((was) => (same(was, l) ? was : l)); setStretch((was) => (same(was, s) ? was : s)); };
   const drop = (e: DragEndEvent) => {
     over();
     const { kind, task } = held(e), zone = e.over?.data.current as Zone | undefined;
     if (kind === "stretch") return void move(store, task.id, { length: stretched(e)!.length });
     if (!zone) return;
     if (zone.kind === "status") {
-      if (zone.status === (task.status ?? "open")) return;
-      return void move(store, task.id, { status: zone.status, ...(isCarried(task, today) && date === today ? { date, start: null } : {}) });
+      const carried = isCarried(task, today) && date === today;
+      if (zone.status === (task.status ?? "open") && !(carried && zone.status === "open")) return; // an old task let go on to do is planned for today
+      return void move(store, task.id, { status: zone.status, ...(carried ? { date, start: null } : {}) });
     }
     if (zone.kind === "time") { const at = landingAt(e, today); return at ? void move(store, task.id, { date: at.date, start: at.start }) : undefined; }
     move(store, task.id, { date: zone.date, ...(zone.kind === "untimed" ? { start: null } : {}) });
@@ -54,7 +57,7 @@ function App({ store }: { store: Store }) {
   return <UiContext value={ui}>
     {slot && createPortal(<Search slug={model.slug} shown={tasks.filter((x) => dateOf(x) === date || (date === today && isCarried(x, today)))} q={q} set={setQ} />, slot)}
     <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={(e) => { setDrag(held(e)); document.body.classList.add("dragging"); }}
-      onDragMove={(e) => { const l = landingAt(e, today), s = stretched(e); setLanding((was) => (same(was, l) ? was : l)); setStretch((was) => (same(was, s) ? was : s)); }}
+      onDragMove={follow} onDragOver={follow}
       onDragEnd={(e) => { document.body.classList.remove("dragging"); drop(e); }} onDragCancel={() => { document.body.classList.remove("dragging"); over(); }}>
       {model.calendar ? <Full model={model} stretch={stretch} /> : <div className="day2"><Board /><div className="cal2"><Grid days={[date]} stretch={stretch} /></div></div>}
       <DragOverlay dropAnimation={null}>{drag?.kind === "move" ? <div className="ghost" hidden={!!landing}>{drag.task.title}</div> : null}</DragOverlay>

@@ -7,15 +7,17 @@ import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
 import { NOTES } from "./memory.ts";
-import { marked } from "marked";
 import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { GRAPH_CSS, withGraph } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
 import { amount, dayWords, LIFT_CSS, liftPage, matches, metricName, metricPage, renderViews, VIEW_CSS } from "./views.ts";
 
+/** Asks the browser to fetch a page when you point at its link or start to press it, so it's already here when you click. Browsers
+ * that don't know this skip it. Every page is a plain read, and a write from the site drops what was fetched (src/index.ts). */
+const AHEAD = `\n<script type="speculationrules">${JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/api/*" } }] }, eagerness: "moderate" }] })}</script>`;
 /** Every page goes through here: a page with a chart or a graph gets its library and drawing script. */
-const page = (p: Parameters<typeof shell>[0]) => shell({ ...p, body: withGraph(withCharts(p.body)),
+const page = (p: Parameters<typeof shell>[0]) => shell({ ...p, body: withGraph(withCharts(p.body)) + AHEAD,
   css: `${p.css ?? ""}${p.body.includes("data-chart=") ? CHART_CSS : ""}${p.body.includes("data-graph=") ? GRAPH_CSS : ""}` });
 
 const CSS = `
@@ -238,17 +240,20 @@ ${items.join("\n")}
   return page({ design, title: `${String(rows[0].coach)} | senior intern`, nav: top, body, css: CSS + NOTES_CSS });
 }
 
+/** Markdown as html. Loaded when a page needs it: reading the library took half of every fresh start of the worker. */
+const rendered = async (md: string) => (await import("marked")).marked.parse(md, { async: false });
+
 /** What every agent is told, exactly as GET /api/_agents returns it (his AGENTS.md, then how to use senior intern), rendered. */
 export async function agentsPage(design: Design, database: D1Database): Promise<string> {
-  const body = `      <article class="skill">\n${marked.parse(await instructions(database), { async: false })}      </article>`;
+  const body = `      <article class="skill">\n${await rendered(await instructions(database))}      </article>`;
   return page({ design, title: "what the agents are told | senior intern", nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + SKILL_CSS });
 }
 
 /** A coach's skill, the markdown file agents read at /api/_skills/<name>, rendered as a page; back goes to the coach. */
-export function skillPage(design: Design, slug: string): string | null {
+export async function skillPage(design: Design, slug: string): Promise<string | null> {
   const coach = SKILL_COACHES.find((c) => coachSlug(c) === slug);
   if (!coach) return null;
-  const body = `      <article class="skill">\n${marked.parse(SKILLS[SKILL_OF[coach]], { async: false })}      </article>`;
+  const body = `      <article class="skill">\n${await rendered(SKILLS[SKILL_OF[coach]])}      </article>`;
   return page({ design, title: `${coach}'s skill | senior intern`, nav: nav({ href: `/coaches/${slug}`, label: coach }), body, css: CSS + SKILL_CSS });
 }
 const SKILL_CSS = `
@@ -271,8 +276,7 @@ const NOTES_CSS = `
 `;
 
 /** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
-export async function dailyPage(design: Design, database: D1Database, tab: Tab, route: Route, birthday?: string): Promise<string> {
-  const [rows, today] = await Promise.all([db.list(database, tab), todayHere(database)]);
+export function dailyPage(design: Design, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string): string {
   const day = new Date(today).toISOString().slice(0, 10);
   const shown = described(tab, birthday, today);
   const body = `      <h1>${escape(shown.label)}</h1>\n${dailyBody(tab, rows, day, route)}`;

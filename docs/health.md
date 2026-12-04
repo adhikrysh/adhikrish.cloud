@@ -67,7 +67,7 @@ garmin's labels are taken as garmin returns them for each day, never re-derived 
 - **steps and intensity** judge yesterday: today isn't finished, so it's shown as "so far" and never judged.
 - **"today" means today where you are** (garmin's dates are local, so today or yesterday in utc). if the newest synced day is older than that, nothing reads as today, yesterday or "so far": days show their dates, so stale data can't pass for current.
 - **the log** reads each day as its big picture: every metric judged good or bad that day gives its words ("poor sleep", "well recovered"), at most two, bad first, else "an ordinary day".
-- **a row opens the metric's page**: the value and its verdict, then a zoomable chart (lightweight-charts, served by the worker at `/_charts-<version>.js`). metrics with a stream open on `1d` / `3d` of it; `10d` to `all` show one dot per day; your usual shows as dashed lines only where the verdict is your own history. a click on a dot opens that day.
+- **a row opens the metric's page**: the value and its verdict, then a zoomable chart (lightweight-charts, a file beside the worker at `/_charts-<version>.js`). metrics with a stream open on `1d` / `3d` of it; `10d` to `all` show one dot per day; your usual shows as dashed lines only where the verdict is your own history. a click on a dot opens that day.
 
 all of this is arithmetic in the worker at render time: no model, so no cost, and the same numbers always read the same.
 

@@ -1,4 +1,4 @@
-// Charts: TradingView's lightweight-charts (Apache-2.0), served by this worker so pages need nothing from outside.
+// Charts: TradingView's lightweight-charts (Apache-2.0), served as a file beside this worker so pages need nothing from outside.
 // The server writes each chart's days into the page as json (date, value, row id); one small script draws them all.
 //   mini   a glance: the newest day's stream where there is one (heart rate every 2 min), else the last 10 days; no zoom;
 //          a click opens the metric's full page
@@ -7,11 +7,8 @@
 //          value; a click opens that day
 // Colours come from base.css's variables at runtime, so the charts follow the one design.
 import { escape } from "../../../design/html.ts";
-// the browser build (a global LightweightCharts), read by path: the package's exports field only lists its module builds
-import lib from "../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js?raw";
 
-export const CHARTS_PATH = "/_charts-5.2.1.js"; // the version is in the path, so browsers may cache it forever
-export const chartsAsset = () => new Response(lib, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" } });
+export const CHARTS_PATH = "/_charts-5.2.1.js"; // the version is in the path, so browsers may keep it forever (vite.config.ts writes the file)
 
 /** One day: date, value, row id. */
 export type ChartPoint = [date: string, value: number, id: number];

@@ -25,15 +25,31 @@ the field rules agents follow: [`private/snrintern/docs/daily.md`](../private/sn
 three pages sit behind one switch, through the `horizons` view: daily (`/daily`, `/daily/<date>`), weekly (`/daily/week`, `/daily/week/<date>`) and visions (`/daily/visions`).
 
 - **the top line** has the arrows at both ends; between them, centred, where you are, the bottleneck, and on the day a link to the calendar.
-- **daily** is a board (in progress, to do, done, and what was partly done or dropped under a fold) beside the day by the hour. today's board also has what was carried. **the calendar** (`?calendar=week` or `month`) is the same tasks filling the window.
+- **daily** is a board (in progress, to do, done, and what was partly done or dropped under a fold) beside the day by the hour, on a phone too, so a finger can carry a task onto an hour. today's board also has what was carried: what's in progress after today's own, and what's still to do under a fold, "from earlier days", so old tasks never bury the day. a search opens a fold that has a match; dragging an old task onto a column plans it for today. **the calendar** (`?calendar=week` or `month`) is the same tasks filling the window.
 - **weekly** shows the week's goals, the bottleneck first, then what attacks it, each with the days that worked on it. **visions** is the list as written. both are read-only.
 - **meetings** (`source: calendar`) are drawn on the hours, striped, and can't be moved. they're the planner's copies, so they're only as fresh as its last visit (open questions).
 - **weeks have no fixed start.** the week items covering a date set its span, so the planner starts a week whenever it makes sense. with none, a week is monday to sunday.
 - **nothing is computed into storage.** the chain, the backlog, the bottleneck and the week's span are worked out per request from the rows, the same as `_views` elsewhere.
 
+## how the page loads fast
+
+the database answers in about 1 ms, but each trip to it is about 20 ms, and one person's site almost always starts on a fresh copy of the worker. so the time goes to waiting in line, and the fix is less of it.
+
+```text
+before: start ─► fetch the signing keys ─► read the tab ─► read the tasks
+after:  start ─┬► check the signature, keys from the cache ─┬─► the page
+               └► tab, where you are and tasks in one trip ─┘
+```
+
+- **the worker carries only what the worker runs.** the chart and graph libraries and the day page's react are files beside it (`vite.config.ts` writes them, cloudflare serves them from the nearest data center, browsers keep them forever). inside it they were over three quarters of its 1.6 MB, read on every fresh start. they're public code, so they skip the worker's own signature check; access still guards them.
+- **one trip.** a path that could be a daily page reads everything in one batch (`horizons` in `src/db.ts`) while the signature is being checked (`src/index.ts`). nothing is answered from it until the check passes.
+- **the signing keys are kept for a day** in the data center's cache (`src/auth.ts`). a signature by a key it doesn't know fetches them again.
+- **the next page is fetched when you point at its link** (chrome; other browsers skip it). any write from the site makes the browser drop those copies, so a click after an edit never shows the day before it.
+- **not done: drawing the day on the worker**, so it shows before any script runs. react took about 18 ms of cpu for the first drawing on a fresh copy, against the free plan's 10 ms a request, to save about 20 ms in the browser.
+
 ## how a change on the day page is saved
 
-the weekly and visions pages are html from the worker, like the rest of the site. the day page is react (`src/day`), the only page that is, because dragging and saving mean keeping what you see and what's stored in step. `vite.config.ts` bundles it into the worker as one script, served at a path named after its contents.
+the weekly and visions pages are html from the worker, like the rest of the site. the day page is react (`src/day`), the only page that is, because dragging and saving mean keeping what you see and what's stored in step. `vite.config.ts` bundles it into one script, a file named after its contents.
 
 one drag, from the board to two in the afternoon:
 

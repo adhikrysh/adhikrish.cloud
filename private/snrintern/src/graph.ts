@@ -1,4 +1,4 @@
-// The graph view's drawing: cytoscape.js with the fcose layout (both MIT), served by this worker like the chart library, so pages
+// The graph view's drawing: cytoscape.js with the fcose layout (both MIT), served as a file like the chart library, so pages
 // need nothing from outside. The server writes the graph (src/refs.ts) into the page as json; this script lays it out and then:
 //   box      as tall as the drawing needs, up to 600px (75% of the screen)
 //   layout   fcose, which packs many small parts (a person and their company) into one tight round cluster, and spaces nodes
@@ -11,16 +11,9 @@
 // Each tab gets a shape (people circles, companies squares, events diamonds). Colours come from base.css's variables at
 // runtime, on the page's own black, so the graph follows the one design.
 import { escape } from "../../../design/html.ts";
-import cytoscape from "../node_modules/cytoscape/dist/cytoscape.min.js?raw";
-import layoutBase from "../node_modules/layout-base/layout-base.js?raw";
-import coseBase from "../node_modules/cose-base/cose-base.js?raw";
-import fcose from "../node_modules/cytoscape-fcose/cytoscape-fcose.js?raw";
 import type { Graph } from "./refs.ts";
 
-// fcose needs cose-base, which needs layout-base: their browser builds, in that order, as one file
-const lib = [cytoscape, layoutBase, coseBase, fcose].join(";\n");
-export const GRAPH_PATH = "/_graph-3.35.0-fcose-2.2.0.js"; // the versions are in the path, so browsers may cache it forever
-export const graphAsset = () => new Response(lib, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" } });
+export const GRAPH_PATH = "/_graph-3.35.0-fcose-2.2.0.js"; // the versions are in the path, so browsers may keep it forever (vite.config.ts writes the file)
 
 export const SHAPES = ["ellipse", "round-rectangle", "diamond", "triangle", "hexagon"];
 const GLYPHS = ["●", "■", "◆", "▲", "⬢"];

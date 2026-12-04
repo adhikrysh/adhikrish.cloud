@@ -83,7 +83,7 @@ each case below follows from the rules above. try to answer each one before read
 
 when access lets a request through, it adds a header, `Cf-Access-Jwt-Assertion`. its value is a jwt (json web token): a small json document saying who passed (an email for a person, the token's client id for a machine) and which app let them through (the app's **audience tag**, `aud`), signed with a key only cloudflare holds.
 
-an app behind access can verify that signature against cloudflare's public keys (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`). senior intern does this in [`private/snrintern/src/auth.ts`](../private/snrintern/src/auth.ts). two reasons:
+an app behind access can verify that signature against cloudflare's public keys (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`). senior intern does this in [`private/snrintern/src/auth.ts`](../private/snrintern/src/auth.ts), keeping the keys for up to a day, so a key cloudflare withdraws could still be accepted that long. two reasons:
 
 - **access only guards the road through cloudflare.** anything that reaches the app another way, such as a device on the home network hitting a port the server publishes, skips access entirely. a missing or forged pass then gets nothing.
 - **it tells the app who is calling.** senior intern records the caller on every change it logs.

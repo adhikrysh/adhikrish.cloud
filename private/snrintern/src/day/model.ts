@@ -6,6 +6,9 @@ export type Task = {
   id: number; title: string; level: string; start?: string; end?: string; block?: string; status?: string; serves?: string;
   description?: string; done_when?: string; links?: string; why?: string; result?: string; source?: string;
 };
+const FIELDS = ["id", "title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "result", "source"] as const satisfies (keyof Task)[];
+/** Only the fields above: the row's own bookkeeping (who, when) stays behind. */
+export const taskOf = (t: Task) => Object.fromEntries(FIELDS.filter((f) => t[f] !== undefined).map((f) => [f, t[f]])) as Task;
 /** What a task can feed: a week item's title, the vision it reaches, and whether it belongs to the week being looked at. */
 export type Goal = { title: string; vision?: string; now: boolean };
 /** The page's data: a date, today's date, every item of the weeks its month touches and whatever was carried, and the goals

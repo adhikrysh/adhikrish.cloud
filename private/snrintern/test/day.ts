@@ -60,12 +60,13 @@ async function open(browser: import("playwright").Browser, context: object) {
   const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + 8, from.y + 8); await page.mouse.move(to.x, to.y, { steps: 12 }); await page.waitForTimeout(80); await page.mouse.up(); };
 
   // today's plan is there: each status in its column, what was carried saying from when, a meeting on the hours but not the board
-  assert.match(await column(page, "to do").innerText(), /renew passport[\s\S]*from /i);
+  assert.doesNotMatch(await column(page, "to do").innerText(), /renew passport/); // carried, so it's folded under today's
+  assert.equal(await card(page, "renew passport").isVisible(), false);
   assert.match(await column(page, "done").innerText(), /zone 2 run/);
   assert.equal(await page.locator(".card", { hasText: "standup" }).count(), 0);
   assert.match(await block(page, "standup").innerText(), /09:30 to 10:00/);
-  await page.locator(".rest summary").click();
-  assert.match(await page.locator(".rest").innerText(), /prototype: auth flow/);
+  await page.getByText("partly and dropped").click();
+  await card(page, "prototype: auth flow").waitFor();
   await page.screenshot({ path: join(out, "desktop-day.png"), fullPage: true });
 
   // add one, then drag it from the board onto two in the afternoon, then stretch it by an hour
@@ -82,11 +83,27 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.screenshot({ path: join(out, "desktop-placed.png"), fullPage: true });
 
   // a task still open from a day that's over: working on it plans it again today, and that day keeps its record
+  await page.getByRole("searchbox").fill("renew pass"); // a search opens the fold that has it, and shuts it after
+  await card(page, "renew passport").waitFor();
+  await page.getByRole("searchbox").fill("");
+  await card(page, "renew passport").waitFor({ state: "hidden" });
+  await page.getByText("from earlier days").click();
+  assert.match(await card(page, "renew passport").innerText(), /from /);
+  await page.screenshot({ path: join(out, "desktop-earlier.png"), fullPage: true });
   const [passport] = await named("renew passport"), was = passport.start;
   await drag(await middle(card(page, "renew passport")), await middle(column(page, "in progress")));
   await stored("the old day's record", () => row(passport.id), { status: "dropped", start: was });
   assert.match((await row(passport.id)).result, /^moved to \d+ \w{3}$/);
   await stored("planned again today", async () => (await named("renew passport")).find((r) => r.id !== passport.id)!, { status: "in progress", start: today, why: "expires in march" });
+
+  // an old one let go on to do is planned for today as it is
+  const lamp = await plan({ title: "fix the lamp", start: shift(-3) });
+  await page.reload();
+  await page.getByText("from earlier days").click();
+  await drag(await middle(card(page, "fix the lamp")), await middle(column(page, "to do")));
+  await stored("the lamp's old day", () => row(lamp), { status: "dropped", start: shift(-3) });
+  await stored("the lamp planned for today", async () => (await named("fix the lamp")).find((r) => r.id !== lamp)!, { status: "open", start: today });
+  await column(page, "to do").locator(".card", { hasText: "fix the lamp" }).waitFor();
 
   // opened: tick a line, change the words and what it feeds, push it to tomorrow
   const ticket = await plan({ title: "plan the launch", start: today, description: "two parts.\n[ ] write it\n[ ] send it", serves: "finish chapter 3" });
@@ -186,6 +203,18 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.locator(".col.over").waitFor(); await page.waitForTimeout(80);
   await touch("touchend", goal);
   await stored("held and dragged with a finger", () => row(id), { status: "in progress", start: today, block: "evening" });
+  // the board is beside the day here too, so a finger can carry a card straight onto an hour
+  const [side, day] = [(await page.locator(".side").boundingBox())!, (await page.locator(".cal2").boundingBox())!];
+  assert.ok(side.x + side.width <= day.x && Math.abs(side.y - day.y) < 2, "the board isn't beside the day on a phone");
+  const again = await middle(card(page, "stretch the hips")), hold = { x: again.x, y: again.box.y + 6 }, nine = await hourAt(page, today, 9 * 60);
+  await touch("touchstart", hold); await page.waitForTimeout(300); await touch("touchmove", { x: hold.x, y: hold.y + 10 });
+  await page.locator(".lifted").first().waitFor();
+  for (const part of [0.5, 1]) await touch("touchmove", { x: hold.x + (nine.x - hold.x) * part, y: hold.y + (nine.y + 6 - hold.y) * part });
+  await page.locator(".landing").waitFor(); await page.waitForTimeout(80);
+  await page.screenshot({ path: join(out, "phone-dragging.png") });
+  await touch("touchend", nine);
+  await stored("carried onto 09:00 with a finger", () => row(id), { status: "in progress", start: `${today}T09:00-08:00`, end: `${today}T09:30-08:00`, block: "morning" });
+  await page.screenshot({ path: join(out, "phone-placed.png"), fullPage: true });
   await card(page, "stretch the hips").getByRole("button", { name: /make it done/ }).tap();
   await stored("tapped done", () => row(id), { status: "done" });
   await card(page, "stretch the hips").getByRole("button", { name: "stretch the hips", exact: true }).tap();

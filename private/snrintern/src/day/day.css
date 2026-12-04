@@ -10,8 +10,8 @@
   .feeds { display: block; font-size: var(--fs-micro); line-height: 1.4; color: var(--faint); } .feeds i { font-style: normal; margin: 0 4px; }
   .card, .ev, .wt, .ghost { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
 
-  /* the day is about twice as wide as the board; when they don't both fit, they stack */
-  .day2 { display: flex; flex-wrap: wrap; gap: 28px 22px; align-items: flex-start; } .side { flex: 1 1 180px; min-width: 0; display: grid; gap: 22px; } .cal2 { flex: 2.4 1 320px; min-width: 0; }
+  /* the board is always beside the day, on a phone too, so a task can be dragged straight onto an hour */
+  .day2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); gap: clamp(10px, 3vw, 22px); align-items: start; } .side { min-width: 0; display: grid; gap: 22px; } .cal2 { min-width: 0; }
   .col { display: grid; gap: 6px; border-radius: 10px; } .col h2 { line-height: 1.6; margin-bottom: 2px; } .col.over { background: var(--surface); box-shadow: 0 0 0 6px var(--surface); }
   .card { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 9px; padding: 8px 10px; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); line-height: 1.35; cursor: grab; }
   .late { font-weight: 380; } .card > .dot { top: 3px; } .card .tt { font-size: var(--fs-small); } .cw { font-size: var(--fs-tiny); color: var(--muted); }
@@ -23,7 +23,7 @@
   .calday { position: relative; border-left: 1px solid var(--line); background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--hour)); } .calday.over { background-color: var(--surface); }
   .ev { position: absolute; z-index: 1; margin-left: 3px; border-radius: 7px; padding: 5px 10px; overflow: hidden; font-size: var(--fs-small); line-height: 1.35; } .ev span { display: block; font-size: var(--fs-tiny); white-space: nowrap; opacity: 0.75; } .ev b { font-weight: 380; }
   .ev.short { padding-block: 0; display: flex; gap: 10px; align-items: center; white-space: nowrap; line-height: 1.1; } .ev.short .tt { white-space: nowrap; } .ev .dot { --d: 11px; }
-  .ev.mine:not(.short) { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 0 8px; align-content: start; } .ev.mine:not(.short) .dot { top: 4px; } .ev.mine:not(.short) span { grid-column: 2; }
+  .ev.mine:not(.short) { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 0 8px; align-content: start; } .ev.mine:not(.short) .dot { top: 4px; } .ev.mine:not(.short) span { grid-column: 2; } .ev:not(.short) span { white-space: normal; }
   .ev.mine { background: var(--ghost); color: var(--bright); cursor: grab; } .ev.mine.in-progress { background: var(--text); color: var(--bg); } .ev.mine.in-progress .dot { background: linear-gradient(90deg, var(--bg) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--bg); } .ev.mine.done, .ev.mine.partly { background: var(--raised); color: var(--muted); }
   .ev.theirs { color: var(--text); box-shadow: inset 0 0 0 1px var(--ghost); background: repeating-linear-gradient(135deg, var(--bg) 0 5px, var(--surface) 5px 10px); }
   .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: ns-resize; }

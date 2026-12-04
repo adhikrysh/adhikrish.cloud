@@ -259,10 +259,10 @@ test("the training page is built from the data: a strip of sessions, progress, b
   expect((await call("unknown lift", "/training/lifts/nope", { token })).status).toBe(404);
   expect(lift).toContain('<a class="back" href="/training" aria-label="back to training">←</a>'); // titles never change // a lift goes back to its tab
   writeFileSync(join(artifacts, "page-lift.html"), standalone(lift));
-  // the library is served by the worker itself, cached forever
+  // the library is a file beside the worker, kept forever (the dev server answers every file with no-cache, so the rule is read where it's deployed from)
   const lib = await fetch(`http://localhost:${port}/_charts-5.2.1.js`, { headers: { "cf-access-jwt-assertion": token } });
   expect(lib.status).toBe(200);
-  expect(lib.headers.get("cache-control")).toContain("immutable");
+  expect(readFileSync(join(root, ".cloudflare/static/_headers"), "utf8")).toBe("/_*\n  Cache-Control: public, max-age=31536000, immutable\n");
   expect(await lib.text()).toContain("LightweightCharts");
 });
 
@@ -888,14 +888,13 @@ test("people link to companies, events and each other by name, and their page op
   expect(g.nodes.find((n: any) => n.label === "Example Orbital").data).toEqual({ about: "small satellites" });
   expect(g.nodes.find((n: any) => n.label === "Cy Placeholder")).toBeTruthy(); // nobody linked yet, still a node
 
-  // the page: the graph on top, drawn by the library the worker serves, and the groups under it
+  // the page: the graph on top, drawn by the library beside the worker, and the groups under it
   const page = (await call("people page", "/people", { token })).body as string;
   expect(page).toContain('<section class="view"><div class="graph" data-graph="'); // no heading pill over it
   expect(page).not.toContain('<span class="pill">connections</span>');
   expect(page).toContain('<script src="/_graph-3.35.0-fcose-2.2.0.js"></script>');
   expect(page).toContain("● people</span><span>■ companies</span><span>◆ events");
   const lib = await fetch(`http://localhost:${port}/_graph-3.35.0-fcose-2.2.0.js`, { headers: { "cf-access-jwt-assertion": token } });
-  expect(lib.headers.get("cache-control")).toContain("immutable");
   const text = await lib.text();
   for (const part of ["cytoscape", "layoutBase", "coseBase", "cytoscapeFcose"]) expect(text).toContain(part);
   const list = page.split('<div class="rows">')[1];
@@ -983,6 +982,10 @@ test("daily: the day page carries its plan as data, the week by goal with each t
   // only this site may write as you
   const elsewhere = await call("a write from another site", `/api/daily/${proto.id}`, { method: "PATCH", token, headers: { "content-type": "application/json", origin: "https://evil.example" }, body: '{"status":"done"}' });
   expect(elsewhere).toMatchObject({ status: 403, body: { error: "writes from another site are refused" } });
+  // pages are fetched ahead when you point at their link, and a write from the page drops those copies, so none shows the day before it
+  expect(today).toContain('<script type="speculationrules">{"prefetch"');
+  const saved = await fetch(`http://localhost:${port}/api/daily/${proto.id}`, { method: "PATCH", headers: { "cf-access-jwt-assertion": token, "content-type": "application/json", origin: `http://localhost:${port}` }, body: JSON.stringify({ why: null }) });
+  expect([saved.status, saved.headers.get("clear-site-data")]).toEqual([200, '"prefetchCache"']);
 
   // the week: the same tickets for its goals, the bottleneck beside the dates and first, then what attacks it, then the rest
   const week = (await call("daily week", "/daily/week", { token })).body as string;

@@ -12,16 +12,13 @@
 //   carried    an item still open, or in progress, after its day (or its week's end): shown on today and this week until it's closed
 import { escape } from "../../../design/html.ts";
 import type * as db from "./db.ts";
-import { at, BLOCKS, dateOf, dayMonth, isCarried, isMeeting, isOpen, monday, monthOf, nice, shift, weekday, type DayModel, type Goal, type Task } from "./day/model.ts";
+import { at, BLOCKS, dateOf, dayMonth, isCarried, isMeeting, isOpen, monday, monthOf, nice, shift, taskOf, weekday, type DayModel, type Goal, type Task } from "./day/model.ts";
 import dayCss from "./day/day.css?raw";
 import type { Tab } from "./schema.ts";
-import { code, path } from "virtual:day";
+import { path } from "virtual:day"; // the page's browser code (src/day), a file named after its contents
 
 export const HORIZON_FIELDS = ["level", "start", "end", "block", "status", "serves", "result", "bottleneck", "source"] as const;
 export type Route = { kind: "day"; date?: string; calendar?: "week" | "month"; from?: string } | { kind: "week"; date?: string } | { kind: "visions" }; // no date: today
-/** The day page's browser code (src/day), its path named after its contents, so browsers may keep it forever. */
-export const DAY_PATH = path;
-export const dayAsset = () => new Response(code, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" } });
 
 const span = (a: string, b: string) => `${a.slice(0, 7) === b.slice(0, 7) ? Number(a.slice(8)) : dayMonth(a)} to ${dayMonth(b)}`;
 const anchor = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -119,7 +116,7 @@ function dayModel(c: Ctx, route: Extract<Route, { kind: "day" }>): DayModel {
     const up = chain(c, g), was = goals.get(title(c, g)); // a goal's title can come back in another week
     goals.set(title(c, g), { title: title(c, g), vision: up.filter((x) => x.level === "life").map((x) => title(c, x))[0], now: now.includes(g) || !!was?.now });
   }
-  return { slug: c.tab.slug, date, today: c.today, calendar: route.calendar, from: route.from, tasks, goals: [...goals.values()] };
+  return { slug: c.tab.slug, date, today: c.today, calendar: route.calendar, from: route.from, tasks: tasks.map(taskOf), goals: [...goals.values()] };
 }
 /** the day page: the top line from here, everything under it drawn in the browser from the model (src/day) */
 function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>): string {
@@ -127,7 +124,7 @@ function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>): string {
   const data = JSON.stringify(dayModel(c, route)).replaceAll("<", "\\u003c"); // a "</script>" written in a task can't end this one
   return `${route.calendar ? "" : `<div id="day-search"></div>${header(c, "day", { prev: `${base}/${shift(date, -1)}`, next: `${base}/${shift(date, 1)}`, label: isToday ? "today" : nice(date),
     links: [["calendar", `${base}/${date}?calendar=week&amp;from=${date}`], ...(isToday ? [] : [["today", base] as [string, string]])] },
-    bn ? { row: bn, href: `${weekHref(c, date)}#${anchor(title(c, bn))}` } : undefined)}`}<div id="day"></div><script type="application/json" id="day-data">${data}</script><script src="${DAY_PATH}"></script>`;
+    bn ? { row: bn, href: `${weekHref(c, date)}#${anchor(title(c, bn))}` } : undefined)}`}<div id="day"></div><script type="application/json" id="day-data">${data}</script><script src="${path}"></script>`;
 }
 
 function weekBody(c: Ctx, date: string): string {
