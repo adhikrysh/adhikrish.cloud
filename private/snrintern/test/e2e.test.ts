@@ -1000,7 +1000,7 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   expect((await send(token, "/api/_tabs/scratch2", { label: "x", about: "", live: "years_left", fields: [{ name: "a", type: "text" }] }, "PUT")).body.error).toContain('"live" must be one of weeks_left, felt_time_left');
 });
 
-test("daily: the day page carries its plan as data, the week by goal with each ticket's chain to a vision, visions a list; its agent reads the same numbers", async () => {
+test("daily: the day, four weeks and the visions each carry what they draw as data, with everything it feeds; a new title goes along the links; the agent reads the same numbers", async () => {
   const token = await me(), agent = await instinct();
   const add = async (row: Record<string, unknown>) => {
     const r = await send(agent, "/api/daily", row);
@@ -1031,7 +1031,6 @@ test("daily: the day page carries its plan as data, the week by goal with each t
   // a horizons view needs its fields
   expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck, source");
 
-  const titles = (html: string, sec: string) => [...(html.split(`<span class="pill">${sec}</span></h2>`)[1] ?? "").split('<h2 class="sec">')[0].matchAll(/<a class="t" href="[^"]+">([^<]+)<\/a>/g)].map((m) => m[1]);
   const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="day-data">')[1].split("</script>")[0]);
 
   // today: the switch, then the arrows at both ends with the bottleneck and the calendar between them; the rest is the page's data,
@@ -1039,15 +1038,18 @@ test("daily: the day page carries its plan as data, the week by goal with each t
   const today = (await call("daily today", "/daily", { token })).body as string;
   expect(today).toContain('<a class="on" href="/daily" aria-current="page">daily</a><a class="" href="/daily/week">weekly</a><a class="" href="/daily/visions">visions</a>');
   expect(today).toContain(`<div class="topline"><a class="arrow" href="/daily/${day(-1)}" aria-label="earlier">‹</a><div><b class="here">today</b><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a><p class="acts"><a href="/daily/${day(0)}?calendar=week&amp;from=${day(0)}">calendar</a></p></div><a class="arrow" href="/daily/${day(1)}" aria-label="later">›</a></div>`);
-  expect(model(today)).toMatchObject({ slug: "daily", date: day(0), today: day(0) });
-  expect(model(today).tasks.filter((t: any) => t.start.slice(0, 10) === day(0)).map((t: any) => t.title).sort()).toEqual(["chapter 3, exercises", "groceries", "prototype: auth flow", "standup", "zone 2 run"]);
-  expect(model(today).goals.find((g: any) => g.title === "two 3-hour mornings on the prototype")).toEqual({ title: "two 3-hour mornings on the prototype", vision: "founding a decacorn", now: true }); // through the bottleneck it attacks
+  const of = (m: any, level: string) => m.items.filter((t: any) => t.level === level).map((t: any) => t.title);
+  expect(model(today)).toMatchObject({ slug: "daily", page: "day", date: day(0), today: day(0), now: { start: day(-4), end: day(2) } });
+  expect(model(today).items.filter((t: any) => t.level === "day" && t.start.slice(0, 10) === day(0)).map((t: any) => t.title).sort()).toEqual(["chapter 3, exercises", "groceries", "prototype: auth flow", "standup", "zone 2 run"]);
+  // its week's goals, and the visions they reach: one through the bottleneck it attacks
+  expect(of(model(today), "week")).toEqual(expect.arrayContaining(["no protected deep work time", "two 3-hour mornings on the prototype", "4 zone 2 runs", "finish chapter 3"]));
+  expect(of(model(today), "life").sort()).toEqual(["founding a decacorn", "triathlons"]);
   const script = /<script src="(\/_day-[0-9a-f]{12}\.js)">/.exec(today)![1];
   expect((await call("the page's own code", script, { token })).status).toBe(200);
   // any day: its own address and a way back to today. a day in another month still brings what's carried, for today's board
   const before = (await call("daily earlier day", `/daily/${day(-3)}`, { token })).body as string;
   expect(before).toContain('<a href="/daily">today</a>');
-  expect(model(before).tasks.map((t: any) => t.result)).toContain("slept through it");
+  expect(model(before).items.map((t: any) => t.result)).toContain("slept through it");
   // only this site may write as you
   const elsewhere = await call("a write from another site", `/api/daily/${proto.id}`, { method: "PATCH", token, headers: { "content-type": "application/json", origin: "https://evil.example" }, body: '{"status":"done"}' });
   expect(elsewhere).toMatchObject({ status: 403, body: { error: "writes from another site are refused" } });
@@ -1056,29 +1058,41 @@ test("daily: the day page carries its plan as data, the week by goal with each t
   const saved = await fetch(`http://localhost:${port}/api/daily/${proto.id}`, { method: "PATCH", headers: { "cf-access-jwt-assertion": token, "content-type": "application/json", origin: `http://localhost:${port}` }, body: JSON.stringify({ why: null }) });
   expect([saved.status, saved.headers.get("clear-site-data")]).toEqual([200, '"prefetchCache"']);
 
-  // the week: the same tickets for its goals, the bottleneck beside the dates and first, then what attacks it, then the rest
-  const week = (await call("daily week", "/daily/week", { token })).body as string;
-  expect(week).toContain(`<b class="here">this week: `);
-  expect(week).toContain('<a class="bottleneck" href="#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a>');
-  expect(titles(week, "carried")).toEqual(["learn flip turns"]);
-  expect(titles(week, "goals")).toEqual(["no protected deep work time", "two 3-hour mornings on the prototype", "4 zone 2 runs", "finish chapter 3"]);
-  expect(week.split('id="two-3-hour-mornings-on-the-prototype"')[1].split("</article>")[0]).toContain('<span class="links"><a class="lk vision" href="/daily/visions">founding a decacorn</a></span>');
-  // the word bottleneck once, in the top line: no label on its ticket or on what attacks it
-  expect(week.split(">bottleneck<")).toHaveLength(2);
-  // each goal lists the days that worked on it, the dropped one with its result
-  const runs = week.split('id="4-zone-2-runs"')[1].split("</article>")[0];
-  expect([...runs.matchAll(/<span>zone 2 run<\/span>/g)]).toHaveLength(2);
-  expect(runs).toContain("<small>slept through it</small>");
-  // last week, a step back
+  // four weeks, this one last: each seven days from its own first goal, the empty ones before it counted back from there
+  const week = (await call("daily week", "/daily/week", { token })).body as string, four = model(week);
+  expect(four).toMatchObject({ page: "week", now: { start: day(-4), end: day(2) } });
+  expect(four.weeks).toEqual([-25, -18, -11, -4].map((n) => ({ start: day(n), end: day(n + 6) })));
+  expect(week).toContain(`aria-label="earlier">‹</a>`);
+  expect(of(four, "week")).toContain("learn flip turns");
+  expect(of(four, "day")).not.toContain("standup"); // meetings belong to the day
+  expect(four.items.map((t: any) => t.result)).toEqual(expect.arrayContaining(["pool closed", "slept through it"]));
+  // a step back: last week is last, and there's a way back
   const last = (await call("daily last week", `/daily/week/${day(-5)}`, { token })).body as string;
-  expect(last).toContain('<b class="here">last week: ');
-  expect(last).toContain('<a href="/daily/week">back to this week</a>');
-  expect(titles(last, "goals")).toEqual(["learn flip turns"]);
-  expect(last).toContain("pool closed");
+  expect(model(last).weeks.at(-1)).toEqual({ start: day(-11), end: day(-5) });
+  expect(last).toContain('<a href="/daily/week">this week</a>');
+  // a goal starting right after a short week cuts it there, and a week with nothing planned keeps the weekday of the one before
+  const soon = await add({ title: "taper", level: "week", start: day(1), end: day(4), status: "open" });
+  expect(model((await call("a week started early", "/daily/week", { token })).body).now).toEqual({ start: day(-4), end: day(2) }); // inside this week's span: it's one of this week's goals
+  await send(agent, `/api/daily/${soon.id}`, { start: day(3), end: day(5) }, "PATCH");
+  expect(model((await call("the week after next", `/daily/week/${day(11)}`, { token })).body).weeks.slice(-3)).toEqual([{ start: day(-4), end: day(2) }, { start: day(3), end: day(9) }, { start: day(10), end: day(16) }]);
+  expect((await call("taper removed", `/api/daily/${soon.id}`, { method: "DELETE", token: agent })).status).toBe(200);
 
-  // visions: just the list, in the order written
+  // visions: the years of a life, what's left of it, and the goals that fed each one
   const visions = (await call("daily visions", "/daily/visions", { token })).body as string;
-  expect([...visions.matchAll(/<li id="[^"]+"><a href="\/daily\/\d+">([^<]+)<\/a><\/li>/g)].map((m) => m[1])).toEqual(["ironmans", "triathlons", "founding a decacorn"]);
+  expect(model(visions)).toMatchObject({ page: "visions", born: 1990, last: 2066 });
+  expect(visions).not.toContain("1990-01-01"); // the year is enough
+  expect(visions).toContain(`<p class="left">${weeksLeft()} left, ${feltLeft()}</p>`);
+  expect(of(model(visions), "life").sort()).toEqual(["founding a decacorn", "ironmans", "triathlons"]);
+  expect(of(model(visions), "week")).toEqual(expect.arrayContaining(["learn flip turns", "4 zone 2 runs", "two 3-hour mornings on the prototype"]));
+  expect(of(model(visions), "week")).not.toContain("finish chapter 3"); // fed nothing
+
+  // a goal's title comes back in another week: renaming one takes only what fed that one along
+  const was = await add({ title: "swim twice", level: "week", start: day(-11), end: day(-5), status: "done" }), then = await add({ title: "first swim", level: "day", start: day(-8), serves: "swim twice", status: "done" });
+  const is = await add({ title: "swim twice", level: "week", start: day(-4), end: day(2), status: "done" }), later = await add({ title: "second swim", level: "day", start: day(-1), serves: "swim twice", status: "done" });
+  await send(agent, `/api/daily/${is.id}`, { title: "swim three times" }, "PATCH");
+  const serves = async (id: number) => (await call("what it serves", `/api/daily/${id}`, { token: agent })).body.row.serves;
+  expect([await serves(then.id), await serves(later.id)]).toEqual(["swim twice", "swim three times"]);
+  for (const r of [was, then, is, later]) await call("swims removed", `/api/daily/${r.id}`, { method: "DELETE", token: agent });
 
   // a number is still a row's own page; the agent reads the same as numbers
   expect((await call("daily row", `/daily/${proto.id}`, { token })).body).toContain("a new user signs in and out on staging");
@@ -1091,7 +1105,7 @@ test("daily: the day page carries its plan as data, the week by goal with each t
   writeFileSync(join(artifacts, "page-daily-visions.html"), visions);
 });
 
-test("the daily page is yours to change, on a desktop and an iphone: add, drag, stretch, edit, a failed save, the planner at the same time", async () => {
+test("the daily, weekly and visions pages are yours to change, on a desktop and an iphone: add, drag, stretch, edit, a failed save, the planner at the same time", async () => {
   const run = Bun.spawn(["node", join(import.meta.dir, "day.ts"), `http://localhost:${port}`, await me(), await instinct(), day(0), artifacts], { stdout: "pipe", stderr: "pipe" });
   const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
   if (code !== 0) throw new Error(err);

@@ -288,7 +288,7 @@ const NOTES_CSS = `
 export function dailyPage(design: Design, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string): string {
   const day = new Date(today).toISOString().slice(0, 10);
   const shown = described(tab, birthday, today);
-  const body = `      <h1>${escape(shown.label)}</h1>\n${dailyBody(tab, rows, day, route)}`;
+  const body = `      <h1>${escape(shown.label)}</h1>\n${dailyBody(tab, rows, day, route, birthday)}`;
   return page({ design, title: `${shown.label} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + DAILY_CSS });
 }
 

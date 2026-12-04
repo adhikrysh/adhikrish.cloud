@@ -52,7 +52,7 @@ export function Grid({ days, stretch }: { days: string[]; stretch: Stretch }) {
 }
 
 /* ---------- the calendar on its own ---------- */
-function Line({ t, timed }: { t: Task; timed: boolean }) {
+export function Line({ t, timed }: { t: Task; timed: boolean }) {
   const { props, more } = usePick(t, "cell"), at = timed ? clockOf(t.start) : "";
   return <div className={`wt ${statusClass(t)}${more}`} {...props}><Dot t={t} /><Title t={t}>{at && <time>{at} </time>}</Title></div>;
 }

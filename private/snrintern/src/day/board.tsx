@@ -2,7 +2,7 @@
 // what's in progress after today's, and what's still to do under a fold of its own, so old tasks never bury the day.
 import { useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
-import { Dot, matches, statusClass, statusOf, Title, usePick, useUi } from "./bits.tsx";
+import { Add, Dot, matches, statusClass, statusOf, Title, usePick, useUi } from "./bits.tsx";
 import { BLOCKS, clockOf, dateOf, isCarried, isMeeting, weekday, type Task } from "./model.ts";
 import { startOf } from "./time.ts";
 
@@ -15,21 +15,16 @@ function Card({ t }: { t: Task }) {
   const { props, more } = usePick(t, "card");
   return <div className={`card ${statusClass(t)}${more}`} {...props}><Dot t={t} /><CardBody t={t} /></div>;
 }
-function Add() {
-  const { store, date } = useUi(), [title, set] = useState("");
-  return <form className="add" onSubmit={(e) => { e.preventDefault(); if (title.trim()) store.add({ title: title.trim(), level: "day", start: date, status: "open" }); set(""); }}>
-    <input value={title} onChange={(e) => set(e.target.value)} placeholder="add a task" aria-label="add a task" autoComplete="off" enterKeyHint="done" /></form>;
-}
-const blockFrom = (t: Task) => startOf(t) ?? BLOCKS.find(([n]) => n === t.block)?.[1] ?? 1440;
+export const blockFrom = (t: Task) => startOf(t) ?? BLOCKS.find(([n]) => n === t.block)?.[1] ?? 1440;
 /** The day's own first, then what was carried, latest day first. */
 const order = (a: Task, b: Task) => dateOf(b).localeCompare(dateOf(a)) || blockFrom(a) - blockFrom(b) || Math.abs(a.id) - Math.abs(b.id);
 
 function Column({ status, label, tasks }: { status: string; label: string; tasks: Task[] }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `status:${status}`, data: { kind: "status", status } });
+  const { store, date } = useUi(), { setNodeRef, isOver } = useDroppable({ id: `status:${status}`, data: { kind: "status", status } });
   return <section ref={setNodeRef} className={`col${isOver ? " over" : ""}`} aria-label={label}>
     <h2><span className="pill">{label}</span></h2>
     {tasks.length ? tasks.map((t) => <Card key={t.id} t={t} />) : <p className="none">nothing</p>}
-    {status === "open" && <Add />}
+    {status === "open" && <Add what="add a task" add={(title) => store.add({ title, level: "day", start: date, status: "open" })} />}
   </section>;
 }
 /** Tasks out of the way until you want them. A search opens it when what you're looking for is inside. */

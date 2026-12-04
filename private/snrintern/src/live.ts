@@ -25,6 +25,9 @@ export function liveLabel(live: Live, birthday: string, today: number): string {
   return `${(left * 100).toFixed(2)}% of perceptive time`;
 }
 
+/** The first and last calendar year of a life: what the visions page counts in. */
+export const lifeYears = (birthday: string) => ({ born: Number(birthday.slice(0, 4)), last: new Date(Date.parse(`${birthday}T00:00:00Z`) + LIFE * DAY).getUTCFullYear() });
+
 /** The tab as people and agents see it: its live description in place of its written one, when it has one and the birthday is set. */
 export const described = (tab: Tab, birthday: string | undefined, today: number): Tab =>
   tab.live && birthday && /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? { ...tab, about: liveLabel(tab.live, birthday, today) } : tab;

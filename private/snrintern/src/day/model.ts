@@ -1,19 +1,23 @@
-// What the daily page is made of, shared by the worker that sends it (src/daily.ts) and the browser that edits it (this folder).
+// What the daily, weekly and visions pages are made of, shared by the worker that sends them (src/daily.ts) and the browser that
+// edits them (this folder).
 // Plain functions and types only: both sides import this.
 
 /** One item of the daily tab, as the api stores it: what the page reads and writes. */
 export type Task = {
   id: number; title: string; level: string; start?: string; end?: string; block?: string; status?: string; serves?: string;
-  description?: string; done_when?: string; links?: string; why?: string; result?: string; source?: string;
+  description?: string; done_when?: string; links?: string; why?: string; result?: string; bottleneck?: string; source?: string;
 };
-const FIELDS = ["id", "title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "result", "source"] as const satisfies (keyof Task)[];
+const FIELDS = ["id", "title", "level", "start", "end", "block", "status", "serves", "description", "done_when", "links", "why", "result", "bottleneck", "source"] as const satisfies (keyof Task)[];
 /** Only the fields above: the row's own bookkeeping (who, when) stays behind. */
 export const taskOf = (t: Task) => Object.fromEntries(FIELDS.filter((f) => t[f] !== undefined).map((f) => [f, t[f]])) as Task;
-/** What a task can feed: a week item's title, the vision it reaches, and whether it belongs to the week being looked at. */
-export type Goal = { title: string; vision?: string; now: boolean };
-/** The page's data: a date, today's date, every item of the weeks its month touches and whatever was carried, and the goals
- * they can feed. `calendar` is the full calendar, with `from` the day it was opened on. */
-export type DayModel = { slug: string; date: string; today: string; calendar?: "week" | "month"; from?: string; tasks: Task[]; goals: Goal[] };
+export type Week = { start: string; end: string };
+/** A page's data: which page, its date, today's date, and the items it draws at every level, with whatever those feed. `weeks` is
+ * what it shows (the day's own week, or four of them), `now` the week today is in. `calendar` is the full calendar, with `from`
+ * the day it was opened on. `born` and `last` are the first and last year of a life. */
+export type DayModel = {
+  slug: string; page: "day" | "week" | "visions"; date: string; today: string; now: Week; weeks: Week[]; items: Task[];
+  calendar?: "week" | "month"; from?: string; born?: number; last?: number;
+};
 
 export const BLOCKS: [name: string, from: number, to: number][] = [["morning", 0, 720], ["afternoon", 720, 1020], ["evening", 1020, 1260], ["night", 1260, 1440]];
 export const DAY = 86_400_000;
@@ -42,3 +46,41 @@ export const isMeeting = (t: Dated) => t.source === "calendar";
 export const isOpen = (t: Dated) => !t.status || t.status === "open" || t.status === "in progress";
 /** Still open after its day: today's page brings it along. */
 export const isCarried = (t: Dated, today: string) => !isMeeting(t) && isOpen(t) && dateOf(t) !== "" && dateOf(t) < today;
+export const inWeek = (t: Dated, w: Week) => dateOf(t) >= w.start && dateOf(t) <= w.end;
+/** A goal's last day, as written, or a week from its first. */
+export const weekEnd = (t: Dated) => String(t.end ?? "").slice(0, 10) || shift(dateOf(t), 6);
+/** A goal still open after its week: this week's page brings it along. */
+export const isLate = (t: Dated, now: Week) => isOpen(t) && dateOf(t) !== "" && weekEnd(t) < now.start;
+/** What a link to a goal ends in. */
+export const anchor = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/* ---------- what feeds what: `serves` names a title, one level up ---------- */
+type Named = Dated & { id: number; title?: unknown; level?: unknown; serves?: unknown };
+/** The goals and visions by title, so a whole page of links is looked up without searching. */
+export type Titles<T extends Named = Task> = Map<string, T[]>;
+export function titlesOf<T extends Named>(items: T[]): Titles<T> {
+  const out: Titles<T> = new Map();
+  for (const x of items) if (x.level !== "day") out.set(String(x.title), [...(out.get(String(x.title)) ?? []), x]);
+  return out;
+}
+/** What an item feeds. A goal's title can come back in a later week, so it is the latest one that had started by then. */
+export function feeds<T extends Named>(t: T, titles: Titles<T>): T | undefined {
+  const named = (titles.get(String(t.serves ?? "")) ?? []).filter((x) => x.id !== t.id);
+  return named.filter((x) => dateOf(x) <= dateOf(t)).sort((a, b) => dateOf(b).localeCompare(dateOf(a)))[0] ?? named[0];
+}
+/** Everything it feeds, one level up at a time, down to a vision. */
+export function chain<T extends Named>(t: T, titles: Titles<T>): T[] {
+  const out: T[] = [];
+  for (let up = feeds(t, titles); up && !out.includes(up) && out.length < 4; up = feeds(up, titles)) out.push(up);
+  return out;
+}
+export const visionOf = <T extends Named>(t: T, titles: Titles<T>) => chain(t, titles).find((x) => x.level === "life");
+/** The items that feed a goal or a vision: a new title for it is a new `serves` for each of them. */
+export const fedBy = <T extends Named>(t: T, items: T[]) => { const titles = titlesOf(items); return items.filter((x) => x.serves === t.title && feeds(x, titles)?.id === t.id); };
+/** The goals that ended up feeding a vision, latest week first. */
+export const latelyFed = <T extends Named>(vision: T, items: T[], titles: Titles<T>) =>
+  items.filter((x) => x.level === "week" && visionOf(x, titles)?.id === vision.id).sort((a, b) => dateOf(b).localeCompare(dateOf(a)) || a.id - b.id).slice(0, 6);
+
+/** A vision's years, first and last: whole calendar years, so what is stored never says when a birthday is. */
+export const yearsOf = (v: Dated) => (dateOf(v) ? { from: Number(dateOf(v).slice(0, 4)), to: Math.max(Number(dateOf(v).slice(0, 4)), Number(String(v.end ?? "").slice(0, 4)) || 0) } : null);
+export const spanOf = (from: number, to: number) => ({ start: `${from}-01-01`, end: `${to}-12-31` });

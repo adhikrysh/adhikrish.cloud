@@ -2,21 +2,21 @@
 
 how does senior intern hold adhi's life goals, weeks and days, and who does the planning?
 
-**the short answer.** one tab, `daily`, holds every plan as the same item at three levels: `life`, `week`, `day`. each item names the one it serves, one level up. senior intern stores and shows them, and adhi edits his days on the page; it never plans. the planning is a skill any agent follows, [`private/snrintern/skills/daily-planner.md`](../private/snrintern/skills/daily-planner.md), the same split as the [fitness coach](fitness-coach.md).
+**the short answer.** one tab, `daily`, holds every plan as the same item at three levels: `life`, `week`, `day`. each item names the one it serves, one level up. senior intern stores and shows them, and adhi edits all three on the page; it never plans. the planning is a skill any agent follows, [`private/snrintern/skills/daily-planner.md`](../private/snrintern/skills/daily-planner.md), the same split as the [fitness coach](fitness-coach.md).
 
 ## one item, three levels
 
 a life goal, a week's target and a block on tuesday differ in how long they span, not in what they are. so they share one shape (title, start, end, block, status, what it serves, description, done when, links, why, result), and a `level` says where each sits. one backlog rule then covers every level: an item still `open` or `in progress` after its end is carried.
 
 ```text
-level: life    the goal                      no dates
+level: life    the goal                      whole years, or none yet
    ▲ serves
 level: week    the bottleneck, or what       the week's span
    ▲ serves    attacks it
 level: day     a block                       a start and end time
 ```
 
-`serves` is plain text naming a title, not a `ref`: titles repeat at the day level, and the planner decides what serves what. a link the system enforced would be one more thing to keep true. the honest case, an item that serves nothing, is just an empty field.
+`serves` is plain text naming a title, not a `ref`: titles repeat at the day level, and the planner decides what serves what. a link the system enforced would be one more thing to keep true. the honest case, an item that serves nothing, is just an empty field. two rules keep titles good enough: a name that came back in a later week means the latest one that had started by then (`feeds` in `src/day/model.ts`), and renaming a goal or vision rewrites `serves` on what fed that one (`renamedGoal` in `src/daily.ts`), whoever renames it.
 
 the field rules agents follow: [`private/snrintern/docs/daily.md`](../private/snrintern/docs/daily.md).
 
@@ -26,9 +26,10 @@ three pages sit behind one switch, through the `horizons` view: daily (`/daily`,
 
 - **the top line** has the arrows at both ends; between them, centred, where you are, the bottleneck, and on the day a link to the calendar.
 - **daily** is a board (in progress, to do, done, and what was partly done or dropped under a fold) beside the day by the hour, on a phone too, so a finger can carry a task onto an hour. today's board also has what was carried: what's in progress after today's own, and what's still to do under a fold, "from earlier days", so old tasks never bury the day. a search opens a fold that has a match; dragging an old task onto a column plans it for today. **the calendar** (`?calendar=week` or `month`) is the same tasks filling the window.
-- **weekly** shows the week's goals, the bottleneck first, then what attacks it, each with the days that worked on it. **visions** is the list as written. both are read-only.
+- **weekly** is four weeks, this one last. each has its days across and a line per goal (the bottleneck, what attacks it, the rest, then what was carried), with that goal's tasks under the days they're on. a task let go on another day moves there, and on another goal's line it feeds that goal. a goal opens to change its status, words, what it feeds, and whether it's the bottleneck; one left open from an earlier week can be taken into this one, which works like moving a task out of a day that's over.
+- **visions** is a life by decade, a column per year, labelled with the age he turns that year. a vision waits under "no time yet" until it's dragged onto a year; then it's a bar over its years. opened, it shows the goals that fed it lately. the years end at 28,000 days, the same life `src/live.ts` counts down.
 - **meetings** (`source: calendar`) are drawn on the hours, striped, and can't be moved. they're the planner's copies, so they're only as fresh as its last visit (open questions).
-- **weeks have no fixed start.** the week items covering a date set its span, so the planner starts a week whenever it makes sense. with none, a week is monday to sunday.
+- **weeks have no fixed start.** a week starts with its first goal and runs seven days, or until the next one starts. where nothing is planned they keep the weekday of the week before, so four weeks always line up without overlapping (`weekAround` in `src/daily.ts`). before there are any goals, a week is monday to sunday.
 - **nothing is computed into storage.** the chain, the backlog, the bottleneck and the week's span are worked out per request from the rows, the same as `_views` elsewhere.
 
 ## how the page loads fast
@@ -47,14 +48,14 @@ after:  start ─┬► check the signature, keys from the cache ─┬─► th
 - **the next page is fetched when you point at its link** (chrome; other browsers skip it). any write from the site makes the browser drop those copies, so a click after an edit never shows the day before it.
 - **not done: drawing the day on the worker**, so it shows before any script runs. react took about 18 ms of cpu for the first drawing on a fresh copy, against the free plan's 10 ms a request, to save about 20 ms in the browser.
 
-## how a change on the day page is saved
+## how a change on these pages is saved
 
-the weekly and visions pages are html from the worker, like the rest of the site. the day page is react (`src/day`), the only page that is, because dragging and saving mean keeping what you see and what's stored in step. `vite.config.ts` bundles it into one script, a file named after its contents.
+the three pages are react (`src/day`), the only ones on the site that are, because dragging and saving mean keeping what you see and what's stored in step. `vite.config.ts` bundles it into one script, a file named after its contents.
 
 one drag, from the board to two in the afternoon:
 
 ```text
-the worker sends the page with its tasks as json (dayModel, src/daily.ts)
+the worker sends the page with its items as json (model, src/daily.ts)
    │
    ▼
 you let go over 14:00      src/day/main.tsx works out the time
@@ -74,6 +75,7 @@ PATCH /api/daily/<id>, only the fields that changed
 - **wrong:** saving a task sends the whole task. **why it fails:** the planner may have changed another field since the page loaded, and the old value would overwrite it. **instead:** a save sends only its own fields, and the database merges them into the row as it is then (`update` in `src/db.ts`), in one statement. two writers on different fields both keep theirs; on the same field, the later one wins.
 - **wrong:** moving a task always edits it. **why it fails:** tuesday's record would lose a task that tuesday planned and missed. **instead:** once a day is over, moving its task writes a new one first, then marks the old one dropped with where it went.
 - **who may write.** you're signed in by a cookie, so a page on another site could try to write as you. a browser names the site a write came from, and the worker refuses any but its own (`src/index.ts`). agents aren't browsers and send no such name.
+- **wrong:** storing a vision as "from 40 to 45", or from one birthday to another. **why it fails:** either one gives away a birthday, which is never kept in the database. **instead:** whole calendar years. the worker turns them into ages when it draws the page, from the secret, and sends the browser only the birth year.
 - **staying fresh.** the page reads itself again when you come back to it and every minute while it's in view, never in the middle of a save.
 
 ## the planner's logic

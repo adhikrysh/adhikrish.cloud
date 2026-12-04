@@ -6,8 +6,8 @@ import { dateOf, isOpen, type Task } from "./model.ts";
 import type { Change, Store } from "./store.ts";
 import { lengthOf, placed, startOf } from "./time.ts";
 
-/** Where it goes: a status, a day, a time in minutes (null: no time) and a length. What's left out stays as it is. */
-export type Move = { status?: string; date?: string; start?: number | null; length?: number };
+/** Where it goes: a status, a day, a time in minutes (null: no time) a length, and what it feeds (null: nothing). What's left out stays as it is. */
+export type Move = { status?: string; date?: string; start?: number | null; length?: number; serves?: string | null };
 
 export const canLeave = (t: Task, today: string) => dateOf(t) >= today || isOpen(t);
 
@@ -19,7 +19,15 @@ export function move(store: Store, id: number, m: Move): number {
   const change: Change = {};
   if (m.status && m.status !== (t.status ?? "open")) change.status = m.status;
   if (date !== was || start !== had || (m.length !== undefined && (m.length !== lengthOf(t) || !t.end))) Object.assign(change, start === null ? { start: date, end: null } : placed(date, start, length));
+  if (m.serves !== undefined && m.serves !== (t.serves ?? null)) change.serves = m.serves;
   if (!Object.keys(change).length) return id;
   if (was >= today || date === was) { store.edit(id, change); return id; }
   return canLeave(t, today) ? store.again(id, change) : id;
+}
+/** A goal whose week is over, taken into this one: that week keeps it, dropped, saying where it went. */
+export const takeAlong = (store: Store, id: number) => store.again(id, store.state.model.now);
+/** The one limit of its week: marking a goal unmarks whichever was. */
+export function limit(store: Store, goal: Task, goals: Task[], on: boolean) {
+  for (const g of goals) if (g.id !== goal.id && g.bottleneck === "yes") store.edit(g.id, { bottleneck: null });
+  store.edit(goal.id, { bottleneck: on ? "yes" : null });
 }

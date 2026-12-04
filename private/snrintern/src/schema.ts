@@ -50,7 +50,7 @@ type ViewKind =
   | { kind: "weeks"; by: string; fields: string[]; zones?: string[]; weeks?: number; label?: string } // per value of `by` (a sport), `fields` summed over 7-day weeks; `zones` as shares of the last 28 days
   | { kind: "records"; records: Record_[]; days?: number; label?: string } // each record's best ever and its best in the last `days` (90)
   | { kind: "graph"; label?: string } // the rows as nodes and their ref fields as edges, with the tabs those refs reach (people, companies, events)
-  | { kind: "horizons" } // the tab becomes three pages, day, week and visions, each a ladder of items under what they serve (src/daily.ts); needs its fields
+  | { kind: "horizons" } // the tab becomes three pages, day, week and visions, over items that name what they serve (src/daily.ts); needs its fields
   | { kind: "cards"; field: string; show: string[]; sub?: string; foot?: string; icon?: string; label?: string }; // a card per row whose enum `field` is one of `show`, in that order, the first outlined; `sub` under the title, `foot` bottom left, the enum `icon` as a picture bottom right
 /** One record: the largest (or smallest, `best: "min"`, for times) value of `field`, among rows matching `where`. */
 export type Record_ = { label: string; field: string; best: "max" | "min"; where?: Record<string, string> };

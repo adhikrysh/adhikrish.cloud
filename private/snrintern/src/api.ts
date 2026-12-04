@@ -22,6 +22,7 @@ const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs
 // a test fails if a skill is missing from that list
 const markdown = (text: string) => new Response(text, { headers: { "content-type": "text/markdown; charset=utf-8" } });
 import { claim, TRAINING } from "./activities.ts";
+import { renamedGoal } from "./daily.ts";
 import { SKILLS } from "./skills.ts";
 import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
@@ -190,6 +191,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
     const row = await db.update(database, tab.slug, id, change, who);
     if (!row) return fail(404, "no such row"); // deleted since it was read
     if (before[tab.title] !== undefined && row[tab.title] !== undefined) await renamed(database, tab, String(before[tab.title]), String(row[tab.title]), who);
+    await renamedGoal(database, tab, before, row, who);
     return json({ row, ...(used ? { memory: report(used) } : {}) });
   }
   if (request.method === "DELETE") {
