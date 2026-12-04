@@ -34,11 +34,11 @@ what a tab's page opens on, and what `GET /api/<tab>/_views` returns. `"page": f
 |---|---|---|
 | `year` | a square a day for 53 weeks, greener the more `amount` it had, with a button for each value of `by`; a day opens its rows | `field` (date), `by`, `amount`, `also` |
 | `sports` | each value of `by` done in the last year: its exercises, then its numbers, the latest next to the best. a new sport or exercise appears by itself; a new number is one more entry in `numbers` (`over` divides by another field, `only` keeps it to some sports) | `by`, `time`, `lifts`, `numbers: [{ field, over, label, better, only }]` |
-| `overall` | how much of what he needs he got: one line, the average share of every metric on the tab with a `goal`, over 7 days; what's going well and what to work on, by each metric's `goal`, `label`, `scale` or `limit` | |
+| `overall` | health as one score out of 100 over 90 days, and the points each of its six numbers has. the tab needs garmin's `vo2max`, `bedtime`, `wake_time`, `intensity_min`, `steps`, `sleep_min` and `resting_hr` | |
 | `line` | a number over time, zoomable; `tab` reads another tab | `field`, `tab` |
 | `upcoming` | the next rows by a date, overdue in red, a bar for how near; `lead` before the title | `field`, `where`, `limit`, `lead` |
 | `list` | rows matching `where` under a heading | `label`, `where`, `sort`, `aside` |
-| `metrics` | each metric's day, one verdict from the closest source of truth (garmin's `label`, its `scale` bands, its `goal`, a slow `change`, else his own 28-day history), and 14 days of it | `label`, `metrics: [{ field, better, finished, change, stream, limit, per, goal, label, scale, log }]`, or `tab` to show that tab's metrics. a `goal` is a field holding that day's goal or need, and puts the metric in the tab's `overall` line |
+| `metrics` | each metric's day, one verdict from the closest source of truth (garmin's `label`, its `scale` bands, its `goal`, a slow `change`, else his own 28-day history), and 14 days of it | `label`, `metrics: [{ field, better, finished, change, stream, limit, per, goal, label, scale, log }]`, or `tab` to show that tab's metrics. a `goal` is a field holding that day's goal or need |
 | `load` | 7 days' total against his usual weeks; never a ratio | `field`, `label` |
 | `limit` | the longest session in `days` (30) and the next one's limit, `over` (10) % past it (Frandsen et al., BJSM 2025) | `field`, `where`, `days`, `over`, `label` |
 | `weeks` | per sport: time per week, zones over 28 days | `by`, `fields`, `zones`, `weeks`, `label` |

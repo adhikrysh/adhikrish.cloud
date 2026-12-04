@@ -1,5 +1,6 @@
 import { HORIZON_FIELDS } from "./daily.ts";
 import { LIVE, type Live } from "./live.ts";
+import { FIELDS as OVERALL_FIELDS } from "./overall.ts";
 
 // The schema is data. A tab definition says what fields a tab's rows may hold and how its list reads.
 // Definitions live in d1 (`tabs`) and change through PUT /api/_tabs/<slug>; this file only checks them.
@@ -44,7 +45,7 @@ type ViewKind =
   | { kind: "list"; label: string; where: Record<string, string>; sort?: string; aside?: string } // the rows matching `where`, by `sort` or in the tab's order
   | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how many came true next to how sure you said you were; on the page once `min` (10) are settled
   | { kind: "metrics"; label: string; metrics?: Metric[]; tab?: string } // each number's last 7 days against its usual, its best, 90 days of it; with `tab`, that tab's own metrics instead (weight, from body)
-  | { kind: "overall" } // one line for every metric on the tab with a `goal`: how much of what you need you got; what's going well and what to work on, by the same standards (src/overall.ts)
+  | { kind: "overall" } // health as one score out of 100, from six of garmin's numbers over 90 days, and where the missing points are (src/overall.ts)
   // sessions (training). every window ends today where you are and counts whole local days.
   | { kind: "load"; field: string; label?: string } // the last 7 days' total next to the 28 days' weekly average; "higher" or "lower than usual" against your own past weeks
   | { kind: "limit"; field: string; where?: Record<string, string>; days?: number; over?: number; label?: string } // the longest in `days` (30) and the next one's limit, `over` (10) % past it; sessions that went past it
@@ -66,8 +67,7 @@ export type SportNumber = { field: string; over?: string; label?: string; better
  * of trust (the closer to garmin, the better):
  *   label   garmin's own word for the day, from a text field (sleep score's "poor"); `good` / `bad` list which words colour
  *   scale   garmin's published bands for the number (body battery: 25 / 50 / 75), each with its word and an optional tone
- *   goal    a field holding garmin's goal or need for the day (steps, sleep), or for the week with `per: "week"` (intensity minutes);
- *           it also puts the number in the tab's overall line
+ *   goal    a field holding garmin's goal or need for the day (steps, sleep), or for the week with `per: "week"` (intensity minutes)
  *   change  a slow number (vo2max, weight): how it moved over the months
  *   else    your own history: higher or lower than 80% of the 28 days before (10th / 90th percentile), coloured by `better`;
  *           `limit`: a clinical bound above which a day is always bad (resting hr over 100)
@@ -260,7 +260,11 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
           if (n.over !== undefined && n.label === undefined) return `${where}: a number with "over" needs a "label", like "pace"`;
         }
         break;
-      case "overall": break;
+      case "overall": {
+        const missing = OVERALL_FIELDS.filter((name) => !types.has(name));
+        if (missing.length) return `${where}: the score is made from garmin's numbers, and this tab has no ${missing.join(", ")}`;
+        break;
+      }
       case "line":
         if (typeof v.field !== "string" || (v.tab === undefined && !isField(v.field, ["number", "int"]))) return `${where}: "field" must name a number field (or set "tab" for another tab's field)`;
         if (v.tab !== undefined && !SLUG.test(v.tab)) return `${where}: "tab" must be a tab slug`;

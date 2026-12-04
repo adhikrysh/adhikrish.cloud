@@ -7,6 +7,8 @@
 //                    garmin still has them, about 4 months) and the day summary (sedentary time, body battery at wake).
 //   every hour,      activities, until they are all in: a page of them, newest first, each new one with its detail (src/activities.ts).
 //   while owed       the newest activities are checked with the recent days.
+//   3 times an hour, the newest run without a track gets it from the watch's file (src/track.ts), on a cron of its own.
+//   while owed
 // Each day is one health row (merged by date) plus its series row; activities go to training, weigh-ins to body. Writes merge, so a field fetched once is never wiped by a
 // later call that doesn't carry it. Free plan: at most 50 outside requests a run; a run stops spending at 48.
 import * as activities from "./activities.ts";
@@ -14,6 +16,7 @@ import * as db from "./db.ts";
 import { addDays, DAY, Garmin, type GarminEnv, iso, localMinute, mins, num, round, wall, words } from "./garmin-client.ts";
 import type * as Replies from "./garmin-replies.ts";
 import { checkRow, type Data, type Tab } from "./schema.ts";
+import { readTrack } from "./track.ts";
 
 const TAB = "health";
 const BY = "garmin";
@@ -120,7 +123,11 @@ async function intraday(g: Garmin, date: string): Promise<db.Series> {
   const bbStart = fromGmt(report?.startTimestampGMT);
   const bbPoints = (report?.bodyBatteryValuesArray ?? []).filter((p) => num(p?.[0]) !== undefined && num(p?.[1]) !== undefined)
     .map((p) => [Math.round((p[0]! - bbStart) / 60_000), p[1]!] as [number, number]);
-  if (bbPoints.length && Number.isFinite(bbStart)) series["body battery"] = { points: bbPoints };
+  const events = (report?.bodyBatteryActivityEvent ?? []).flatMap((e): [number, number, number, string][] => {
+    const at = Math.round((fromGmt(e.eventStartTimeGmt) - bbStart) / 60_000), long = mins(e.durationInMilliseconds, 60_000), what = words(e.eventType);
+    return Number.isFinite(at) && long !== undefined && e.bodyBatteryImpact && what ? [[at, long, e.bodyBatteryImpact, what]] : []; // one that changed nothing explains nothing
+  });
+  if (bbPoints.length && Number.isFinite(bbStart)) series["body battery"] = { points: bbPoints, ...(events.length ? { events } : {}) };
   return series;
 }
 
@@ -219,4 +226,18 @@ export async function sync(env: GarminEnv, now = Date.now()): Promise<SyncReport
   report.calls = g.calls;
   console.log(`garmin sync ${JSON.stringify(report)}`);
   return report;
+}
+
+/** The newest run that has no track yet, read from its file (src/track.ts): one at a time, on a cron of its own, because unpacking a file
+ * is heavy next to the 10 ms of cpu a run gets, and a file too big for it then fails alone, never the sync. */
+export async function syncTrack(env: GarminEnv): Promise<void> {
+  if (!env.GARMIN_API_KEY) return;
+  const run = await db.missingTrack(env.DB, activities.TRAINING);
+  if (!run) return;
+  const file = await (await Garmin.connect(env)).file(`/download-service/files/activity/${run.garmin_id}`);
+  if (!file) return; // asked again next time
+  await db.putSeries(env.DB, run.id, {}).run(); // settled before it's read, so one that can't be isn't tried forever
+  const track = file === "none" ? [] : await readTrack(file).catch((e) => { console.log(`garmin run ${run.garmin_id}: ${e}`); return []; });
+  if (track.length > 1) await db.putSeries(env.DB, run.id, { track }).run();
+  console.log(`garmin run ${run.garmin_id}: ${track.length} points`);
 }

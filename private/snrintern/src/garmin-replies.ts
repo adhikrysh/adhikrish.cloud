@@ -33,7 +33,8 @@ export type Weights = { dailyWeightSummaries?: { summaryDate?: string;
 export type DaySummary = { sedentarySeconds?: number; activeSeconds?: number; highlyActiveSeconds?: number; bodyBatteryAtWakeTime?: number; bodyBatteryDuringSleep?: number };
 export type DayHeartRate = { startTimestampGMT?: string; heartRateValues?: (number | null)[][] | null };
 export type DayHrv = { hrvReadings?: { hrvValue?: number; readingTimeLocal?: string }[] };
-export type BodyBattery = { date?: string; startTimestampGMT?: string; bodyBatteryValuesArray?: (number | null)[][] }[];
+export type BodyBattery = { date?: string; startTimestampGMT?: string; bodyBatteryValuesArray?: (number | null)[][];
+  bodyBatteryActivityEvent?: { eventType?: string; eventStartTimeGmt?: string; durationInMilliseconds?: number; bodyBatteryImpact?: number }[] }[];
 export type Activity = {
   activityId?: number; activityName?: string; startTimeLocal?: string; startTimeGMT?: string; activityType?: { typeKey?: string };
   distance?: number; duration?: number; movingDuration?: number; elevationGain?: number; averageHR?: number; maxHR?: number; calories?: number;

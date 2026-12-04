@@ -2,6 +2,7 @@
 // Every page has the same frame: the tabs in one line on top, and at the bottom the coaches, what the agents are told, and uptime.
 // Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
+import { TRAINING } from "./activities.ts";
 import { CHART_CSS, withCharts } from "./charts.ts";
 import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
 import * as db from "./db.ts";
@@ -12,8 +13,9 @@ import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { MAP_CSS, withMap } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
 import { amount, metricName, metricsOf } from "./measure.ts";
-import { OVERALL_CSS, PARTS_CSS } from "./overall.ts";
+import { OVERALL_CSS } from "./overall.ts";
 import { sportPage, SPORTS_CSS } from "./sports.ts";
+import { paces, splits, type Point, type Track } from "./track.ts";
 import { dayWords, LIFT_CSS, liftPage, matches, metricPage, renderViews, VIEW_CSS } from "./views.ts";
 
 /** Asks the browser to fetch a page when you point at its link or start to press it, so it's already here when you click. Browsers
@@ -103,10 +105,11 @@ const CSS = `
   .part .bar i:nth-child(2) { background: var(--faint); } .part .bar i:nth-child(3) { background: var(--ghost); } .part .bar i:nth-child(4) { background: var(--line); }
   .part .keys { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: var(--fs-small); margin-top: 6px; }
   .timeline { margin-top: 28px; }
-  .timeline svg { width: 100%; height: auto; display: block; margin-top: 8px; overflow: visible; }
+  .timeline svg { width: 100%; max-width: 460px; height: auto; display: block; margin-top: 8px; overflow: visible; }
   .timeline polyline { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
   .timeline text { fill: var(--faint); font-size: var(--fs-tiny); }
-  .timeline line { stroke: var(--line); }
+  .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
+  .route polyline { stroke: var(--text); stroke-width: 2; }
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
 
@@ -371,29 +374,65 @@ function pager(tab: Tab, q: string, at: number, pages: number): string {
 /** A clock time for minutes from midnight ("-20" is 11:40pm the night before). */
 const hhmm = (m: number) => { const d = ((Math.round(m) % 1440) + 1440) % 1440, h = Math.floor(d / 60); return `${h % 12 || 12}${d % 60 ? `:${String(d % 60).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`; };
 
-/** One intraday series as a timeline: a whole day on a shared axis when it spans the day, its own span otherwise (overnight hrv).
- * Plain grey, only the highest and lowest labelled, so the stack reads as one picture. */
-function timeline(name: string, s: db.Series[string]): string {
+/** What a timeline measures time in, and how it reads; `flip` puts the smallest value on top (a pace: faster is higher). */
+type Scale = { ticks?: number[]; time: (m: number) => string; value: (v: number) => string; gap?: number; flip?: boolean; about: string };
+/** One series as a timeline: a whole day on a shared axis when it spans the day, its own span otherwise (overnight hrv, a run).
+ * Plain grey, only the highest and lowest labelled, so the stack reads as one picture. What moved the line is shaded behind it. */
+function timeline(name: string, s: db.Series[string], scale?: Scale, sessions: db.Row[] = []): string {
   const pts = s.points.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
   if (pts.length < 2) return "";
-  const W = 600, H = 120, L = 40, T = 10, B = 22;
+  const W = 360, H = 120, L = scale ? 72 : 52, T = 10, B = 22;
   const ms = pts.map((p) => p[0]), vs = pts.map((p) => p[1]);
-  const fullDay = Math.min(...ms) >= 0 && Math.max(...ms) <= 1440 && Math.max(...ms) - Math.min(...ms) > 720;
+  const fullDay = !scale && Math.min(...ms) >= 0 && Math.max(...ms) <= 1440 && Math.max(...ms) - Math.min(...ms) > 720;
   const [m0, m1] = fullDay ? [0, 1440] : [Math.min(...ms), Math.max(...ms)];
   const lo = Math.min(...vs), hi = Math.max(...vs), range = hi - lo || 1;
-  const X = (m: number) => L + ((m - m0) / (m1 - m0 || 1)) * (W - L - 4), Y = (v: number) => T + (1 - (v - lo) / range) * (H - T - B);
-  const unit = s.unit ? ` ${s.unit}` : "";
-  const ticks = fullDay ? [0, 360, 720, 1080, 1440] : [m0, m1];
+  const X = (m: number) => L + ((m - m0) / (m1 - m0 || 1)) * (W - L - 4), Y = (v: number) => T + (scale?.flip ? v - lo : hi - v) / range * (H - T - B);
+  const value = scale?.value ?? ((v: number) => `${v}${s.unit ? ` ${s.unit}` : ""}`), time = scale?.time ?? hhmm;
+  const ticks = scale?.ticks ?? (fullDay ? [0, 360, 720, 1080, 1440] : [m0, m1]);
   // a gap (watch off) breaks the line instead of bridging it: three times the stream's usual spacing, never under 20 minutes
   const steps = pts.slice(1).map((p, i) => p[0] - pts[i][0]).sort((a, b) => a - b);
-  const gap = Math.max(20, 3 * (steps[Math.floor(steps.length / 2)] ?? 0));
+  const gap = scale?.gap ?? Math.max(20, 3 * (steps[Math.floor(steps.length / 2)] ?? 0));
   const runs: [number, number][][] = [];
   for (const p of pts) { const last = runs.at(-1)?.at(-1); if (!last || p[0] - last[0] > gap) runs.push([p]); else runs.at(-1)!.push(p); }
-  return `<section class="timeline"><h2>${escape(name)}</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(name)} through the day">
-<text x="${L - 8}" y="${Y(hi) + 4}" text-anchor="end">${escape(`${hi}${unit}`)}</text><text x="${L - 8}" y="${Y(lo) + 4}" text-anchor="end">${escape(`${lo}${unit}`)}</text>
-${ticks.map((m, i) => `<text x="${X(m).toFixed(1)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"}">${hhmm(m)}</text>`).join("")}
+  const events = (s.events ?? []).map(([at, long, change, what]) => ({ at, from: Math.max(m0, at), to: Math.min(m1, at + long), change: `${change > 0 ? "+" : "−"}${Math.abs(change)}`, what })).filter((e) => e.to > e.from).sort((a, b) => a.at - b.at);
+  /** garmin only says "activity"; the training log has what it was, by when it started */
+  const named = (e: (typeof events)[number]) => {
+    const was = e.what === "activity" && sessions.find((r) => { const m = /T(\d\d):(\d\d)/.exec(String(r.at)); return m && Math.abs(+m[1] * 60 + +m[2] - e.at) <= 5; });
+    return was ? `<a href="/${TRAINING}/${was.id}">${escape(was.type ?? "session")}</a>` : escape(e.what);
+  };
+  return `<section class="timeline"><h2>${escape(name)}</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(name)} through the ${scale?.about ?? "day"}">
+${events.map((e) => `<rect x="${X(e.from).toFixed(1)}" y="${T}" width="${Math.max(2, X(e.to) - X(e.from)).toFixed(1)}" height="${H - T - B}"><title>${escape(`${e.what} ${e.change}`)}</title></rect>`).join("")}
+<text x="${L - 8}" y="${Y(hi) + 4}" text-anchor="end">${escape(value(hi))}</text><text x="${L - 8}" y="${Y(lo) + 4}" text-anchor="end">${escape(value(lo))}</text>
+${ticks.map((m, i) => `<text x="${X(m).toFixed(1)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"}">${time(m)}</text>`).join("")}
 ${runs.filter((r) => r.length > 1).map((r) => `<polyline points="${r.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ")}"/>`).join("")}
-</svg></section>`;
+</svg>${events.length ? `<dl class="pairs">${events.map((e) => `<dt>${hhmm(e.at)} ${named(e)}</dt><dd>${e.change}</dd>`).join("")}</dl>` : ""}</section>`;
+}
+
+/** Where a run went, north up: the line itself with no map under it, so no map company learns where he runs. The start is the dot. */
+function route(track: Point[]): string {
+  const at = track.flatMap(([, , , , lat, lng]) => (lat === null || lng === null ? [] : [[lng, lat]]));
+  if (at.length < 2) return "";
+  const lats = at.map((p) => p[1]), lngs = at.map((p) => p[0]), top = Math.max(...lats), left = Math.min(...lngs);
+  const narrow = Math.cos((((top + Math.min(...lats)) / 2) * Math.PI) / 180); // a degree east is shorter than a degree north, the more so away from the equator
+  const w = (Math.max(...lngs) - left) * narrow || 1e-5, h = top - Math.min(...lats) || 1e-5, W = 360, H = 260, P = 8, k = Math.min((W - 2 * P) / w, (H - 2 * P) / h);
+  const x = (p: number[]) => ((W - w * k) / 2 + (p[0] - left) * narrow * k).toFixed(1), y = (p: number[]) => (P + (top - p[1]) * k).toFixed(1);
+  return `<section class="timeline route"><h2>route</h2><svg viewBox="0 0 ${W} ${(h * k + 2 * P).toFixed(0)}" role="img" aria-label="the way the run went"><polyline points="${at.map((p) => `${x(p)},${y(p)}`).join(" ")}"/><circle cx="${x(at[0])}" cy="${y(at[0])}" r="4"/></svg></section>`;
+}
+
+/** A run from its track: pace, heart rate and height through it, the kilometres, and the way it went. */
+function run(track: Point[]): string {
+  const end = track.at(-1)![0] / 60, every = [5, 10, 15, 30, 60].find((n) => end / n <= 6) ?? 120, ticks = Array.from({ length: Math.floor(end / every) + 1 }, (_, i) => i * every);
+  const clock = (m: number) => (m ? `${m} min` : "0"), pace = (v: number) => amount({ name: "", type: "number", unit: "min/km" }, v);
+  const base = { ticks: [...ticks.filter((t) => end - t > every * 0.8), end], time: (m: number) => clock(Math.round(m)), gap: 1, about: "run" };
+  const through = (value: (p: Point, i: number) => number | null) => track.flatMap((p, i): [number, number][] => { const v = value(p, i); return v === null ? [] : [[p[0] / 60, v]]; });
+  const speeds = paces(track), kms = splits(track);
+  return [
+    timeline("pace", { points: through((_, i) => speeds[i]) }, { ...base, value: pace, flip: true }),
+    timeline("heart rate", { points: through((p) => p[1]) }, { ...base, value: (v) => `${v} bpm` }),
+    timeline("height", { points: through((p) => p[3]) }, { ...base, value: (v) => `${Math.round(v)} m` }),
+    kms.length ? `<section class="section"><h2><span class="pill">kilometres</span></h2><dl class="pairs">${kms.map((k, i) => `<dt>${k.km === 1 ? i + 1 : `last ${Math.round(k.km * 100) * 10} m`}</dt><dd>${pace(k.seconds / 60 / k.km)}${k.heart === null ? "" : ` <small>${Math.round(k.heart)} bpm</small>`}</dd>`).join("")}</dl></section>` : "",
+    route(track),
+  ].join("\n");
 }
 
 /** A part (sleep: deep, light, rem, awake) as one bar, each field its share, with the amounts under it. */
@@ -410,7 +449,7 @@ function part(tab: Tab, row: db.Row, p: { label: string; fields: string[] }): st
 const detailValue = (f: Field, v: Value, today: number) => (f.type === "int" || f.type === "number" ? escape(amount(f, Number(v))) : show(f, v, f.type === "ref" ? "detail" : "aside", today));
 
 /** A day of numbers (a tab with parts: health): each section's numbers under its heading, the parts as bars, then the day's timelines. */
-function sectioned(tab: Tab, row: db.Row, series: db.Series | null, today: number): string {
+function sectioned(tab: Tab, row: db.Row, series: db.Series, sessions: db.Row[], today: number): string {
   const inParts = new Set((tab.parts ?? []).flatMap((p) => p.fields));
   const order = [...new Set(tab.fields.map((f) => f.section ?? ""))];
   const sections = order.map((name) => {
@@ -420,18 +459,20 @@ function sectioned(tab: Tab, row: db.Row, series: db.Series | null, today: numbe
     if (!dl.length && !parts) return "";
     return `<section class="section">${name ? `<h2><span class="pill">${escape(name)}</span></h2>` : ""}${parts}${dl.length ? `<dl class="pairs">${dl.join("")}</dl>` : ""}</section>`;
   });
-  const charts = Object.entries(series ?? {}).map(([name, s]) => timeline(name, s));
+  const charts = Object.entries(series).map(([name, s]) => timeline(name, s, undefined, sessions));
   return [...sections, ...charts].filter(Boolean).join("\n");
 }
 
 /** A page under a tab: the tab lit, and an arrow back to it. */
 const below = (tab: Tab) => ({ at: tab.slug, back: { href: `/${tab.slug}`, label: tab.label } });
 
-export function rowPage(site: Site, tab: Tab, row: db.Row, series: db.Series | null, today: number): string {
+/** A row's own page. `detail`: its streams or its track; `sessions`: what he trained that day, when a stream of it was moved by training. */
+export function rowPage(site: Site, tab: Tab, row: db.Row, detail: db.Series | Track | null, sessions: db.Row[], today: number): string {
+  const track = detail && Array.isArray(detail.track) ? detail.track : null, series = track ? {} : (detail ?? {}) as db.Series;
   if (tab.parts?.length) {
     const body = `      <article class="detail">
       <h1>${titleOf(tab, row, "detail")}</h1>
-      ${sectioned(tab, row, series, today)}
+      ${sectioned(tab, row, series, sessions, today)}
       </article>`;
     return page(site, { title: String(row[tab.title] ?? "untitled"), ...below(tab), schema: tab, body });
   }
@@ -452,9 +493,9 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, series: db.Series | n
   // the remaining fields: those without a section first, then each section under its heading (a run: effort, pace, zones)
   const restFields = tab.fields.filter((f) => !shown.has(f.name) && !f.hidden && f.type !== "url" && f.type !== "lifts" && !long(f) && present(row[f.name]));
   const dlOf = (fs: Field[]) => `<dl class="pairs">${fs.map((f) => `<dt>${escape(metricName(f.name))}</dt><dd>${f.type === "date" || f.type === "datetime" ? show(f, row[f.name] as Value, "detail", today) : detailValue(f, row[f.name] as Value, today)}</dd>`).join("")}</dl>`;
-  const rest = [...new Set(restFields.map((f) => f.section ?? ""))].map((name) => {
+  const rest = [...new Set(["", ...restFields.map((f) => f.section ?? "")])].map((name) => {
     const fs = restFields.filter((f) => (f.section ?? "") === name);
-    return name ? `<section class="section"><h2><span class="pill">${escape(name)}</span></h2>${dlOf(fs)}</section>` : dlOf(fs);
+    return name ? `<section class="section"><h2><span class="pill">${escape(name)}</span></h2>${dlOf(fs)}</section>` : (fs.length ? dlOf(fs) : "") + (track ? run(track) : ""); // a run: how far and how long, then through it
   });
   const meta = [bits(tab, row, tab.line, "line", today, true), bits(tab, row, tab.aside, "aside", today, true)].filter(Boolean).map((m) => `<p class="meta bits">${m}</p>`).join("\n");
   const body = `      <article class="detail">
@@ -471,7 +512,7 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, series: db.Series | n
 export async function metricHistoryPage(site: Site, database: D1Database, tab: Tab, name: string): Promise<string | null> {
   const body = await metricPage(tab, database, name);
   if (!body) return null;
-  return page(site, { title: metricName(name), ...below(tab), body, css: LIFT_CSS + (name === "overall" ? PARTS_CSS : "") });
+  return page(site, { title: metricName(name), ...below(tab), body, css: LIFT_CSS + (name === "overall" ? OVERALL_CSS : "") });
 }
 
 /** One number of one sport (from the tab's sports view): /training/run/pace. */

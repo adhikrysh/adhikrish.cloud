@@ -8,11 +8,12 @@
 // Every request that gets here, except /_health, must carry the jwt cloudflare access signs for requests it let in.
 import base from "../../../design/base.css?raw";
 import list from "../../../design/list.css?raw";
+import { TRAINING } from "./activities.ts";
 import { handleApi } from "./api.ts";
 import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
-import { sync } from "./garmin.ts";
+import { sync, syncTrack } from "./garmin.ts";
 import { dailyRoute } from "./daily.ts";
 import { agentsPage, coachPage, dailyPage, exercisePage, metricHistoryPage, rowPage, skillPage, sportNumberPage, tabPage, type Site } from "./page.ts";
 
@@ -95,11 +96,14 @@ export default {
     const row = await db.get(env.DB, tab.slug, Number(id));
     if (!row) return html("not found", 404);
     const [series, today] = await Promise.all([db.getSeries(env.DB, row.id), todayHere(env.DB)]);
-    return html(rowPage(site, tab, row, series, today));
+    const trained = Object.values(series ?? {}).some((s) => "events" in s && s.events?.some((e: unknown[]) => e[3] === "activity"));
+    return html(rowPage(site, tab, row, series, trained ? await db.sameDay(env.DB, TRAINING, "at", String(row.date)) : [], today));
   },
 
   // hourly: garmin's recent days, one month further back, and owed intraday detail (src/garmin.ts)
+  // three times an hour after it: one run's track from the watch's file
   async scheduled(controller, env) {
-    await sync(env, controller.scheduledTime);
+    if (controller.cron === "24,39,54 * * * *") await syncTrack(env);
+    else await sync(env, controller.scheduledTime);
   },
 } satisfies ExportedHandler<Env>;

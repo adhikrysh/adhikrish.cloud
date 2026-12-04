@@ -34,4 +34,12 @@ export class Garmin {
     if (!r.ok) { console.log(`garmin ${r.status} ${path.split("?")[0]}`); return null; }
     return r.json().catch(() => null) as Promise<T | null>;
   }
+  /** GET a file. "none" when garmin has none to give; null when it couldn't be asked this time. */
+  async file(path: string): Promise<ArrayBuffer | "none" | null> {
+    this.calls++;
+    const r = await fetch(`${this.base}${path}`, { headers: { Authorization: `Bearer ${this.token}` } });
+    if (r.ok) return r.arrayBuffer();
+    console.log(`garmin ${r.status} ${path}`);
+    return r.status === 404 ? "none" : null;
+  }
 }

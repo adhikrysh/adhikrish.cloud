@@ -3,6 +3,8 @@
 // the last 120 days, like garmin; vo2max has one reading, from a run, and fails for any range with
 // today in it, to prove one broken endpoint doesn't sink a run; sleep refuses ranges
 // over 30 days, like garmin. Every request is counted, so the test can check each run stays under the free plan's limit.
+import { runFile } from "./fake-run.ts";
+
 const DAY = 86_400_000;
 export const HISTORY = 150; // past garmin's 120-day intraday window, so the oldest days get numbers but no detail
 export const NOT_WORN = 10; // days ago
@@ -111,8 +113,11 @@ export function activities() {
   return [...named, ...old].sort((a, b) => (a.list.startTimeGMT < b.list.startTimeGMT ? 1 : -1)); // newest first, like garmin
 }
 
+export const NO_FILE = 8003, BROKEN = 8004, LATE = 8005, TREADMILL = 9003; // runs whose file garmin hasn't got, sends as rubbish, only sends when asked again, has no gps
+
 export function startFakeGarmin() {
   const calls: string[] = [];
+  let late = true;
   const acts = activities(); // the test deletes from this, the way you would delete one in garmin connect
   const server = Bun.serve({
     port: 0,
@@ -154,6 +159,12 @@ export function startFakeGarmin() {
         const a = acts.find((x) => String(x.list.activityId) === seg[3]);
         return a ? json(a.detail) : json({ message: "not found" }, 404);
       }
+      if (p.startsWith("/download-service/files/activity/")) {
+        const id = Number(seg[4]), a = acts.find((x) => x.list.activityId === id);
+        if (!a || id === NO_FILE) return json({ message: "not found" }, 404);
+        if (id === LATE && late) { late = false; return json({ error: "boom" }, 500); }
+        return new Response(id === BROKEN ? "not a zip at all, whatever garmin says it is" : runFile(a.list.distance, id !== TREADMILL) as BodyInit, { headers: { "content-type": "application/zip" } });
+      }
       if (p.startsWith("/fitnessage-service/fitnessage/v2/")) return json({ fitnessAge: 24.63, chronologicalAge: 25 });
       if (p === "/usersummary-service/usersummary/daily") {
         const d = q("calendarDate");
@@ -184,7 +195,10 @@ export function startFakeGarmin() {
         const d = q("startDate");
         if (!intradayDay(d)) return json([]);
         const s = midnightGmt(d);
-        return json([{ date: d, startTimestampGMT: gmt(s), bodyBatteryValuesArray: [[s, 16], [s + 468 * 60_000, 96], [s + 573 * 60_000, 99], [s + 954 * 60_000, 57], [s + 1431 * 60_000, 26]] }]);
+        return json([{ date: d, startTimestampGMT: gmt(s), bodyBatteryValuesArray: [[s, 16], [s + 468 * 60_000, 96], [s + 573 * 60_000, 99], [s + 954 * 60_000, 57], [s + 1431 * 60_000, 26]],
+          // asleep from 23:40 the night before, a run at 07:10 (9002, two days ago), a stressful hour, and a rest that changed nothing
+          bodyBatteryActivityEvent: [[-20, 480, 80, "SLEEP"], [431, 31, -9, "ACTIVITY"], [870, 55, -6, "STRESS"], [1100, 30, 0, "RECOVERY"]].map(([m, long, impact, eventType]) => ({
+            eventType, eventStartTimeGmt: gmt(s + Number(m) * 60_000), timezoneOffset: -28_800_000, durationInMilliseconds: Number(long) * 60_000, bodyBatteryImpact: impact, feedbackType: "NONE", shortFeedback: "NONE" })) }]);
       }
       return json({ message: `no fake for ${p}` }, 404);
     },

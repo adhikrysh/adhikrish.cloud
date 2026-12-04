@@ -12,7 +12,7 @@
 //                   made that the agent hasn't written to yet (claim below).
 //   the one delete  an activity you delete in garmin takes its row with it, unless the agent wrote to that row; then the row
 //                   stays and only loses its link to garmin.
-// The watch's raw files (FIT) are never stored: every number worth keeping is in garmin's summaries.
+// The watch's raw files (FIT) are never stored; a run's is read once for its track (src/track.ts).
 import * as db from "./db.ts";
 import { type Garmin, num, round, wall, words } from "./garmin-client.ts";
 import type { Activity, ActivityDetail, Weights } from "./garmin-replies.ts";

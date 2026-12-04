@@ -84,7 +84,7 @@ const drawDays=(dots=true)=>{const t=p=>day(p[0]),at=p=>({time:t(p),value:p[1]})
  if(c.usual)for(const[y,label]of[[c.usual[1],"usual"],[c.usual[0],""]])s.createPriceLine({price:y,color:v("--muted"),lineWidth:1,lineStyle:L.LineStyle.Dashed,axisLabelVisible:true,title:label});
  if(c.best)add(L.LineSeries,{color:v("--good"),lineWidth:3,pointMarkersVisible:true,pointMarkersRadius:3.5,crosshairMarkerVisible:false},c.points.filter(p=>p[0]>=c.best[0]&&p[0]<=c.best[1]).map(p=>({time:t(p),value:p[1]})))};
 chart.subscribeClick(p=>{if(c.mini){if(c.href)location.href=c.href;return}if(typeof p.time!=="number")return;const id=ids.get(p.time-((p.time%D)+D)%D);if(id)location.href=c.base+id});
-if(c.mini){drawDays();chart.timeScale().fitContent();continue}
+if(c.mini){drawDays(c.points.length<=31);chart.timeScale().fitContent();continue}
 const buttons=el.parentElement.querySelectorAll("[data-range]");
 const show=r=>{buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.range===r)));clear();
  const intraday=r==="1d"||r==="3d";chart.applyOptions({timeScale:{timeVisible:intraday,secondsVisible:false}});

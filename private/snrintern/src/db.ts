@@ -2,6 +2,7 @@
 // Every value, including json paths, goes through a bound parameter.
 import { NOTES } from "./memory.ts";
 import type { Data, Tab, TabDefinition } from "./schema.ts";
+import type { Track } from "./track.ts";
 
 export type Row = { id: number; created_at: string; updated_at: string; updated_by: string } & Data;
 
@@ -137,14 +138,16 @@ export async function remove(db: D1Database, slug: string, id: number): Promise<
 
 // ---- series: a row's intraday detail, read only by that row's page ----
 
-export type Series = Record<string, { unit?: string; points: [number, number][] }>;
+/** `events`: what moved the line, and by how much (body battery: a sleep, a stressful hour, a run). */
+export type Series = Record<string, { unit?: string; points: [number, number][]; events?: [minute: number, length: number, change: number, what: string][] }>;
 
-export async function getSeries(db: D1Database, rowId: number): Promise<Series | null> {
+/** A day's streams, or a run's track. */
+export async function getSeries(db: D1Database, rowId: number): Promise<Series | Track | null> {
   const r = await db.prepare("SELECT data FROM series WHERE row_id = ?").bind(rowId).first<{ data: string }>();
   return r ? JSON.parse(r.data) : null;
 }
 
-export const putSeries = (db: D1Database, rowId: number, series: Series) =>
+export const putSeries = (db: D1Database, rowId: number, series: Series | Track) =>
   db.prepare("INSERT INTO series (row_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT (row_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at")
     .bind(rowId, JSON.stringify(series), new Date().toISOString());
 
@@ -191,14 +194,17 @@ export async function since(db: D1Database, t: Tab, dateField: string, from: str
     .bind(t.slug, from).all<RowRecord>()).results.map(toRow);
 }
 
-/** Several numbers' whole history, one entry per row that has any of them, oldest first: sqlite picks the values out, so
- * years of rows cost no json parsing here. values[i] is fields[i] (null where the row lacks it). */
-export async function history(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<{ id: number; date: string; values: (number | null)[] }[]> {
+/** Several fields of every dated row, oldest first: sqlite picks the values out, so years of rows cost no json parsing here.
+ * values[i] is fields[i] (null where the row lacks it). */
+export async function columns(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<{ id: number; date: string; values: (number | string | null)[] }[]> {
   const cols = fields.map((_, i) => `json_extract(data, ?${i + 2}) AS v${i}`).join(", ");
   const r = await db.prepare(`SELECT id, ${field(dateField)} AS date, ${cols} FROM rows WHERE tab = ?1 AND date IS NOT NULL ORDER BY date`)
     .bind(t.slug, ...fields.map((f) => `$.${f}`)).all<Record<string, number | string | null>>();
-  return r.results.map((x) => ({ id: Number(x.id), date: String(x.date), values: fields.map((_, i) => (x[`v${i}`] === null ? null : Number(x[`v${i}`]))) }))
-    .filter((x) => x.values.some((v) => v !== null));
+  return r.results.map((x) => ({ id: Number(x.id), date: String(x.date), values: fields.map((_, i) => x[`v${i}`]) }));
+}
+/** Several numbers' whole history: one entry per row that has any of them. */
+export async function history(db: D1Database, t: Tab, dateField: string, fields: string[]): Promise<{ id: number; date: string; values: (number | null)[] }[]> {
+  return (await columns(db, t, dateField, fields)).map((x) => ({ ...x, values: x.values.map((v) => (v === null ? null : Number(v))) })).filter((x) => x.values.some((v) => v !== null));
 }
 
 /** The newest `n` days of a tab that have series, newest first, with their streams. */
@@ -225,6 +231,12 @@ export async function missingSeries(db: D1Database, slug: string, dateField: str
     WHERE rows.tab = ? AND series.row_id IS NULL AND ${date} >= ? ORDER BY ${date} DESC LIMIT ?`)
     .bind(slug, from, limit).all<{ id: number; date: string }>()).results;
 }
+
+/** The newest run garmin recorded whose track isn't here yet. */
+export const missingTrack = (db: D1Database, slug: string) =>
+  db.prepare(`SELECT rows.id AS id, ${field("garmin_id", "rows.data")} AS garmin_id FROM rows LEFT JOIN series ON series.row_id = rows.id
+    WHERE rows.tab = ? AND series.row_id IS NULL AND garmin_id IS NOT NULL AND ${field("type", "rows.data")} = 'run' ORDER BY ${field("at", "rows.data")} DESC LIMIT 1`)
+    .bind(slug).first<{ id: number; garmin_id: number }>();
 
 // ---- statements a sync batches ----
 

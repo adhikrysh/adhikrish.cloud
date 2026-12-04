@@ -35,8 +35,8 @@ async function stored(what: string, read: () => Promise<Row>, want: Row) {
 const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const card = (page: Page, title: string) => page.locator(".card", { hasText: title }).first();
 const block = (page: Page, title: string) => page.locator(".ev", { hasText: title }).first();
-/** The middle of something, scrolled into view first. */
-async function middle(of: Locator) { await of.scrollIntoViewIfNeeded(); const b = (await of.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2, box: b }; }
+/** The middle of something, scrolled into view first. A card just added is drawn again when its real id arrives, so one that went away is looked for once more. */
+async function middle(of: Locator) { await of.scrollIntoViewIfNeeded().catch(() => of.scrollIntoViewIfNeeded()); const b = (await of.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2, box: b }; }
 /** Where on the screen a time is, on a day's hours. The page is never scrolled for it: that would move what is already held. */
 const hourAt = (page: Page, date: string, minutes: number) => page.evaluate(([d, m]) => {
   const day = document.querySelector(`[data-date="${d}"]`)!, r = day.getBoundingClientRect(), from = 1440 - (r.height / 54) * 60;

@@ -2,13 +2,13 @@
 
 how does a day on the watch end up as a line on `seniorintern.adhikrish.cloud/health`, and how does that page decide what to say about it?
 
-**the short answer.** the watch uploads to garmin through the phone. every hour a cron trigger wakes the senior intern worker, which asks garmin's official personal api for the days it doesn't have yet and writes one row per day (the day's numbers) plus that day's streams (heart rate every 2 minutes, overnight hrv, body battery) into d1. nothing runs on the thinkpad. the page reads d1, opens on one line for how much of what you need you got, then judges each metric's newest day by fixed rules, garmin's own standard first, and shows that verdict in words beside a small chart of the last 14 days.
+**the short answer.** the watch uploads to garmin through the phone. every hour a cron trigger wakes the senior intern worker, which asks garmin's official personal api for the days it doesn't have yet and writes one row per day (the day's numbers) plus that day's streams (heart rate every 2 minutes, overnight hrv, body battery) into d1. nothing runs on the thinkpad. the page reads d1, opens on one score out of 100, then judges each metric's newest day by fixed rules, garmin's own standard first, and shows that verdict in words beside a small chart of the last 14 days.
 
 ## the objects
 
 - **the personal api.** garmin's official api for one person's own data (`personal.connectapi.garmin.com`). you make a **key** in garmin connect web (settings > personal api key), valid for up to a year. the key buys a **bearer token** that lasts 24 hours; there are no refresh tokens, a new token is one call. the key lives in 1password (`Personal` > `garmin personal api key`) and on the worker as the secret `GARMIN_API_KEY`.
 - **a health row.** one row per local calendar day in the `health` tab: about 55 numbers and words (resting hr, hrv, sleep and its stages, steps, body battery, garmin's own verdicts as words...). the tab's definition is data in d1 like every tab; its copy in git is `private/snrintern/test/fixtures/tabs.json`.
-- **a series.** a day's streams, in their own table (`series`, one row per health row), as `[minute from local midnight, value]` pairs. kept out of `rows` so lists and views never parse them; only that day's page and the full metric pages read them.
+- **a series.** a day's streams, in their own table (`series`, one row per health row), as `[minute from local midnight, value]` pairs, and for the body battery what moved it: `[minute, length, change, "sleep"]`. a run's track lives there too ([`training.md`](training.md)). kept out of `rows` so lists and views never parse them; only that day's page and the full metric pages read them.
 - **meta.** `garmin_backfill` says how far back the days have reached; `garmin_activities` how far the activities have (see [`training.md`](training.md)).
 - **the cron trigger.** cloudflare calls the worker's `scheduled` handler at minute 17 of every hour (`private/snrintern/cloudflare.config.ts`). code: [`src/garmin.ts`](../private/snrintern/src/garmin.ts).
 
@@ -39,29 +39,48 @@ how does a day on the watch end up as a line on `seniorintern.adhikrish.cloud/he
 
 a recent day keeps changing (the phone syncs whenever it syncs), so recent days are fetched again every third hour; an older day is final. steady state is about 16 calls every third hour, about 130 a day. the weight range call's weigh-ins go to the body tab, not health. a full backfill of years of daily numbers takes a few days of hourly runs.
 
-## the line on top
+## the score on top
 
-the question is "am i getting what i need, and what's missing?", from one line instead of eight charts. code: [`src/overall.ts`](../private/snrintern/src/overall.ts). the line is made of the metrics that have a `goal` in the definition, the three things you do that garmin sets a need or a goal for: sleep, steps and intensity minutes.
+the question is "how healthy am i, and where is the most to gain?", as one number out of 100 over the last 90 days. code: [`src/overall.ts`](../private/snrintern/src/overall.ts).
 
-take a made-up week:
+**where it comes from.** "coachable health age" (google research, november 2026, [arxiv 2611.08568](https://arxiv.org/abs/2611.08568)) turns a few watch numbers into years older or younger than you are. for each number it takes a published **hazard ratio** (how much more often people at that number fall ill or die than people at a reference number), takes its logarithm so that ratios can be added, and multiplies it by a weight below 1 where numbers overlap (people who walk more also sleep better), so nothing is counted twice. we use its curves and weights as they are, on the six numbers the watch has.
+
+**the step that is ours: from risk to points.** each number gets 0 points at one end, all its points at the other, and in between as many as its risk has come down.
+
+| number | 0 points | full points | worth |
+|---|---|---|---|
+| vo2max (garmin's last reading) | 25 | 70 | 46 |
+| sleep timing (spread of the middle of the night) | 120 min | 30 min or less | 21 |
+| steps a day | 700 | 9,000 | 14 |
+| sleep a night | 4h | 6h to 9h | 9 |
+| exercise a week (garmin's intensity minutes: a hard minute counts twice) | 0 | 500 min | 8 |
+| resting heart rate | 70 | 60 or less | 2 |
+
+- **0 points** is two standard deviations below average: for steps, sleep and resting heart rate, of the people in the paper; for vo2max, of men of 20 to 29 in the friend registry (47.6 ± 11.3). sleep timing stops at the paper's own cap, and exercise at none.
+- **full points** is where the paper's curve stops improving. vo2max's never stops, so it is two standard deviations above that same average. this is the one line that depends on age: revisit it at 30.
+- **worth** isn't chosen. it is how far each number can move the risk between those two ends, so the number to work on is the one with the most points missing.
+- **age, sex and weight aren't needed.** the paper corrects vo2max for them, and that shifts 0 and 100 by the same amount.
 
 ```text
-            you got          garmin says       share
-sleep       6h a night       8h a night         75%
-steps       12,000 a day     10,000 a day      100%  (120%, capped)
-intensity   75 min           150 a week         50%
-                                               ────
-the line today = their average                  75%
+a made-up 90 days: 44 vo2max, middle of the night moves 60 min,
+7,000 steps, 7h sleep, 245 exercise min a week, resting hr 58
+
+  vo2max 19.5 + timing 16.8 + steps 10.8 + sleep 9.2
+  + exercise 5.4 + resting hr 1.5                   = 63 of 100
 ```
 
-- **the need is the day's own.** garmin works out how much sleep you need each night (`sleep_need_min`) and keeps its step and intensity goals on every day, so a goal changed in garmin changes the line from that day on.
-- **100% is the most any of them counts for.** a long walk can't make up for a short night.
-- **today isn't finished**, so steps and intensity count the 7 days to yesterday. sleep counts last night.
-- **missing days.** each needs 4 of the 7 days, and a day is drawn only when all of them count, otherwise the line stops and starts again: a number dropping out would look like a change in you. the line starts where garmin's sleep need does.
-- **work on / going well** use the same standards. a goal not met is in work on, the furthest from met first; a goal met is in going well. then what garmin calls good or bad: its word on most of the 7 days (hrv status, sleep score), or the band their average is in (body battery, stress). what is neither, like a medium body battery, is in neither list. resting hr has no "good" from garmin, so it only shows above 100 bpm.
-- **trending up or down** compares the last 7 points of the line with the 28 before them; a difference under 0.4 of their spread is "holding steady".
+- **a day is scored** when the 90 days to it have at least 5 weeks with 2 days of steps, sleep and resting heart rate (the paper's rule), and garmin has measured vo2max at least once. a day without a row has no point, and the line stops there.
+- **vo2max is the last one garmin gave**, however old, because it only measures it on a run. its date is written beside it.
+- **today isn't finished**, so steps and exercise count up to yesterday.
+- **the change** compares today's score with the one 30 days ago. it moves slowly on purpose: 90 days can't jump because of one good week.
 
-**what it can't tell you.** the equal weights are our choice, not a study's, and a goal is only as right as garmin's (the step goal is a setting). it says nothing about hrv or heart rate, which are in the lists and the rows below.
+**what it can't tell you.**
+
+- the paper is a preprint. on about 18,400 people without disease, each year "older" went with 2% more new heart and metabolic disease, and adding it to age and the usual facts improved the prediction only slightly (0.6485 to 0.6541, where 0.5 is a coin toss). that test used steps, exercise, sleep length and resting heart rate; vo2max and sleep timing, two thirds of our points, are its optional extras, from other studies.
+- those studies are of groups. they say what goes with living longer, not what will happen to one person.
+- it only sees the watch: nothing about blood pressure, blood tests, food or mood.
+- sleep is full from 6 hours, because that is where the risk curve flattens. garmin's own need for the night is stricter and is judged in the rows below.
+- the spread of sleep times is moved a lot by one night at the wrong end of the day.
 
 ## the numbers under it
 
@@ -103,10 +122,9 @@ every endpoint of the personal api was read on 4 december 2026 and compared with
 
 | what | why it isn't kept |
 |---|---|
-| second-by-second heart rate, pace and gps of a workout (the fit file) | big, and the summary, zones and fastest splits answer what we ask. the first thing to add if a run should open on its own chart |
-| laps, hill-adjusted pace, running form (ground contact, stride, bounce), power zones | nothing reads them yet. hill-adjusted pace is the most useful of them |
+| second-by-second detail of anything but a run, and more than a point every 10 seconds of a run | only runs open on a chart ([`training.md`](training.md)) |
+| hill-adjusted pace, running form (ground contact, stride, bounce), power zones | nothing would be done differently because of them. form and power are in the run's file, for when there's a race to train for |
 | garmin's count of sets and reps | the watch calls every exercise "unknown". the agent logs the real lifts |
-| what charged and drained the body battery, event by event | the stream and the day's totals are kept |
 | vigorous minutes and days from fitness age, with garmin's targets | the day's vigorous minutes are kept, so these can be worked out |
 | heart rate zone limits, last night's breathing, the night's best 5 minutes of hrv | close copies of numbers that are kept |
 | blood oxygen | empty: the watch isn't measuring it |
@@ -127,7 +145,9 @@ every endpoint of the personal api was read on 4 december 2026 and compared with
 
 **wrong:** garmin keeps the raw data, so it can always be fetched again. **why it fails:** the personal api returns intraday data for only about the last 4 months. **instead:** the `series` table is the only long-term copy. never delete it; at about 4 MB a year it never needs to be.
 
-**wrong:** the page should judge every number against your own history. **why it fails:** your history can be a bad baseline (six hours of sleep every night reads "usual"), and a middle-half band flags half of all days by construction. garmin already scores most of these days with its own models. **instead:** garmin's own label, bands or goal wherever garmin has one; your history only where it doesn't (resting hr), and then only the outer 20%. the line on top made this same mistake until december 2026: it scored a week against the last 90 days, so a short week after three short months looked nearly fine, and a goal missed every week was never mentioned.
+**wrong:** the page should judge every number against your own history. **why it fails:** your history can be a bad baseline (six hours of sleep every night reads "usual"), and a middle-half band flags half of all days by construction. garmin already scores most of these days with its own models. **instead:** garmin's own label, bands or goal wherever garmin has one; your history only where it doesn't (resting hr), and then only the outer 20%. the line on top made this same mistake until december 2026: it scored a week against the last 90 days, so a short week after three short months looked nearly fine.
+
+**wrong:** a health score can be the average of how much of each goal was met. **why it fails:** the equal weights were ours, not a study's, the goals are settings on the watch, and fitness, the number tied most strongly to living longer, wasn't in it at all. **instead:** weights and curves from one published model, with the one step we added named.
 
 **wrong:** a tab can be called anything. **why it fails:** the worker's readiness check lived at `/health`, so a `health` tab could never show its page. **instead:** system paths are underscored (`/_health`, `/api/_tabs`), and tab slugs must start with a letter, so they can't collide.
 
@@ -139,6 +159,8 @@ every endpoint of the personal api was read on 4 december 2026 and compared with
 4. **you don't wear the watch for a week.** those days have no row. the box's line breaks over gaps longer than 2 days; the band uses the days that exist.
 5. **the worker is deployed with a new field in the definition.** existing rows lack it until the next fetch of that day merges it in; for old days that means never, unless the backfill state is reset.
 
+6. **garmin reports a rest that moved the battery by 0.** it isn't kept: it explains nothing on the graph.
+
 ## invariants
 
 - the cron never spends more than 48 outside requests in one run.
@@ -149,7 +171,7 @@ every endpoint of the personal api was read on 4 december 2026 and compared with
 
 ## changing it safely
 
-- **a new metric on the dashboard:** add it to a `metrics` view in the definition (`PUT /api/_tabs/health`); with a `goal` it also joins the line, which moves the whole line. keep `test/fixtures/tabs.json` in step, run `bun test`.
+- **a new metric on the dashboard:** add it to a `metrics` view in the definition (`PUT /api/_tabs/health`). it doesn't change the score, whose six numbers are fixed in `src/overall.ts`. keep `test/fixtures/tabs.json` in step, run `bun test`.
 - **a new garmin field:** write its place in the reply in `src/garmin-replies.ts`, map it in `daily()` or `summary()` in `src/garmin.ts`, add the field to the definition, and extend the fake in `test/fake-garmin.ts` (real response shapes, made-up numbers).
 - **refetching history** (after adding a field): delete the `garmin_backfill` key from `meta`; the next runs walk back again and merge the new field in.
 

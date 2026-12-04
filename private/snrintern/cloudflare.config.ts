@@ -14,7 +14,8 @@ export default defineConfig(({ mode }) => ({
     // Only reachable through seniorintern.adhikrish.cloud, behind the seniorintern_app access application.
     domains: ["seniorintern.adhikrish.cloud"],
     // Hourly: garmin into the health tab (src/garmin.ts): recent days every 3rd hour, history while any is owed, under 50 requests a run.
-    triggers: [triggers.scheduled({ schedule: "17 * * * *" })],
+    // Then one run's track at a time, three times an hour while any is missing. src/index.ts tells the two apart by these words.
+    triggers: [triggers.scheduled({ schedule: "17 * * * *" }), triggers.scheduled({ schedule: "24,39,54 * * * *" })],
     // Run next to the d1 database, whose primary is in SJC (san jose; region WNAM), so each request's queries are short
     // trips. aws:us-west-1 is northern california. Placement only moves the default fetch handler, where every request lands.
     placement: { region: "aws:us-west-1" },

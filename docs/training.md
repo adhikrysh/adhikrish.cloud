@@ -6,9 +6,10 @@ how do a run the watch recorded and a gym session you told the agent about end u
 
 ## the objects
 
-- **an activity.** one recording on the watch (a run, a strength session, a hike, a swim). garmin's list call gives most of its numbers; a detail call per activity adds what you entered on the watch afterwards (perceived effort and feel) and stamina. the raw recording (a FIT file, ~700 KB) is never fetched: every number worth keeping is already in the summaries.
+- **an activity.** one recording on the watch (a run, a strength session, a hike, a swim). garmin's list call gives most of its numbers; a detail call per activity adds what you entered on the watch afterwards (perceived effort and feel) and stamina. the raw recording (a FIT file) is fetched for runs only, for the track below.
 - **a training row.** one session. the agent's fields: `focus`, `lifts`, `rpe`, `notes`. garmin's fields: `at` (the start), `duration_min`, `distance_km`, heart rate, load, training effect, hr zones, splits, `watch_rpe`, `watch_feel`, `garmin_type` and `garmin_id`. `type` and `title` are the agent's, but garmin fills them on a row that has none, so a run you never mentioned still reads "run".
 - **the link.** `garmin_id` on a row says which activity it is. a row without one is the agent's alone.
+- **a track.** a run through time, a point every 10 seconds: `[second, heart rate, metres, height, latitude, longitude]`. it sits in the `series` table beside the run's row, like a health day's streams, so lists never load it.
 - **a weigh-in.** the weight range call (already part of the daily sync) carries garmin's weigh-ins; each day's latest becomes a body row, linked the same way.
 - **meta.** `garmin_activities` holds how far the backfill has listed (`offset 120`), then `done`.
 
@@ -41,6 +42,27 @@ the activity steps share the sync's 48 calls (the free plan allows 50):
 - **until the history is in:** one page of older activities per run, as many as the budget left allows (up to 100). a page shorter than asked means the first activity ever has been listed, and the backfill is `done`.
 
 a backfill of 188 activities takes a handful of hourly runs; after that it costs 1 call every third hour.
+
+## a run's track
+
+```text
+:24, :39, :54  a cron of its own, scheduled(cron)
+  └─► syncTrack (src/garmin.ts)
+        ├─► every run has one? stop: no calls
+        ├─► the newest run without one: POST key, GET its file
+        ├─► settle it as empty, so it's never tried forever
+        └─► unzip, read, keep a point every 10 s (src/track.ts)
+              a run of an hour: 340 KB in, about 15 KB kept
+```
+
+- **why its own cron.** a run of the worker gets 10 ms of cpu. unpacking a file beside the hourly sync could take the sync down with it; alone, a file that is too big only loses itself.
+- **why read by hand.** garmin's library builds an object for every field of every second. the reader steps over everything but position, heart rate, distance, height and the timer. the test writes its file with garmin's library, so the two have to agree.
+- **the clock is the watch's timer.** a pause isn't part of the run, so a kilometre here is the watch's own lap to within a second. garmin's `fastest_1k_s` counts the wait at a light, so it can be slower than the fastest kilometre on the page.
+- **what the page works out from it:** pace (over the half minute either side, so it isn't all noise), heart rate and height through the run, each kilometre's pace and heart rate, and the route.
+- **the route is a line with nothing under it.** a street map would mean asking a map company for the streets he runs on. the points stay in d1, behind access, and the agents can read them at `GET /api/training/<id>/series`.
+- **a health day says what moved the battery**, and garmin only calls it "activity". the page looks for the session that started within 5 minutes of it and links that.
+
+an activity garmin has no file for, or one with no distance in it, is settled as empty and shows no charts. to fetch one again, delete its row from `series`.
 
 ## the page
 
@@ -86,6 +108,7 @@ the agent reads `/_views` instead of redoing the sums: a few lines instead of hu
 - one row per garmin activity: a listed activity merges into the row linked to it before anything else.
 - garmin never overwrites `focus`, `lifts`, `rpe` or `notes`, and never overwrites a `type` or `title` that is already set.
 - the only delete: a row only garmin wrote to, whose activity is gone from garmin's recent list.
+- a run's file is asked for once; only a failed request is tried again.
 - the activity steps stay inside the sync's 48-call budget.
 
 ## changing it safely
