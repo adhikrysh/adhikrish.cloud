@@ -52,24 +52,16 @@ const weeksLeft = () => `${((28_000 - lived()) / 7).toFixed(2)} weeks`;
 const feltLeft = () => `${((1 - Math.log(lived() / 365.25 / 7) / Math.log(28_000 / 365.25 / 7)) * 100).toFixed(2)}% of perceptive time`;
 
 /** The health line worked out the slow way from its description (docs/health.md), to check the worker's fast way against. */
-function overallByHand(rows: any[], metrics: { field: string; better: string; finished?: boolean }[], today: string) {
-  const DAY = 86_400_000, t = (d: string) => Date.parse(`${d}T00:00:00Z`), avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
-  const numbers = metrics.map((m) => {
-    const all = rows.filter((r) => typeof r[m.field] === "number" && !(m.finished && r.date === today)).map((r) => ({ t: t(r.date), v: r[m.field] as number })).sort((a, b) => a.t - b.t);
-    const start = avg(all.slice(0, 90).map((p) => p.v)), middle = avg(all.map((p) => p.v)), swing = Math.sqrt(avg(all.map((p) => (p.v - middle) ** 2))) || 1;
-    return { all, points: (at: number, days: number, enough: number) => {
-      const inside = all.filter((p) => p.t <= at && p.t > at - days * DAY).map((p) => p.v);
-      return inside.length < enough ? null : ((m.better === "higher" ? 1 : -1) * (avg(inside) - start) * 10) / swing;
-    } };
-  }).filter((n) => n.all.length > 90);
-  const value = (at: number, days: number, enough: number) => {
-    const got = numbers.map((n) => n.points(at, days, enough)).filter((x): x is number => x !== null);
-    return got.length >= Math.ceil(numbers.length * 0.75) ? Math.round((100 + avg(got)) * 10) / 10 : null;
-  };
-  const days = rows.map((r) => t(r.date)), out: { date: string; week: number; normal: number }[] = [];
-  for (let at = Math.min(...days); at <= Math.max(...days); at += DAY) {
-    const week = value(at, 7, 4), normal = value(at, 90, 30);
-    if (week !== null && normal !== null) out.push({ date: new Date(at).toISOString().slice(0, 10), week, normal });
+function needByHand(rows: any[], goals: { field: string; goal: string; per?: string; finished?: boolean }[], today: string) {
+  const DAY = 86_400_000, t = (d: string) => Date.parse(`${d}T00:00:00Z`), sum = (a: number[]) => a.reduce((x, y) => x + y, 0), out: { date: string; percent: number }[] = [];
+  for (let at = Math.min(...rows.map((r) => t(r.date))); at <= Math.max(...rows.map((r) => t(r.date))); at += DAY) {
+    const shares = goals.map((m) => {
+      const end = m.finished && at === t(today) ? at - DAY : at, week = rows.filter((r) => t(r.date) <= end && t(r.date) > end - 7 * DAY && typeof r[m.field] === "number" && r[m.goal] > 0);
+      if (week.length < 4) return null;
+      const got = sum(week.map((r) => r[m.field])), need = sum(week.map((r) => r[m.goal])) / week.length;
+      return Math.min(1, (m.per === "week" ? got : got / week.length) / need);
+    });
+    if (shares.every((x) => x !== null)) out.push({ date: new Date(at).toISOString().slice(0, 10), percent: Math.round((sum(shares as number[]) / shares.length) * 1000) / 10 });
   }
   return out;
 }
@@ -671,9 +663,10 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   const row = (name: string) => tabPage.split(`<a class="metric" href="/health/metrics/${name}">`)[1].split("</a>")[0];
   const word = (name: string) => row(name).split('<span class="why">')[1].split("</span>")[0];
   // each metric is one line: the judged day's value, one short verdict, the 14-day box; the verdict comes from garmin first
-  expect(word("hrv_ms")).toBe("<span>balanced"); // garmin's hrv status, as garmin says it; balanced isn't coloured
-  expect(word("sleep_score")).toBe("<span>good"); // garmin's sleep score label
-  expect(row("sleep_score")).toContain('<span class="val">84</span>');
+  expect(word("hrv_ms")).toBe('<span class="good">balanced'); // garmin's hrv status, as garmin says it
+  expect(word("sleep_score")).toBe('<span class="good">good'); // garmin's sleep score label
+  expect(word("sleep_min")).toMatch(/^<span>(1h|2h)( \d+m)? short of goal$/); // 7 to 8 hours of the 9 garmin says he needs
+  expect(row("sleep_score")).toContain('<span class="val good">84</span>');
   expect(word("body_battery_at_wake")).toBe('<span class="good">high'); // 91: garmin's high reserve band (76 to 100)
   expect(row("body_battery_at_wake")).toContain('<span class="val good">91</span>');
   expect(word("stress_avg")).toBe("<span>low"); // 45: garmin's low stress band (26 to 50)
@@ -695,25 +688,32 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(tabPage).toContain('<a class="metric" href="/body/metrics/bodyweight_kg">'); // the body tab's own numbers, shown here
   expect(tabPage).not.toContain('href="/health/metrics/vo2max"'); // never had a value: no row
   // one line on top, worked out again here from the rows alone, one day at a time
-  const weighed = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health.views.flatMap((v: any) => v.metrics ?? []).filter((m: any) => m.better && !m.change);
-  const line = overallByHand(rows, weighed, iso(0));
+  const weighed = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health.views.flatMap((v: any) => v.metrics ?? []).filter((m: any) => m.goal);
+  expect(weighed.map((m: any) => m.field)).toEqual(["sleep_min", "steps", "intensity_min"]);
+  const line = needByHand(rows, weighed, iso(0));
   expect(charts(tabPage)[0]).toMatchObject({ mini: true, href: "/health/metrics/overall" });
   const whole = charts((await call("the line's page", "/health/metrics/overall", { token })).body)[0];
-  expect(whole.points.map((p: unknown[]) => [p[0], p[1]])).toEqual(line.map((l) => [l.date, l.week]));
-  expect(whole.against).toEqual(line.map((l) => [l.date, l.normal]));
+  expect(whole.points.map((p: unknown[]) => [p[0], p[1]])).toEqual(line.map((l) => [l.date, l.percent]));
+  expect(whole.against).toEqual(line.map((l) => [l.date, 100])); // all you need
+  expect(tabPage).toContain(`>${Math.round(line.at(-1)!.percent)}% of what you need</a>`);
   expect(charts(tabPage)[0].points).toEqual(whole.points.slice(-30));
   const sides = tabPage.split('<div class="sides">')[1].split("</section>")[0], [well, workOn] = sides.split("work on</h3>");
   expect(well).toContain("going well</h3>");
-  for (const name of ["hrv_ms", "resting_hr"]) expect(well).toContain(`href="/health/metrics/${name}"`); // up and down this week, both the better way
-  expect(workOn).toContain('href="/health/metrics/stress_avg"'); // up this week, the worse way
+  // by what's needed and what garmin calls good, never by how the week compares with his others
+  const said = (side: string) => [...side.matchAll(/href="\/health\/metrics\/(\w+)"><b>[^<]+<\/b><span>([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
+  expect(said(well).map(([f]) => f).sort()).toEqual(["body_battery_at_wake", "hrv_ms", "intensity_min", "sleep_score", "steps"]); // he averages over 10,000 steps
+  expect(said(well).find(([f]) => f === "hrv_ms")![1]).toMatch(/^7[23] ms, balanced on 7 of 7 days$/);
+  expect(said(workOn)[0][0]).toBe("sleep_min"); // the furthest from met comes first
+  expect(said(workOn)[0][1]).toMatch(/^7h( \d+m)? of 9h$/);
+  expect(sides).not.toContain("stress_avg"); expect(sides).not.toContain("resting_hr"); // a "low" stress is neither, and garmin has no good for resting hr
   // no list, and the search is above everything; a search still finds the days
   expect(tabPage).not.toContain('<div class="rows">');
   expect(tabPage.indexOf('<form class="search"')).toBeLessThan(tabPage.indexOf('class="view overall"'));
   const foundDays = (await call("search health by month", `/health?q=${iso(20).slice(0, 7)}`, { token })).body + (await call("search health by this month", `/health?q=${iso(0).slice(0, 7)}`, { token })).body;
   // a found day reads as its big picture from the same verdicts (at most two, bad first)
   const logRow = (date: string) => foundDays.split("</li>").find((li) => li.includes(`href="/health/${rows.find((r) => r.date === date).id}"`))!;
-  expect(logRow(iso(0))).toContain('<small class="aside words"><span class="good">well recovered</span></small>'); // body battery high; today's steps aren't judged
-  expect(logRow(iso(20))).toContain('<span class="good">well recovered</span><span class="good">active day</span>'); // 11,460 steps, over the goal
+  expect(logRow(iso(0))).toContain('<small class="aside words"><span class="good">well recovered</span><span class="good">slept well</span></small>'); // body battery high, a good night by garmin; today's steps aren't judged
+  expect(logRow(iso(20))).toContain('<span class="good">well recovered</span><span class="good">slept well</span>'); // two at most
   writeFileSync(join(artifacts, "page-health.html"), standalone(tabPage));
   // the full page: the value and its verdict, then the chart (streams at 1d / 3d, then every day, your usual as dashed lines)
   const hrPage = (await call("resting hr page", "/health/metrics/resting_hr", { token })).body as string;
@@ -730,7 +730,7 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(full.points[0][0]).toBe(iso(HISTORY));
   expect(full.base).toBe("/health/");
   expect(full.usual).toBeUndefined(); // judged by garmin's status, so no band of your own
-  expect(hist).toContain('<p class="verdict"><span class="">');
+  expect(hist).toContain('<p class="verdict"><span class="good">');
   expect(hist).not.toContain("best week"); // the chart shows it; no words for it
   const stepsPage = (await call("steps page", "/health/metrics/steps", { token })).body as string;
   expect(stepsPage).not.toContain(">1d</button>"); // no stream, no 1d / 3d
@@ -752,22 +752,23 @@ test("garmin fills health: full backfill under the request cap, merged days, int
 
   // the watch was off for 12 days: the line stops and starts again, with no jump drawn across; any tab with such numbers can have one
   const gauge = { label: "gauge", about: "a watch left in a drawer", title: "date", sort: "date", hidden: true, list: false, fields: [{ name: "date", type: "date", required: true },
-    { name: "pulse", type: "int", unit: "bpm" }, { name: "walks", type: "int" }, { name: "naps", type: "int" }],
-    views: [{ kind: "overall" }, { kind: "metrics", label: "all", metrics: [{ field: "pulse", better: "lower" }, { field: "walks", better: "higher", yours: true }] }] };
+    { name: "pulse", type: "int", unit: "bpm" }, { name: "walks", type: "int" }, { name: "walks_goal", type: "int" }, { name: "naps", type: "int" }, { name: "naps_goal", type: "int" }],
+    views: [{ kind: "overall" }, { kind: "metrics", label: "all", metrics: [{ field: "pulse", better: "lower" }, { field: "walks", better: "higher", goal: "walks_goal" }] }] };
   expect((await send(agent, "/api/_tabs/gauge", gauge, "PUT")).status).toBe(201);
   const worn: any[] = [];
-  for (let n = 0; n < 130; n++) if (n < 20 || n > 31) worn.push({ date: iso(n), pulse: 60 + ((n * 7) % 9), walks: 4000 + ((n * 613) % 3000), naps: (n * 5) % 4 });
+  for (let n = 0; n < 130; n++) if (n < 20 || n > 31) worn.push({ date: iso(n), pulse: 60 + ((n * 7) % 9), walks: 4000 + ((n * 613) % 3000), walks_goal: 6000 + (n % 3) * 500, naps: (n * 5) % 4, naps_goal: 2 });
   for (const w of worn) await send(agent, "/api/gauge", w);
   const drawn = async () => charts((await call("gauge, the line", "/gauge/metrics/overall", { token })).body)[0].points.map((p: unknown[]) => [p[0], p[1]]);
-  const two = gauge.views[1].metrics!, before = await drawn();
-  expect(before).toEqual(overallByHand(worn, two, iso(0)).map((l) => [l.date, l.week]));
+  const two = gauge.views[1].metrics!, needs = [{ field: "walks", goal: "walks_goal" }], before = await drawn();
+  expect(before).toEqual(needByHand(worn, needs, iso(0)).map((l) => [l.date, l.percent]));
   expect(before.some(([d]: string[]) => d > iso(29) && d < iso(16))).toBe(false); // fewer than 4 of the last 7 days
   expect(before.map(([d]: string[]) => d)).toContain(iso(16));
+  expect(before.length).toBe(130 - 12 - 3 - 3 + 3);
   expect(before.at(-1)[0]).toBe(iso(0));
-  // a number added to the definition joins the line, the page and the two lists, with no code change
-  const three = [...two, { field: "naps", better: "higher" }];
+  // a number with a goal added to the definition joins the line, the page and the two lists, with no code change
+  const three = [...two, { field: "naps", better: "higher", goal: "naps_goal", per: "week" }];
   expect((await send(agent, "/api/_tabs/gauge", { ...gauge, views: [gauge.views[0], { ...gauge.views[1], metrics: three }] }, "PUT")).status).toBe(200);
-  expect(await drawn()).toEqual(overallByHand(worn, three, iso(0)).map((l) => [l.date, l.week]));
+  expect(await drawn()).toEqual(needByHand(worn, [...needs, { field: "naps", goal: "naps_goal", per: "week" }], iso(0)).map((l) => [l.date, l.percent]));
   expect((await call("gauge page", "/gauge", { token })).body).toContain('<a class="metric" href="/gauge/metrics/naps">');
 }, 240_000);
 
@@ -897,8 +898,8 @@ test("training opens on what an agent needs, and /_views gives it the same numbe
   const health = (await call("health views", "/api/health/_views", { token: agent })).body.views;
   const healthPage = (await call("health page again", "/health", { token })).body as string;
   const all = health.flatMap((v: any) => (v.kind === "metrics" && v.label !== "body" ? v.metrics : []));
-  expect(health[0]).toMatchObject({ kind: "overall", this_week: expect.any(Number), baseline: expect.any(Number) });
-  expect(health[0].going_well.length).toBeGreaterThan(0);
+  expect(health[0]).toMatchObject({ kind: "overall", percent_of_need: expect.any(Number), trend: expect.any(String) });
+  expect(health[0].work_on[0]).toMatchObject({ field: "sleep_min", needed: 540, percent: expect.any(Number), says: expect.stringContaining(" of 9h") });
   expect(all.find((m: any) => m.field === "sleep_score")).toMatchObject({ value: 84, shown: "84", verdict: "good" });
   for (const m of all) expect(healthPage).toContain(`href="/health/metrics/${m.field}"><span class="name">${m.name}</span><span class="val${m.tone ? ` ${m.tone}` : ""}">${m.shown}</span>`);
   writeFileSync(join(artifacts, "health-views.json"), JSON.stringify(health, null, 1));
@@ -977,7 +978,7 @@ test("people link to companies, events and each other by name, and their page is
   const get = async () => (await call("people page", "/people", { token })).body as string;
   const page = await get(), drawn = (html: string) => JSON.parse(/data-graph="([^"]*)"/.exec(html)![1].replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
   expect(page.indexOf('<form class="search"')).toBeLessThan(page.indexOf('<section class="view map">'));
-  expect(page).toContain("● people</span><span>■ companies</span><span>◆ events");
+  expect(page).toContain('<i class="sign s0"></i>people</span><span><i class="sign s1"></i>companies</span><span><i class="sign s2"></i>events');
   expect(page).not.toContain('<div class="rows">');
   expect(drawn(page)).toEqual({ tabs: g.tabs, group: g.group, nodes: g.nodes, edges: g.edges }); // what an agent reads is what is drawn
   const script = /<script src="(\/_map-[0-9a-f]{12}\.js)">/.exec(page)![1];

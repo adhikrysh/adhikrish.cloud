@@ -10,12 +10,14 @@ import { chromium, devices, webkit, type Page } from "playwright";
 const [origin, mine, artifacts] = process.argv.slice(2), out = join(artifacts, "pages");
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
 
-type Seen = { id: string; label: string; group: boolean; home?: string; lit: boolean; faded: boolean; named: boolean; x: number; y: number };
+type Seen = { under: string[]; id: string; label: string; group: boolean; home?: string; lit: boolean; faded: boolean; named: boolean; x: number; y: number };
 /** The map as it is on the screen: cytoscape keeps itself on the element it draws in. Places are the page's, names only the ones shown. */
 const map = (page: Page) => page.evaluate(() => {
   const box = document.querySelector("[data-graph]") as any, at = box.getBoundingClientRect(), cy = box._cyreg.cy;
-  return { zoom: cy.zoom() as number, box: { x: at.x, y: at.y, w: at.width, h: at.height }, nodes: cy.nodes().map((n: any) => ({
-    id: n.id(), label: n.data("label"), group: n.data("kind") === -1, home: n.data("home"), lit: n.hasClass("near"), faded: n.hasClass("faded"), named: !n.hasClass("quiet"),
+  const tags = [...box.querySelectorAll(".names > div")].filter((t: any) => !t.hidden) as HTMLElement[], text = (e: Element) => [...e.querySelectorAll("span")].map((s) => s.textContent).join(" ");
+  const tagOf = (label: string) => tags.find((t) => [...t.children].filter((c) => c.tagName === "SPAN").map((c) => c.textContent).join(" ") === label);
+  return { zoom: cy.zoom() as number, tags: tags.map((t) => { const r = t.getBoundingClientRect(); return { text: text(t), size: parseFloat(getComputedStyle(t).fontSize), x1: r.left, x2: r.right, y1: r.top, y2: r.bottom }; }), box: { x: at.x, y: at.y, w: at.width, h: at.height }, nodes: cy.nodes().map((n: any) => ({
+    id: n.id(), label: n.data("label"), group: n.data("kind") === -1, home: n.data("home"), lit: n.hasClass("near"), faded: n.hasClass("faded"), named: !!tagOf(n.data("label")), under: [...(tagOf(n.data("label"))?.querySelectorAll("small:not([hidden]) span") ?? [])].map((s) => s.textContent!),
     x: at.x + n.renderedPosition().x, y: at.y + n.renderedPosition().y })) as Seen[] };
 });
 const find = async (page: Page, label: string) => { const n = (await map(page)).nodes.find((x) => x.label === label); assert.ok(n, `${label} is on the map`); return n; };
@@ -48,8 +50,31 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   for (const n of first.nodes) assert.ok(n.x >= first.box.x && n.x <= first.box.x + first.box.w && n.y >= first.box.y && n.y <= first.box.y + first.box.h, `${name}: ${n.label} is in the box`);
   await shot("people");
 
+  // every name reads: nobody is nameless, no two names touch, and a company or an event is either a point with its name or written
+  // under the one person who has it
+  const reads = (m: Awaited<ReturnType<typeof map>>, when: string) => {
+    for (const n of m.nodes) assert.ok(n.named, `${name}, ${when}: ${n.label} has its name`);
+    for (const [i, a] of m.tags.entries()) {
+      assert.ok(a.size >= 11, `${name}, ${when}: "${a.text}" is ${a.size}px`);
+      for (const b of m.tags.slice(0, i)) assert.ok(a.x1 >= b.x2 - 2 || b.x1 >= a.x2 - 2 || a.y1 >= b.y2 - 2 || b.y1 >= a.y2 - 2, `${name}, ${when}: "${a.text}" and "${b.text}" touch`);
+    }
+  };
+  reads(first, "opened");
+  await press(first.nodes.find((n) => n.label === "investors & mentors")!); await settle(page);
+  const flown = await map(page), ben = flown.nodes.find((n) => n.label === "Ben Sample")!;
+  reads(flown, "in a group");
+  assert.deepEqual(ben.under, ["Sample VC"]);
+  assert.ok(!flown.nodes.some((n) => n.label === "Sample VC"), "a company only one person has is under their name, not a point");
+  assert.deepEqual(flown.nodes.filter((n) => !n.group && !n.id.startsWith("people/")).map((n) => n.label).sort(), ["Example Orbital", "space week"]);
+  // a name is as good as its dot
+  await press({ x: ben.x, y: ben.y + 16 }); await page.waitForSelector(".map-info h2");
+  assert.equal(await page.locator(".map-info h2").innerText(), "Ben Sample");
+  await page.locator(".linked button", { hasText: "Sample VC" }).click(); await settle(page);
+  assert.equal(await page.locator(".map-info h2").innerText(), "Sample VC");
+  assert.deepEqual((await map(page)).nodes.filter((n) => n.lit).map((n) => n.label).sort(), ["Ben Sample", "Gil Graph"]);
+
   // the same people stand in the same places every time
-  await page.reload(); await page.waitForSelector("[data-graph] canvas"); await settle(page);
+  await page.reload(); await page.waitForSelector("[data-graph] canvas"); await page.evaluate(() => scrollTo(0, 0)); await settle(page);
   assert.deepEqual((await map(page)).nodes.map((n) => [n.label, Math.round(n.x), Math.round(n.y)]), first.nodes.map((n) => [n.label, Math.round(n.x), Math.round(n.y)]));
 
   // tap a person: they and who they're linked to light up, the rest fade, and what their row holds is under the map
@@ -76,7 +101,8 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   const closer = await map(page);
   assert.ok(Math.abs(closer.zoom - first.zoom * 1.5) < 0.01);
   if (name === "desktop") { // the wheel zooms where the pointer is
-    await page.mouse.move(closer.box.x + 200, closer.box.y + 200); await page.mouse.wheel(0, -300); await settle(page);
+    await page.evaluate(() => scrollTo(0, 0)); await settle(page); // the buttons are under the map, and reaching them scrolled the page
+    await page.mouse.move(first.box.x + 200, first.box.y + 200); await page.mouse.wheel(0, -300); await settle(page);
     assert.ok((await map(page)).zoom > closer.zoom, "the wheel zooms in");
   }
   await page.locator("[data-zoom='0']").click(); await settle(page);

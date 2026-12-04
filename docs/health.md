@@ -2,7 +2,7 @@
 
 how does a day on the watch end up as a line on `seniorintern.adhikrish.cloud/health`, and how does that page decide what to say about it?
 
-**the short answer.** the watch uploads to garmin through the phone. every hour a cron trigger wakes the senior intern worker, which asks garmin's official personal api for the days it doesn't have yet and writes one row per day (the day's numbers) plus that day's streams (heart rate every 2 minutes, overnight hrv, body battery) into d1. nothing runs on the thinkpad. the page reads d1, opens on one line for which way you're going against yourself, then judges each metric's newest day against your own last 28 days by fixed rules, and shows that verdict in words beside a small chart of the last 14 days.
+**the short answer.** the watch uploads to garmin through the phone. every hour a cron trigger wakes the senior intern worker, which asks garmin's official personal api for the days it doesn't have yet and writes one row per day (the day's numbers) plus that day's streams (heart rate every 2 minutes, overnight hrv, body battery) into d1. nothing runs on the thinkpad. the page reads d1, opens on one line for how much of what you need you got, then judges each metric's newest day by fixed rules, garmin's own standard first, and shows that verdict in words beside a small chart of the last 14 days.
 
 ## the objects
 
@@ -41,27 +41,27 @@ a recent day keeps changing (the phone syncs whenever it syncs), so recent days 
 
 ## the line on top
 
-the question is "am i doing better or worse than i was?", from one line instead of eight charts. code: [`src/overall.ts`](../private/snrintern/src/overall.ts). it counts every metric on the tab that has a better direction and over 90 readings: resting hr, hrv, body battery at wake, sleep score, time asleep, stress, steps and intensity minutes. fitness age and vo2max move over months, so they stay out.
+the question is "am i getting what i need, and what's missing?", from one line instead of eight charts. code: [`src/overall.ts`](../private/snrintern/src/overall.ts). the line is made of the metrics that have a `goal` in the definition, the three things you do that garmin sets a need or a goal for: sleep, steps and intensity minutes.
 
-each number turns into points the same way. take a made-up sleeper:
+take a made-up week:
 
 ```text
-first 90 nights, averaged           420 min   this is 0 points
-how much a night normally swings     60 min   this is worth 10 points
-last 7 nights, averaged             390 min
-  30 min under the start, half a swing  ─►  -5 points
-
-the line today = 100 + the average of every number's points
-the baseline   = the same sum over the last 90 days, not 7
+            you got          garmin says       share
+sleep       6h a night       8h a night         75%
+steps       12,000 a day     10,000 a day      100%  (120%, capped)
+intensity   75 min           150 a week         50%
+                                               ────
+the line today = their average                  75%
 ```
 
-- **the swing** is the standard deviation over all your readings. it's what makes minutes, beats and steps comparable. for resting hr and stress, down is up.
-- **the baseline moves.** a better week lifts it a little; a better three months becomes your normal.
-- **missing days.** a number counts in a week with at least 4 of its 7 days (30 of the 90 for the baseline), and a day is drawn when at least three quarters of the numbers count. otherwise the line stops and starts again: without that rule, a number dropping out and coming back looked like a change in you.
-- **going well / work on** are the numbers that put the most points between this week and the baseline, three each. in "work on", things you do (`yours` in the definition: sleep, steps, intensity) come before what your body answers with.
+- **the need is the day's own.** garmin works out how much sleep you need each night (`sleep_need_min`) and keeps its step and intensity goals on every day, so a goal changed in garmin changes the line from that day on.
+- **100% is the most any of them counts for.** a long walk can't make up for a short night.
+- **today isn't finished**, so steps and intensity count the 7 days to yesterday. sleep counts last night.
+- **missing days.** each needs 4 of the 7 days, and a day is drawn only when all of them count, otherwise the line stops and starts again: a number dropping out would look like a change in you. the line starts where garmin's sleep need does.
+- **work on / going well** use the same standards. a goal not met is in work on, the furthest from met first; a goal met is in going well. then what garmin calls good or bad: its word on most of the 7 days (hrv status, sleep score), or the band their average is in (body battery, stress). what is neither, like a medium body battery, is in neither list. resting hr has no "good" from garmin, so it only shows above 100 bpm.
 - **trending up or down** compares the last 7 points of the line with the 28 before them; a difference under 0.4 of their spread is "holding steady".
 
-**what it can't tell you.** it compares you with yourself, so 100 is where you started, not good health. the 10 and the equal weights are our choices, not a study's. sleep counts more than once (time asleep, the sleep score, and partly hrv and body battery), so a bad week of sleep moves it most.
+**what it can't tell you.** the equal weights are our choice, not a study's, and a goal is only as right as garmin's (the step goal is a setting). it says nothing about hrv or heart rate, which are in the lists and the rows below.
 
 ## the numbers under it
 
@@ -78,13 +78,14 @@ poor   today                                │ •─•  •─•─•   │
 
 | rule | metric | what it says | source |
 |---|---|---|---|
-| garmin's word | sleep score | garmin's label for the night: excellent (green), good, fair, poor (red) | the sleep score's own qualifier |
-| garmin's word | hrv | garmin's status: balanced, unbalanced, low or poor (the last three red) | garmin's hrv status |
+| garmin's word | sleep score | garmin's label for the night: excellent and good (green), fair, poor (red) | the sleep score's own qualifier |
+| garmin's word | hrv | garmin's status: balanced (green), unbalanced, low or poor (red) | garmin's hrv status |
 | garmin's bands | body battery at wake | 76 to 100 high (green), 51 to 75 medium, 26 to 50 low and 5 to 25 very low (red) | forerunner 955 owner's manual |
 | garmin's bands | stress | 0 to 25 rest (green), 26 to 50 low, 51 to 75 medium and 76 to 100 high (red) | garmin's stress scale |
+| garmin's need | time asleep | need met (green), or how far short | garmin's sleep need for that night, stored on the row |
 | garmin's goal | steps | goal met (green), or how far short | garmin's daily step goal, stored on the row |
 | garmin's goal | intensity | the week's minutes against garmin's weekly goal | garmin's weekly goal, stored on the row |
-| your history | resting hr, time asleep | higher or lower than 80% of your previous 28 days (red / green), and red above 100 bpm for resting hr | garmin gives no verdict; 100 is the clinical upper bound (american heart association) |
+| your history | resting hr | higher or lower than 80% of your previous 28 days (red / green), and red above 100 bpm for resting hr | garmin gives no verdict; 100 is the clinical upper bound (american heart association) |
 
 garmin's labels are taken as garmin returns them for each day, never re-derived from numbers we believe garmin uses.
 
@@ -105,7 +106,7 @@ all of this is arithmetic in the worker at render time: no model, so no cost, an
 
 **wrong:** garmin keeps the raw data, so it can always be fetched again. **why it fails:** the personal api returns intraday data for only about the last 4 months. **instead:** the `series` table is the only long-term copy. never delete it; at about 4 MB a year it never needs to be.
 
-**wrong:** the page should judge every number against your own history. **why it fails:** your history can be a bad baseline (six hours of sleep every night reads "usual"), and a middle-half band flags half of all days by construction. garmin already scores most of these days with its own models. **instead:** garmin's own label, bands or goal wherever garmin has one; your history only where it doesn't (resting hr), and then only the outer 20%.
+**wrong:** the page should judge every number against your own history. **why it fails:** your history can be a bad baseline (six hours of sleep every night reads "usual"), and a middle-half band flags half of all days by construction. garmin already scores most of these days with its own models. **instead:** garmin's own label, bands or goal wherever garmin has one; your history only where it doesn't (resting hr), and then only the outer 20%. the line on top made this same mistake until december 2026: it scored a week against the last 90 days, so a short week after three short months looked nearly fine, and a goal missed every week was never mentioned.
 
 **wrong:** a tab can be called anything. **why it fails:** the worker's readiness check lived at `/health`, so a `health` tab could never show its page. **instead:** system paths are underscored (`/_health`, `/api/_tabs`), and tab slugs must start with a letter, so they can't collide.
 
@@ -127,7 +128,7 @@ all of this is arithmetic in the worker at render time: no model, so no cost, an
 
 ## changing it safely
 
-- **a new metric on the dashboard:** add it to a `metrics` view in the definition (`PUT /api/_tabs/health`); with a `better` it also joins the line once it has over 90 readings, which moves the whole line, keep `test/fixtures/tabs.json` in step, run `bun test`.
+- **a new metric on the dashboard:** add it to a `metrics` view in the definition (`PUT /api/_tabs/health`); with a `goal` it also joins the line, which moves the whole line. keep `test/fixtures/tabs.json` in step, run `bun test`.
 - **a new garmin field:** map it in `daily()` or `summary()` in `src/garmin.ts`, add the field to the definition, and extend the fake in `test/fake-garmin.ts` (real response shapes, made-up numbers).
 - **refetching history** (after adding a field): delete the `garmin_backfill` key from `meta`; the next runs walk back again and merge the new field in.
 

@@ -44,7 +44,7 @@ type ViewKind =
   | { kind: "list"; label: string; where: Record<string, string>; sort?: string; aside?: string } // the rows matching `where`, by `sort` or in the tab's order
   | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how many came true next to how sure you said you were; on the page once `min` (10) are settled
   | { kind: "metrics"; label: string; metrics?: Metric[]; tab?: string } // each number's last 7 days against its usual, its best, 90 days of it; with `tab`, that tab's own metrics instead (weight, from body)
-  | { kind: "overall" } // one line for every metric on the tab with a `better`, against your own baseline; what's going well and what to work on (src/overall.ts)
+  | { kind: "overall" } // one line for every metric on the tab with a `goal`: how much of what you need you got; what's going well and what to work on, by the same standards (src/overall.ts)
   // sessions (training). every window ends today where you are and counts whole local days.
   | { kind: "load"; field: string; label?: string } // the last 7 days' total next to the 28 days' weekly average; "higher" or "lower than usual" against your own past weeks
   | { kind: "limit"; field: string; where?: Record<string, string>; days?: number; over?: number; label?: string } // the longest in `days` (30) and the next one's limit, `over` (10) % past it; sessions that went past it
@@ -66,17 +66,17 @@ export type SportNumber = { field: string; over?: string; label?: string; better
  * of trust (the closer to garmin, the better):
  *   label   garmin's own word for the day, from a text field (sleep score's "poor"); `good` / `bad` list which words colour
  *   scale   garmin's published bands for the number (body battery: 25 / 50 / 75), each with its word and an optional tone
- *   goal    a field holding garmin's goal for the day (steps), or for the week with `per: "week"` (intensity minutes)
+ *   goal    a field holding garmin's goal or need for the day (steps, sleep), or for the week with `per: "week"` (intensity minutes);
+ *           it also puts the number in the tab's overall line
  *   change  a slow number (vo2max, weight): how it moved over the months
  *   else    your own history: higher or lower than 80% of the 28 days before (10th / 90th percentile), coloured by `better`;
  *           `limit`: a clinical bound above which a day is always bad (resting hr over 100)
  * finished: judge the newest finished day (today's tally isn't done). stream: a series the full page opens on (1d, 3d).
- * better: which way is up; it also puts the number in the tab's overall line. yours: something you do (sleep, steps) rather than what your
- * body answers with, so it comes first in what to work on.
+ * better: which way is up.
  * log: the words a day earns in the tab's list when this metric judges it good or bad ("well recovered", "short night"). */
 export type Scale = { upTo: number; word: string; tone?: "good" | "bad" };
 export type Metric = {
-  field: string; better?: "higher" | "lower"; finished?: boolean; change?: boolean; yours?: boolean; stream?: string; limit?: number; per?: "week"; goal?: string;
+  field: string; better?: "higher" | "lower"; finished?: boolean; change?: boolean; stream?: string; limit?: number; per?: "week"; goal?: string;
   label?: { field: string; good?: string[]; bad?: string[] }; scale?: Scale[]; log?: { good?: string; bad?: string };
 };
 export type Tab = TabDefinition & { slug: string; position: number };
@@ -287,11 +287,11 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (!Array.isArray(v.metrics) || !v.metrics.length) return `${where}: "metrics" must list { "field": <a number field>, ... }`;
         for (const m of v.metrics as any[]) {
           if (typeof m !== "object" || m === null || !isField(m.field, ["int", "number"])) return `${where}: each metric needs "field", a number field`;
-          const keys = ["field", "better", "finished", "change", "yours", "stream", "limit", "per", "goal", "label", "scale", "log"];
+          const keys = ["field", "better", "finished", "change", "stream", "limit", "per", "goal", "label", "scale", "log"];
           const bad = Object.keys(m).find((k) => !keys.includes(k));
           if (bad) return `${where}: unknown metric key "${bad}" (keys: ${keys.join(", ")})`;
           if (m.better !== undefined && m.better !== "higher" && m.better !== "lower") return `${where}: "better" must be "higher" or "lower"`;
-          for (const k of ["finished", "change", "yours"]) if (m[k] !== undefined && typeof m[k] !== "boolean") return `${where}: "${k}" must be true or false`;
+          for (const k of ["finished", "change"]) if (m[k] !== undefined && typeof m[k] !== "boolean") return `${where}: "${k}" must be true or false`;
           if (m.limit !== undefined && typeof m.limit !== "number") return `${where}: "limit" must be a number`;
           if (m.per !== undefined && m.per !== "week") return `${where}: "per" can only be "week"`;
           if (m.goal !== undefined && !isField(m.goal, ["int", "number"])) return `${where}: "goal" must name a number field`;

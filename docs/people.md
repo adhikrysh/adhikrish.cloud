@@ -53,16 +53,18 @@ a **group** is the text in a person's `group` field, and on the map it is a plac
 
 where everyone stands is worked out in the browser ([`lay.ts`](../private/snrintern/src/map/lay.ts)), in this order:
 
-1. the groups get patches of the map, two to a row, the largest first, each as tall as its people need. when they don't all fit, the map becomes larger than its box and opens zoomed out.
-2. inside a patch, people push apart until their names fit, and linked people pull close.
-3. a company or an event stands beside its person, or between its people, with the group most of them are in. a link that leaves the group is drawn faint.
-4. people with no group stand along the bottom.
+1. a company or an event that only one person is linked to gets no place of its own. it's written under their name with its tab's shape. once a second person is linked to it, it becomes a point.
+2. the groups get patches of the map, two to a row, the largest first, each as tall as its names need. when they don't all fit, the map becomes larger than its box and opens zoomed out.
+3. inside a patch, everyone pushes apart until their names fit, and the linked pull close. a shared company or event stands in the group most of its people are in.
+4. whoever has no group stands along the bottom.
 
 there is no chance in it, so the same rows always give the same map. (the graph used to be laid out by a force simulation with random starts: groups weren't visible, and every load looked different.)
 
-names keep their size while you zoom, and one that would land on another waits until there is room, the way street names do. groups go first, then people, events and companies. that is why a company is a nameless square until you zoom in or tap its person.
+names never shrink as you zoom out, and grow slowly as you zoom in. one that would land on another waits until there is room, the way street names do: groups go first, then people, then the rest. what is written under a name shows once the map is at its own size: at once on a desktop, after a tap on a group or a zoom on a phone with many people.
 
-tapping a group flies to it. tapping anyone else lights up what they're linked to and shows, under the map, what their row holds, a link to it and the linked names. the search lights whoever matches by anything in their row. the wheel, a pinch and the buttons zoom; dragging the background pans. where you drag a person isn't saved.
+the names are the page's own text laid over the drawing, not cytoscape's. cytoscape draws a name that keeps its size as tiny text blown up, and a browser spaces 3px letters so badly that they run together.
+
+tapping a group flies to it. tapping anyone else, the dot or the name, lights up what they're linked to and shows, under the map, what their row holds, a link to it and the linked names. the search lights whoever matches by anything in their row. the wheel, a pinch and the buttons zoom; dragging the background pans. where you drag a person isn't saved.
 
 ## misconceptions we hit
 

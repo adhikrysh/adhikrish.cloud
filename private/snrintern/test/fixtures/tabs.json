@@ -659,6 +659,9 @@
       "field": "hrv_ms",
       "label": {
        "field": "hrv_status",
+       "good": [
+        "balanced"
+       ],
        "bad": [
         "low",
         "poor",
@@ -712,7 +715,8 @@
       "label": {
        "field": "sleep_score_label",
        "good": [
-        "excellent"
+        "excellent",
+        "good"
        ],
        "bad": [
         "poor"
@@ -727,7 +731,7 @@
      {
       "field": "sleep_min",
       "better": "higher",
-      "yours": true
+      "goal": "sleep_need_min"
      },
      {
       "field": "stress_avg",
@@ -771,16 +775,14 @@
       "log": {
        "good": "active day"
       },
-      "better": "higher",
-      "yours": true
+      "better": "higher"
      },
      {
       "field": "intensity_min",
       "goal": "intensity_goal",
       "per": "week",
       "finished": true,
-      "better": "higher",
-      "yours": true
+      "better": "higher"
      }
     ]
    },

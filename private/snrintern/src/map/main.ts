@@ -1,68 +1,87 @@
-// The people page's map, in the browser: cytoscape draws what the worker wrote into the page, standing where lay.ts puts it.
-//   names    keep their size while you zoom, and one that would land on another waits until there is room: groups first, then
-//            people, events, companies
+// The people page's map, in the browser: cytoscape draws the dots and lines the worker wrote into the page, standing where lay.ts puts
+// them, and the names are the page's own text laid over it. (cytoscape draws a name that keeps its size as tiny text blown up, and its
+// letters run together.)
+//   names    keep their size while the map is zoomed out, and grow slowly as you zoom in; one that would land on another waits for room
+//   under    a name is whatever only that person has, a company or an event, once the map is at its own size
 //   hover    lights what a node is linked to and fades the rest
-//   tap      a group flies there; anyone else stays lit, and under the map is what their row holds and who they're linked to
-//   search   the page's own box lights whoever matches, by anything in their row
+//   tap      a dot or its name: a group flies there; anyone else stays lit, and under the map is what their row holds and who they're linked to
+//   search   the page's own box lights whoever matches, by anything in their row or under their name
 // Each tab has a shape (people circles, companies squares, events diamonds). Colours are base.css's variables, read at runtime.
 import cytoscape from "cytoscape";
 import type { Graph, Node } from "./graph.ts";
-import { groupId, lay } from "./lay.ts";
+import { groupId, lay, owned, type Room } from "./lay.ts";
 
-const SHAPES = ["ellipse", "round-rectangle", "diamond", "triangle", "hexagon"], NAME = [13, 11, 11, 11, 11], DOT = [8, 5, 7, 7, 7], GROUP = -1;
+const SHAPES = ["ellipse", "round-rectangle", "diamond", "triangle", "hexagon"], SIGN = 12, DOT = [8, 8, 10, 10, 10], GROUP = -1;
+const NAME = 13, NOTE = 11, TALL = 1.3, BELOW = 6, WIDE = 150; // a person's name, anything else's; a line's height; from a dot's middle to its name; a longer name takes two lines; SIGN, a tab's shape before what is written under a name
 const css = getComputedStyle(document.documentElement), color = (n: string) => css.getPropertyValue(n).trim(), font = getComputedStyle(document.body).fontFamily;
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, pen = document.createElement("canvas").getContext("2d")!;
 const measure = (text: string, size: number) => { pen.font = `380 ${size}px ${font}`; return pen.measureText(text).width; };
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...inside: (globalThis.Node | string)[]) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
 
+/** A name in lines no wider than WIDE; the first has `less` of it. */
+const wrap = (text: string, size: number, less = 0) => text.split(/\s+/).reduce<string[]>((lines, word) => { const last = lines.at(-1); if (last !== undefined && measure(`${last} ${word}`, size) <= WIDE - (lines.length === 1 ? less : 0)) lines[lines.length - 1] = `${last} ${word}`; else lines.push(word); return lines; }, []);
+
 function draw(box: HTMLElement) {
   const g = JSON.parse(box.dataset.graph!) as Graph, info = document.querySelector<HTMLElement>(".map-info")!, input = document.querySelector<HTMLInputElement>(".search input")!, results = document.querySelector(".results")!;
   const W = box.clientWidth, H = box.clientHeight, big = W < 560 ? 16 : 20;
-  const { spots, home, groups, scale } = lay(W, H, g, (name, group) => measure(name, group ? big : NAME[0]));
   const byId = new Map(g.nodes.map((n) => [n.id, n])), kind = new Map(g.tabs.map((t, i) => [t.slug, Math.min(i, SHAPES.length - 1)])), kindOf = (n: cytoscape.NodeSingular) => n.data("kind") as number;
-  const everything = (n: Node) => [n.label, ...Object.values(n.data).flat()].join(" ").toLowerCase();
+  const under = owned(g), has = (id: string) => g.nodes.filter((n) => under.get(n.id) === id), everything = (n: Node) => [n.label, ...Object.values(n.data).flat()].join(" ").toLowerCase();
+  const sizeOf = (n: Node) => (kind.get(n.tab) === 0 ? NAME : NOTE), words = new Map(g.nodes.filter((n) => !under.has(n.id)).map((n) => [n.id, { name: wrap(n.label, sizeOf(n)), notes: has(n.id).flatMap((x) => wrap(x.label, NOTE, SIGN).map((text, i) => ({ text, sign: i ? -1 : kind.get(x.tab)! }))) }]));
+  const room = (id: string): Room => {
+    const t = words.get(id)!, size = sizeOf(byId.get(id)!), name = { w: Math.max(...t.name.map((l) => measure(l, size))), h: BELOW + t.name.length * size * TALL };
+    return { name, full: { w: Math.max(name.w, ...t.notes.map((l) => measure(l.text, NOTE) + (l.sign < 0 ? 0 : SIGN))), h: name.h + t.notes.length * NOTE * TALL } };
+  };
+  const { spots, home, groups, scale } = lay(W, H, g, room), rest = 1 / scale;
 
   const cy = cytoscape({
-    container: box, boxSelectionEnabled: false, minZoom: 0.7 / scale, maxZoom: 6, zoom: 1 / scale, pan: { x: 0, y: 0 }, layout: { name: "preset", fit: false },
+    container: box, boxSelectionEnabled: false, minZoom: 0.7 * rest, maxZoom: 3, zoom: rest, pan: { x: 0, y: 0 }, layout: { name: "preset", fit: false },
     elements: [
-      ...g.nodes.map((n) => ({ data: { id: n.id, label: n.label, kind: kind.get(n.tab)!, home: home.get(n.id), all: everything(n) }, position: { ...spots.get(n.id)! } })),
+      ...[...words.keys()].map((id) => byId.get(id)!).map((n) => ({ data: { id: n.id, label: n.label, kind: kind.get(n.tab)!, home: home.get(n.id), all: [n, ...has(n.id)].map(everything).join(" ") }, position: { ...spots.get(n.id)! } })),
       ...groups.map((name) => ({ data: { id: groupId(name), label: name, kind: GROUP, home: name, all: name.toLowerCase() }, position: { ...spots.get(groupId(name))! }, grabbable: false })),
-      ...g.edges.map((e, i) => ({ data: { id: `edge:${i}`, source: e.from, target: e.to }, classes: home.get(e.from) === home.get(e.to) ? "" : "across" })),
+      ...g.edges.filter((e) => !under.has(e.from) && !under.has(e.to)).map((e, i) => ({ data: { id: `edge:${i}`, source: e.from, target: e.to } })),
     ],
   });
-  const size = (n: cytoscape.NodeSingular) => (kindOf(n) === GROUP ? big : NAME[kindOf(n)]), dot = (n: cytoscape.NodeSingular) => (kindOf(n) === GROUP ? 1 : DOT[kindOf(n)]) / cy.zoom();
+  const grown = () => Math.sqrt(Math.max(1, cy.zoom())), dot = (n: cytoscape.NodeSingular) => (kindOf(n) === GROUP ? 1 : DOT[kindOf(n)] * grown()) / cy.zoom();
   cy.style([
-    { selector: "node", style: { label: "data(label)", "font-family": font, "font-size": (n: cytoscape.NodeSingular) => size(n) / cy.zoom(), width: dot, height: dot, "text-valign": "bottom", "text-margin-y": () => 4 / cy.zoom(),
-      "background-color": color("--faint"), color: color("--muted"), "overlay-opacity": 0, "z-index": 1 } },
+    { selector: "node", style: { width: dot, height: dot, "background-color": color("--muted"), "overlay-opacity": 0 } },
     ...SHAPES.map((shape, i) => ({ selector: `[kind = ${i}]`, style: { shape } })),
-    { selector: "[kind = 0]", style: { "background-color": color("--text"), color: color("--text"), "z-index": 2, "text-background-color": color("--bg"), "text-background-opacity": 1, "text-background-padding": "0px" } },
-    { selector: `[kind = ${GROUP}]`, style: { "background-opacity": 0, "text-valign": "center", "text-margin-y": 0, "text-events": "yes", "z-index": 5 } },
+    { selector: "[kind = 0]", style: { "background-color": color("--text") } },
+    { selector: `[kind = ${GROUP}]`, style: { "background-opacity": 0, events: "no" } },
     { selector: "edge", style: { width: () => 1 / cy.zoom(), "line-color": color("--ghost"), "curve-style": "straight" } },
-    { selector: "edge.across", style: { opacity: 0.35 } },
-    { selector: ".quiet", style: { "text-opacity": 0 } },
     { selector: ".faded", style: { opacity: 0.12 } },
-    { selector: "edge.near", style: { "line-color": color("--text"), opacity: 1 } },
-    { selector: "node.near", style: { "text-opacity": 1, color: color("--bright") } },
+    { selector: "edge.near", style: { "line-color": color("--text") } },
   ] as unknown as cytoscape.StylesheetJson);
 
-  /** Which names there is room for, the way a map does it. A person's dot needs its room too, a name cut by the edge waits,
-   *  and a company's or an event's waits for its people's, or it would read as theirs. */
-  const turn = [GROUP, 0, 2, 1, 3, 4], inTurn = cy.nodes().toArray().map((n) => n as cytoscape.NodeSingular).sort((a, b) => turn.indexOf(kindOf(a)) - turn.indexOf(kindOf(b)) || b.degree(false) - a.degree(false));
-  const widths = new Map(inTurn.map((n) => [n.id(), measure(n.data("label"), size(n)) + 8]));
+  // the names: one block of text each, moved to its dot every time the map is drawn
+  const over = box.appendChild(el("div", { className: "names", ariaHidden: "true" }));
+  const tags = cy.nodes().map((n) => n as cytoscape.NodeSingular).sort((a, b) => kindOf(a) - kindOf(b) || b.degree(false) - a.degree(false)).map((node) => {
+    const group = kindOf(node) === GROUP, t = words.get(node.id()), size = group ? big : kindOf(node) === 0 ? NAME : NOTE, line = (text: string, sign = -1) => el("span", {}, ...(sign < 0 ? [] : [el("i", { className: `sign s${sign}` })]), text), notes = el("small", {}, ...(t?.notes ?? []).map((l) => line(l.text, l.sign)));
+    const tag = over.appendChild(el("div", { className: group ? "group" : kindOf(node) === 0 ? "person" : "" }, ...(t?.name ?? [node.data("label") as string]).map((text) => line(text)), notes));
+    tag.style.lineHeight = String(TALL); notes.style.fontSize = `${NOTE / size}em`;
+    const alone = t ? room(node.id()) : undefined, plain = { w: measure(node.data("label"), size), h: size * TALL };
+    return { node, group, tag, notes, size, name: alone?.name ?? plain, full: alone?.full ?? plain, at: [0, 0, 0, 0], shown: true };
+  });
   const names = () => {
-    cy.style().update();
-    const taken = inTurn.filter((n) => kindOf(n) === 0).map((n) => { const p = n.renderedPosition(); return [p.x - 3, p.y - 4, p.x + 3, p.y + 2]; });
-    cy.batch(() => { for (const n of inTurn) {
-      const group = kindOf(n) === GROUP, p = n.renderedPosition(), w = widths.get(n.id())!, h = size(n) * 1.25, y = group ? p.y - h / 2 : p.y + 4, r = [p.x - w / 2, y, p.x + w / 2, y + h];
-      const room = !taken.some((t) => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]) && (kindOf(n) === 0 || (r[0] > -4 && r[2] < cy.width() + 4 && (group || !n.neighborhood("[kind = 0].quiet").length)));
-      n.toggleClass("quiet", !group && !room);
-      if (group || room) taken.push(r);
-    } });
+    const k = grown(), noted = cy.zoom() > 0.97, taken = tags.filter((t) => kindOf(t.node) === 0).map((t) => { const p = t.node.renderedPosition(); return { of: t, r: [p.x - 3, p.y - 3, p.x + 3, p.y + 2] }; });
+    for (const t of tags) {
+      const p = t.node.renderedPosition(), near = t.node.hasClass("near"), full = noted || near, s = full ? t.full : t.name, w = s.w * k, y = t.group ? p.y - t.name.h / 2 : p.y + BELOW * k, h = (s.h - (t.group ? 0 : BELOW)) * k;
+      t.at = [p.x - w / 2, y, p.x + w / 2, y + h];
+      const [x1, y1, x2, y2] = t.at;
+      t.shown = t.group || near || !taken.some((o) => o.of !== t && x1 + 1 < o.r[2] && x2 - 1 > o.r[0] && y1 + 1 < o.r[3] && y2 - 1 > o.r[1]);
+      if (t.shown) taken.push({ of: t, r: t.at });
+      t.tag.style.cssText += `;font-size:${t.size * (t.group ? 1 : k)}px;transform:translate(${p.x.toFixed(1)}px,${y.toFixed(1)}px) translateX(-50%)`;
+      t.tag.hidden = !t.shown; t.notes.hidden = !full; t.tag.classList.toggle("near", near); t.tag.classList.toggle("faded", t.node.hasClass("faded"));
+    }
   };
-  let frame = 0;
-  cy.on("zoom resize", () => { frame ||= requestAnimationFrame(() => { frame = 0; names(); }); });
-  cy.on("dragfree", names);
+  cy.on("zoom", () => { cy.style().update(); });
+  cy.on("render", names);
   names();
+  /** What is at a place on the map: a dot, or the name it goes by. */
+  const at = (e: cytoscape.EventObject): string => {
+    if (e.target !== cy && e.target.isNode()) return e.target.id();
+    const { x, y } = e.renderedPosition;
+    return tags.find((t) => t.shown && x >= t.at[0] - 4 && x <= t.at[2] + 4 && y >= t.at[1] - 4 && y <= t.at[3] + 2)?.node.id() ?? "";
+  };
 
   // what is lit: whoever was tapped, else whoever the pointer is on, else what the search matches
   let held = "";
@@ -75,7 +94,7 @@ function draw(box: HTMLElement) {
   };
   const light = (id: string) => {
     if (!id) return search();
-    const keep = cy.getElementById(id).closedNeighborhood();
+    const keep = cy.getElementById(under.get(id) ?? id).closedNeighborhood();
     cy.elements().removeClass("faded near").not(keep).addClass("faded"); keep.addClass("near");
   };
   const value = (v: Node["data"][string]) => { const s = Array.isArray(v) ? v.join(", ") : String(v); return /^https?:\/\//.test(s) ? el("a", { href: s, target: "_blank", rel: "noopener noreferrer", textContent: s.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") }) : s; };
@@ -83,28 +102,32 @@ function draw(box: HTMLElement) {
     held = id; light(id); info.replaceChildren();
     const n = byId.get(id);
     if (!n) return;
-    const fields = Object.entries(n.data), linked = cy.getElementById(id).neighborhood("node").map((m) => m as cytoscape.NodeSingular);
+    const fields = Object.entries(n.data), linked = [...new Set(g.edges.flatMap((e) => (e.from === id ? [e.to] : e.to === id ? [e.from] : [])))].map((x) => byId.get(x)!);
     info.append(el("h2", {}, el("a", { href: `/${n.tab}/${n.row}`, textContent: n.label })));
     if (fields.length) info.append(el("dl", { className: "pairs" }, ...fields.flatMap(([k, v]) => [el("dt", { textContent: k.replaceAll("_", " ") }), el("dd", {}, value(v))])));
-    if (linked.length) info.append(el("p", { className: "linked" }, ...linked.map((m) => el("button", { type: "button", textContent: m.data("label"), onclick: () => { pick(m.id()); cy.animate({ center: { eles: m } }, { duration: calm ? 0 : 200 }); } }))));
+    if (linked.length) info.append(el("p", { className: "linked" }, ...linked.map((m) => el("button", { type: "button", textContent: m.label, onclick: () => { pick(m.id); cy.animate({ center: { eles: cy.getElementById(under.get(m.id) ?? m.id) } }, { duration: calm ? 0 : 200 }); } }))));
   };
   const fly = (name: string) => {
-    const b = cy.nodes().filter((n) => n.data("home") === name).boundingBox({ includeLabels: false }), side = Math.min(60, W * 0.14);
-    const zoom = Math.min((cy.width() - side * 2) / b.w, (cy.height() - 84) / b.h, 4);
-    cy.animate({ zoom, pan: { x: cy.width() / 2 - ((b.x1 + b.x2) / 2) * zoom, y: 12 + cy.height() / 2 - ((b.y1 + b.y2) / 2) * zoom } }, { duration: calm ? 0 : 250 });
+    // everyone in the group with their names, never so far in that it's one person and the dark
+    const all = tags.filter((t) => t.node.data("home") === name).map((t) => { const p = t.node.position(); return { x1: p.x - t.full.w / 2, x2: p.x + t.full.w / 2, y1: p.y - 14, y2: p.y + t.full.h }; });
+    const x1 = Math.min(...all.map((b) => b.x1)), x2 = Math.max(...all.map((b) => b.x2)), y1 = Math.min(...all.map((b) => b.y1)), y2 = Math.max(...all.map((b) => b.y2));
+    const zoom = Math.max(Math.min((cy.width() - 16) / (x2 - x1), (cy.height() - 24) / (y2 - y1), 1.8), 1), tall = (y2 - y1) * zoom > cy.height() - 24; // what is under a name shows from 1
+    cy.animate({ zoom, pan: { x: cy.width() / 2 - ((x1 + x2) / 2) * zoom, y: tall ? 44 - y1 * zoom : cy.height() / 2 - ((y1 + y2) / 2) * zoom } }, { duration: calm ? 0 : 250 });
   };
-  cy.on("tap", (e) => { if (e.target === cy) pick(""); });
-  cy.on("tap", "node", (e) => { if (kindOf(e.target) === GROUP) fly(e.target.data("home")); else pick(e.target.id()); });
-  cy.on("mouseover", "node", (e) => { box.style.cursor = "pointer"; if (!held && !input.value && kindOf(e.target) !== GROUP) light(e.target.id()); });
-  cy.on("mouseout", "node", () => { box.style.cursor = ""; if (!held && !input.value) light(""); });
+  cy.on("tap", (e) => { const id = at(e), group = groups.find((name) => groupId(name) === id); if (group) fly(group); else pick(id); });
+  let on = "";
+  cy.on("mousemove", (e) => { const id = at(e); if (id === on) return; on = id; box.style.cursor = id ? "pointer" : ""; if (!held && !input.value) light(byId.has(id) ? id : ""); });
+  cy.on("mouseout", (e) => { if (e.target === cy && on) { on = ""; box.style.cursor = ""; if (!held && !input.value) light(""); } });
   const typed = () => pick(""), zooms = document.querySelectorAll<HTMLButtonElement>("[data-zoom]");
   input.addEventListener("input", typed);
   for (const b of zooms) b.onclick = () => {
-    const by = Number(b.dataset.zoom), zoom = by ? cy.zoom() * by : 1 / scale, mid = { x: cy.width() / 2, y: cy.height() / 2 };
-    cy.animate(by ? { zoom: { level: zoom, renderedPosition: mid } } : { zoom, pan: { x: 0, y: 0 } }, { duration: calm ? 0 : 200 });
+    const by = Number(b.dataset.zoom), zoom = Math.min(by ? cy.zoom() * by : rest, cy.maxZoom()), mid = { x: cy.width() / 2, y: cy.height() / 2 };
+    // closer is closer to someone: the middle of the map is often the gap between two groups
+    const far = (n: cytoscape.NodeSingular) => Math.hypot(n.renderedPosition().x - mid.x, n.renderedPosition().y - mid.y), who = tags.filter((t) => !t.group).map((t) => t.node).sort((a, b) => far(a) - far(b))[0]?.position();
+    cy.animate(by > 1 && who ? { zoom, pan: { x: mid.x - who.x * zoom, y: mid.y - who.y * zoom } } : by ? { zoom: { level: zoom, renderedPosition: mid } } : { zoom, pan: { x: 0, y: 0 } }, { duration: calm ? 0 : 200 });
   };
   search();
-  return () => { input.removeEventListener("input", typed); info.replaceChildren(); cancelAnimationFrame(frame); cy.destroy(); };
+  return () => { input.removeEventListener("input", typed); info.replaceChildren(); over.remove(); cy.destroy(); };
 }
 
 const box = document.querySelector<HTMLElement>("[data-graph]");
