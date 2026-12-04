@@ -149,8 +149,21 @@ async function open(browser: import("playwright").Browser, context: object) {
 
   // the planner changes the day while it's open: coming back to the page shows it
   await api("PATCH", `/${bank}`, { title: "call the bank about the card" });
+  // his calendars are asked at the same time. their answer starts first and ends last, the new tasks come in between: the meetings must not bring back the old ones
+  await page.evaluate(() => {
+    const json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const said = await json.call(this);
+      if (this.url.includes("/api/_meetings")) { await new Promise((r) => setTimeout(r, 1500)); setTimeout(() => { document.body.dataset.met = "yes"; }, 100); }
+      return said;
+    };
+  });
+  await page.route(`${origin}/daily`, async (r) => { await new Promise((go) => setTimeout(go, 700)); await r.fallback(); });
   await page.evaluate(() => dispatchEvent(new Event("focus")));
   await card(page, "call the bank about the card").waitFor();
+  await page.locator("body[data-met]").waitFor();
+  assert.equal(await card(page, "call the bank about the card").count(), 1, "the planner's words are still there after the meetings came");
+  await page.unroute(`${origin}/daily`);
 
   // search dims what doesn't match and finds other days
   await page.getByRole("searchbox").fill("flip turns");

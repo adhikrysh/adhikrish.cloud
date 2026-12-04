@@ -123,7 +123,8 @@ export class Store {
     const { first, last } = monthOf(this.model.date);
     const r = await fetch(`/api/_meetings?from=${first}&to=${last}`, { redirect: "manual" }).catch(() => null);
     if (!r?.ok) return;
-    this.state = { ...this.state, ...((await r.json()) as Pick<State, "meetings" | "calendars">) };
+    const { meetings, calendars } = (await r.json()) as Pick<State, "meetings" | "calendars">;
+    this.state = { ...this.state, meetings, calendars }; // copied after the wait: a task may have changed during it
     for (const f of this.listeners) f();
   }
 }
