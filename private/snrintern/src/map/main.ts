@@ -21,7 +21,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 /** A name in lines no wider than WIDE; the first has `less` of it. */
 const wrap = (text: string, size: number, less = 0) => text.split(/\s+/).reduce<string[]>((lines, word) => { const last = lines.at(-1); if (last !== undefined && measure(`${last} ${word}`, size) <= WIDE - (lines.length === 1 ? less : 0)) lines[lines.length - 1] = `${last} ${word}`; else lines.push(word); return lines; }, []);
 
-function draw(box: HTMLElement) {
+function draw(box: HTMLElement, picked = "") {
   const g = JSON.parse(box.dataset.graph!) as Graph, info = document.querySelector<HTMLElement>(".map-info")!, input = document.querySelector<HTMLInputElement>(".search input")!, results = document.querySelector(".results")!;
   const W = box.clientWidth, H = box.clientHeight, big = W < 560 ? 16 : 20;
   const byId = new Map(g.nodes.map((n) => [n.id, n])), kind = new Map(g.tabs.map((t, i) => [t.slug, Math.min(i, SHAPES.length - 1)])), kindOf = (n: cytoscape.NodeSingular) => n.data("kind") as number;
@@ -126,13 +126,14 @@ function draw(box: HTMLElement) {
     const far = (n: cytoscape.NodeSingular) => Math.hypot(n.renderedPosition().x - mid.x, n.renderedPosition().y - mid.y), who = tags.filter((t) => !t.group).map((t) => t.node).sort((a, b) => far(a) - far(b))[0]?.position();
     cy.animate(by > 1 && who ? { zoom, pan: { x: mid.x - who.x * zoom, y: mid.y - who.y * zoom } } : by ? { zoom: { level: zoom, renderedPosition: mid } } : { zoom, pan: { x: 0, y: 0 } }, { duration: calm ? 0 : 200 });
   };
-  search();
-  return () => { input.removeEventListener("input", typed); info.replaceChildren(); over.remove(); cy.destroy(); };
+  if (picked) pick(picked); else search();
+  return () => { input.removeEventListener("input", typed); over.remove(); cy.destroy(); return held; }; // whoever is picked, for the map drawn next
 }
 
 const box = document.querySelector<HTMLElement>("[data-graph]");
 if (box) document.fonts.ready.then(() => { // names are measured, so the font comes first
-  // a phone turned on its side has another shape of box, so everyone stands somewhere else
+  // a phone turned on its side has another shape of box, so everyone stands somewhere else; a box with no width has nowhere to stand
   let clear = draw(box), width = box.clientWidth;
-  new ResizeObserver(() => { if (box.clientWidth !== width) { width = box.clientWidth; clear(); clear = draw(box); } }).observe(box);
+  const fit = () => { if (box.clientWidth && box.clientWidth !== width) { width = box.clientWidth; clear = draw(box, clear()); } };
+  new ResizeObserver(() => requestAnimationFrame(fit)).observe(box); // on the next frame: cytoscape watches the box too, and can't start to while it is being told of a change
 });

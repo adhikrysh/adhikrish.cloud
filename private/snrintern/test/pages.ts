@@ -86,6 +86,16 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   assert.match(await page.locator(".map-info h2 a").getAttribute("href") ?? "", /^\/people\/\d+$/);
   assert.match(await page.locator(".map-info dl").innerText(), /company\s+Example Orbital/);
   await shot("picked");
+  // a window of another width draws the map again, and they stay picked
+  const size = page.viewportSize()!;
+  for (const width of [size.width === 390 ? 664 : 500, size.width]) {
+    const was = (await map(page)).box.w;
+    await page.setViewportSize({ width, height: size.height }); await settle(page);
+    const again = await map(page);
+    assert.notEqual(again.box.w, was, `${name}: the map is another width`);
+    assert.equal(await page.locator(".map-info h2").innerText(), "Gil Graph");
+    assert.deepEqual(again.nodes.filter((n) => n.lit).map((n) => n.label).sort(), picked.filter((n) => n.lit).map((n) => n.label).sort());
+  }
   // a linked name goes to them
   await page.locator(".linked button", { hasText: "Ada Lovelace" }).click(); await settle(page);
   assert.equal(await page.locator(".map-info h2").innerText(), "Ada Lovelace");
