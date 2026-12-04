@@ -91,12 +91,33 @@ garmin's labels are taken as garmin returns them for each day, never re-derived 
 
 - **steps and intensity** judge yesterday: today isn't finished, so it's shown as "so far" and never judged.
 - **"today" means today where you are** (garmin's dates are local, so today or yesterday in utc). if the newest synced day is older than that, nothing reads as today, yesterday or "so far": days show their dates, so stale data can't pass for current.
+- **a number that comes with a run** (vo2max, marked `change`) is judged over all its readings, and its box is the last 14 readings, not the last 14 days.
 - **there is no list of days.** a chart's dot opens its day, and a search (`2026-11`, `poor`) lists the days that match. a found day reads as its big picture: every metric judged good or bad that day gives its words ("poor sleep", "well recovered"), at most two, bad first, else "an ordinary day".
 - **a row opens the metric's page**: the value and its verdict, then a zoomable chart (lightweight-charts, a file beside the worker at `/_charts-<version>.js`). metrics with a stream open on `1d` / `3d` of it; `10d` to `all` show one dot per day; your usual shows as dashed lines only where the verdict is your own history. a click on a dot opens that day.
 
 all of this is arithmetic in the worker at render time: no model, so no cost, and the same numbers always read the same.
 
+## what garmin has that we don't keep
+
+every endpoint of the personal api was read on 4 december 2026 and compared with what the sync stores. this is the rest, so that nothing is missing by accident:
+
+| what | why it isn't kept |
+|---|---|
+| second-by-second heart rate, pace and gps of a workout (the fit file) | big, and the summary, zones and fastest splits answer what we ask. the first thing to add if a run should open on its own chart |
+| laps, hill-adjusted pace, running form (ground contact, stride, bounce), power zones | nothing reads them yet. hill-adjusted pace is the most useful of them |
+| garmin's count of sets and reps | the watch calls every exercise "unknown". the agent logs the real lifts |
+| what charged and drained the body battery, event by event | the stream and the day's totals are kept |
+| vigorous minutes and days from fitness age, with garmin's targets | the day's vigorous minutes are kept, so these can be worked out |
+| heart rate zone limits, last night's breathing, the night's best 5 minutes of hrv | close copies of numbers that are kept |
+| blood oxygen | empty: the watch isn't measuring it |
+| food, water | empty: not logged in garmin |
+| bmi, muscle, bone, body water | empty or worked out from weight: they need a garmin scale |
+
+**why a field can't go missing in silence again.** the replies are typed from real ones ([`src/garmin-replies.ts`](../private/snrintern/src/garmin-replies.ts)), so reading a field from the wrong place doesn't compile. and `bun test` fails if any field of the health tab never gets a value from the sync.
+
 ## misconceptions we hit
+
+**wrong:** a field with no values means the watch doesn't measure it. **why it fails:** a missing field and a field looked for in the wrong place look the same. vo2max's date sits one level deeper than the sync looked, so every reading was dropped, and the test's fake garmin always failed that call, so the test agreed. **instead:** ask garmin itself before saying it doesn't have something.
 
 **wrong:** you need the unofficial `garminconnect` python library and a home ip (the thinkpad) to get garmin data. **why it fails:** that library exists because garmin had no personal api; it logs in like the phone app and fights garmin's bot protection. garmin now has an official one for exactly this. **instead:** a key you make yourself, a 24 hour token, plain https from the worker. no login, no python, no thinkpad.
 
@@ -114,7 +135,7 @@ all of this is arithmetic in the worker at render time: no model, so no cost, an
 
 1. **a normal hour.** recent days refresh every third hour; other hours fill owed detail, then make no calls once nothing is owed.
 2. **the key expires** (garmin emails a week before). the token call fails, the worker logs `garmin token: <status>`, no rows change, the pages keep showing what's stored. fix: make a new key, update 1password, `cf workers secrets update GARMIN_API_KEY --worker snrintern`.
-3. **garmin is down or one endpoint fails.** a failed call reads as nothing; that field is just missing for that day and the next run fills it. one broken endpoint (vo2max failing every time in the test) never stops the rest.
+3. **garmin is down or one endpoint fails.** a failed call reads as nothing; that field is just missing for that day and the next run fills it. one broken endpoint (vo2max failing for the recent days in the test) never stops the rest.
 4. **you don't wear the watch for a week.** those days have no row. the box's line breaks over gaps longer than 2 days; the band uses the days that exist.
 5. **the worker is deployed with a new field in the definition.** existing rows lack it until the next fetch of that day merges it in; for old days that means never, unless the backfill state is reset.
 
@@ -129,7 +150,7 @@ all of this is arithmetic in the worker at render time: no model, so no cost, an
 ## changing it safely
 
 - **a new metric on the dashboard:** add it to a `metrics` view in the definition (`PUT /api/_tabs/health`); with a `goal` it also joins the line, which moves the whole line. keep `test/fixtures/tabs.json` in step, run `bun test`.
-- **a new garmin field:** map it in `daily()` or `summary()` in `src/garmin.ts`, add the field to the definition, and extend the fake in `test/fake-garmin.ts` (real response shapes, made-up numbers).
+- **a new garmin field:** write its place in the reply in `src/garmin-replies.ts`, map it in `daily()` or `summary()` in `src/garmin.ts`, add the field to the definition, and extend the fake in `test/fake-garmin.ts` (real response shapes, made-up numbers).
 - **refetching history** (after adding a field): delete the `garmin_backfill` key from `meta`; the next runs walk back again and merge the new field in.
 
 ## open questions

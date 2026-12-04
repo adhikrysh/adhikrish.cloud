@@ -1,10 +1,12 @@
 // A fake of garmin's Personal API for the e2e test: the same paths, auth and response shapes as the real one (taken from real
 // responses), with made-up numbers. History starts HISTORY days ago; one day was never worn; intraday detail only exists for
-// the last 120 days, like garmin; vo2max always fails, to prove one broken endpoint doesn't sink a run; sleep refuses ranges
+// the last 120 days, like garmin; vo2max has one reading, from a run, and fails for any range with
+// today in it, to prove one broken endpoint doesn't sink a run; sleep refuses ranges
 // over 30 days, like garmin. Every request is counted, so the test can check each run stays under the free plan's limit.
 const DAY = 86_400_000;
 export const HISTORY = 150; // past garmin's 120-day intraday window, so the oldest days get numbers but no detail
 export const NOT_WORN = 10; // days ago
+export const VO2_DAY = 40; // days ago
 const KEY = "test-garmin-key", TOKEN = "fake-bearer-token";
 
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -46,9 +48,11 @@ function sleep(date: string) {
   const n = numbers(date), bed = midnightGmt(date) - 8 * 3600_000 - 20 * 60_000; // 11:40pm local the night before, as a "local" epoch
   return {
     calendarDate: date, sleepTimeSeconds: n.sleepSeconds, deepSleepSeconds: 5400, lightSleepSeconds: n.sleepSeconds - 5400 - 6000,
-    remSleepSeconds: 6000, awakeSleepSeconds: 900, napTimeSeconds: 0, avgHeartRate: 49.6, avgSleepStress: 14.2,
+    remSleepSeconds: 6000, awakeSleepSeconds: 900, napTimeSeconds: ago(date) === 20 ? 1500 : 0, avgHeartRate: 49.6, avgSleepStress: 14.2,
     sleepStartTimestampLocal: bed, sleepEndTimestampLocal: bed + n.sleepSeconds * 1000 + 900_000,
-    sleepScores: { overall: { value: 84, qualifierKey: "GOOD" } }, sleepNeed: { actual: 540, baseline: 480, feedback: "HIGHLY_INCREASED" },
+    sleepScores: { overall: { value: 84, qualifierKey: "GOOD" }, remPercentage: { value: 19, qualifierKey: "FAIR", optimalStart: 21, optimalEnd: 31 },
+      deepPercentage: { value: 21, qualifierKey: "EXCELLENT", optimalStart: 16, optimalEnd: 33 }, restlessness: { qualifierKey: "GOOD" } },
+    sleepNeed: { actual: 540, baseline: 480, feedback: "HIGHLY_INCREASED" }, nextSleepNeed: { actual: 510, baseline: 480, feedback: "INCREASED" },
     sleepScoreFeedback: "POSITIVE_OPTIMAL_STRUCTURE", sleepScoreInsight: "NONE", sleepScorePersonalizedInsight: "STRESS_POS_EXCELLENT_OR_GOOD_SLEEP_RESTFUL_DAY",
   };
 }
@@ -129,7 +133,11 @@ export function startFakeGarmin() {
         return json({ hrvSummaries: range(seg[4], seg[5]).filter(worn).map((d) => ({ calendarDate: d, lastNightAvg: numbers(d).hrv, weeklyAvg: 55,
           status: "BALANCED", feedbackPhrase: "HRV_BALANCED_4", baseline: { balancedLow: 48, balancedUpper: 62 } })) });
       }
-      if (p.startsWith("/metrics-service/metrics/maxmet/daily/")) return json({ error: "boom" }, 500);
+      if (p.startsWith("/metrics-service/metrics/maxmet/daily/")) {
+        const days = range(seg[5], seg[6]);
+        if (days.includes(daysAgo(0))) return json({ error: "boom" }, 500);
+        return json(days.filter((d) => d === daysAgo(VO2_DAY)).map((d) => ({ generic: { calendarDate: d, vo2MaxPreciseValue: 51.7, vo2MaxValue: 52, sport: "RUNNING", subSport: "GENERIC" }, cycling: null })));
+      }
       if (p.startsWith("/weight-service/weight/range/")) {
         // weigh-ins 20 days ago (a day the agent logged nothing) and yesterday (the agent logged 69.4 by hand, with no time)
         const ins = [[20, 70_100, 15.2, 501], [1, 69_800, undefined, 502]] as const;

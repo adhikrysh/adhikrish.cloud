@@ -28,10 +28,10 @@ export class Garmin {
     return g;
   }
   /** GET a path; an error status or a body that isn't json reads as nothing, so one missing endpoint never sinks the run. */
-  async get(path: string): Promise<any> {
+  async get<T>(path: string): Promise<T | null> { // T: the reply's shape, from src/garmin-replies.ts
     this.calls++;
     const r = await fetch(`${this.base}${path}`, { headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json" } });
     if (!r.ok) { console.log(`garmin ${r.status} ${path.split("?")[0]}`); return null; }
-    return r.json().catch(() => null);
+    return r.json().catch(() => null) as Promise<T | null>;
   }
 }

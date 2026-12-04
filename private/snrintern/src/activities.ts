@@ -15,6 +15,7 @@
 // The watch's raw files (FIT) are never stored: every number worth keeping is in garmin's summaries.
 import * as db from "./db.ts";
 import { type Garmin, num, round, wall, words } from "./garmin-client.ts";
+import type { Activity, ActivityDetail, Weights } from "./garmin-replies.ts";
 import { checkRow, type Data, type Tab } from "./schema.ts";
 
 export const TRAINING = "training";
@@ -26,7 +27,6 @@ const FILLS = ["type", "title"]; // the agent's, but garmin fills them when a ro
 export const RECENT = 20; // activities listed when checking for new ones
 export const PAGE = 100; // most activities listed in one backfill call
 
-type Activity = Record<string, any>;
 export const hasAgent = (row: Data) => AGENT_ONLY.some((k) => row[k] !== undefined && row[k] !== null && row[k] !== "");
 
 /** garmin's activity type as the sport you'd say: every kind of run is a run, and one nobody planned for keeps garmin's own word
@@ -80,12 +80,12 @@ export function fromList(a: Activity): Data | null {
     avg_cadence: positive(whole(a.averageRunningCadenceInStepsPerMinute)),
     fastest_1k_s: whole(a.fastestSplit_1000), fastest_5k_s: whole(a.fastestSplit_5000), fastest_10k_s: whole(a.fastestSplit_10000),
   };
-  for (let z = 1; z <= 5; z++) out[`hr_zone_${z}_min`] = minutes(a[`hrTimeInZone_${z}`]);
+  for (const z of [1, 2, 3, 4, 5] as const) out[`hr_zone_${z}_min`] = minutes(a[`hrTimeInZone_${z}`]);
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined && v !== null)) as Data;
 }
 
 /** The detail call's extras: what you told the watch after (perceived effort, how you felt) and stamina at the start and end. */
-export function fromDetail(d: any): Data {
+export function fromDetail(d: ActivityDetail | null): Data {
   const s = d?.summaryDTO ?? {}, out: Data = {};
   const rpe = num(s.directWorkoutRpe), feel = num(s.directWorkoutFeel);
   if (rpe !== undefined && rpe >= 10) out.watch_rpe = Math.min(10, Math.round(rpe / 10)); // garmin keeps 10 to 100
@@ -191,24 +191,24 @@ export class Book {
 /** Lists activities (newest first, from `start`) and maps them, fetching each new one's detail: 1 call plus 1 per new
  * activity. `null` when the listing failed. */
 export async function fetchActivities(g: Garmin, book: Book, start: number, limit: number): Promise<Data[] | null> {
-  const list = await g.get(`/activitylist-service/activities/search/activities?start=${start}&limit=${limit}`);
+  const list = await g.get<Activity[]>(`/activitylist-service/activities/search/activities?start=${start}&limit=${limit}`);
   if (!Array.isArray(list)) return null;
   const records: Data[] = [];
   for (const a of list) {
     const data = fromList(a);
     if (!data) continue;
-    if (!book.has(Number(data.garmin_id))) Object.assign(data, fromDetail(await g.get(`/activity-service/activity/${data.garmin_id}`)));
+    if (!book.has(Number(data.garmin_id))) Object.assign(data, fromDetail(await g.get<ActivityDetail>(`/activity-service/activity/${data.garmin_id}`)));
     records.push(data);
   }
   return records;
 }
 
 /** garmin's weigh-ins (the weight range call's daily summaries) as body rows: the day's latest weigh-in. */
-export function weighIns(weight: any): Data[] {
+export function weighIns(weight: Weights | null): Data[] {
   const out: Data[] = [];
   for (const w of weight?.dailyWeightSummaries ?? []) {
     const l = w?.latestWeight ?? {}, kg = round((l.weight ?? NaN) / 1000);
-    if (kg === undefined || typeof w.summaryDate !== "string" || num(l.samplePk) === undefined) continue;
+    if (kg === undefined || typeof w.summaryDate !== "string" || l.samplePk === undefined) continue;
     const local = num(l.date), gmt = num(l.timestampGMT);
     const at = local !== undefined && gmt !== undefined ? `${wall(local)}${offset(Math.round((local - gmt) / 60_000))}` : w.summaryDate;
     const row: Data = { at, garmin_id: l.samplePk, bodyweight_kg: kg };

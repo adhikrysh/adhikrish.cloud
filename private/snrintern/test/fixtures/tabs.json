@@ -643,6 +643,22 @@
    },
    {
     "kind": "metrics",
+    "label": "fitness",
+    "metrics": [
+     {
+      "field": "vo2max",
+      "better": "higher",
+      "change": true
+     },
+     {
+      "field": "fitness_age",
+      "better": "lower",
+      "change": true
+     }
+    ]
+   },
+   {
+    "kind": "metrics",
     "label": "recovery",
     "metrics": [
      {
@@ -783,22 +799,6 @@
       "per": "week",
       "finished": true,
       "better": "higher"
-     }
-    ]
-   },
-   {
-    "kind": "metrics",
-    "label": "fitness",
-    "metrics": [
-     {
-      "field": "vo2max",
-      "better": "higher",
-      "change": true
-     },
-     {
-      "field": "fitness_age",
-      "better": "lower",
-      "change": true
      }
     ]
    },
@@ -1027,6 +1027,27 @@
    },
    {
     "name": "sleep_need_feedback",
+    "type": "text",
+    "section": "sleep"
+   },
+   {
+    "name": "sleep_need_tonight_min",
+    "type": "int",
+    "unit": "min",
+    "section": "sleep"
+   },
+   {
+    "name": "sleep_rem_quality",
+    "type": "text",
+    "section": "sleep"
+   },
+   {
+    "name": "sleep_deep_quality",
+    "type": "text",
+    "section": "sleep"
+   },
+   {
+    "name": "sleep_stillness",
     "type": "text",
     "section": "sleep"
    },

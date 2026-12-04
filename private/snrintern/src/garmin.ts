@@ -12,6 +12,7 @@
 import * as activities from "./activities.ts";
 import * as db from "./db.ts";
 import { addDays, DAY, Garmin, type GarminEnv, iso, localMinute, mins, num, round, wall, words } from "./garmin-client.ts";
+import type * as Replies from "./garmin-replies.ts";
 import { checkRow, type Data, type Tab } from "./schema.ts";
 
 const TAB = "health";
@@ -24,11 +25,11 @@ const RECENT_EVERY = 3; // hours between checks of the recent days
 /** Every daily number garmin has for each day in [start, end], keyed by date, and the weigh-ins (for the body tab): five range calls. */
 async function daily(g: Garmin, start: string, end: string): Promise<{ days: Map<string, Data>; weights: Data[] }> {
   const [summaries, sleeps, hrv, vo2, weight] = await Promise.all([
-    g.get(`/usersummary-service/v2/dailysummaries?startDate=${start}&endDate=${end}`),
-    g.get(`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${start}&endDate=${end}`),
-    g.get(`/hrv-service/hrv/daily/${start}/${end}`),
-    g.get(`/metrics-service/metrics/maxmet/daily/${start}/${end}`),
-    g.get(`/weight-service/weight/range/${start}/${end}?includeAll=true`),
+    g.get<Replies.DailySummaries>(`/usersummary-service/v2/dailysummaries?startDate=${start}&endDate=${end}`),
+    g.get<Replies.Sleeps>(`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${start}&endDate=${end}`),
+    g.get<Replies.HrvDays>(`/hrv-service/hrv/daily/${start}/${end}`),
+    g.get<Replies.MaxMet>(`/metrics-service/metrics/maxmet/daily/${start}/${end}`),
+    g.get<Replies.Weights>(`/weight-service/weight/range/${start}/${end}?includeAll=true`),
   ]);
   const days = new Map<string, Data>();
   const day = (date: unknown) => {
@@ -39,6 +40,7 @@ async function daily(g: Garmin, start: string, end: string): Promise<{ days: Map
   const put = (row: Data | null, values: Record<string, unknown>) => {
     if (row) for (const [k, v] of Object.entries(values)) if (v !== undefined && v !== null) row[k] = v as number | string;
   };
+  const level = (v: unknown) => (num(v) !== undefined && (v as number) >= 0 ? (v as number) : undefined); // garmin writes -1 for "not measured"
   for (const s of summaries?.data ?? []) {
     if (s.includesWellnessData === false) continue;
     const mod = num(s.intensityMinutes?.moderate), vig = num(s.intensityMinutes?.vigorous);
@@ -51,8 +53,7 @@ async function daily(g: Garmin, start: string, end: string): Promise<{ days: Map
       // garmin's own count: a vigorous minute is worth two
       intensity_min: mod === undefined && vig === undefined ? undefined : (mod ?? 0) + 2 * (vig ?? 0),
       stress_qualifier: words(s.stress?.qualifier), body_battery_feedback: words(s.bodyBattery?.endOfDayDynamicFeedbackEvent?.feedbackLongType),
-      stress_avg: num(s.stress?.avgLevel) !== undefined && s.stress.avgLevel >= 0 ? s.stress.avgLevel : undefined,
-      stress_max: num(s.stress?.maxLevel) !== undefined && s.stress.maxLevel >= 0 ? s.stress.maxLevel : undefined,
+      stress_avg: level(s.stress?.avgLevel), stress_max: level(s.stress?.maxLevel),
       stress_rest_min: mins(s.stress?.restDurationInMillis, 60_000), stress_low_min: mins(s.stress?.lowStressDurationInMillis, 60_000),
       stress_medium_min: mins(s.stress?.mediumStressDurationInMillis, 60_000), stress_high_min: mins(s.stress?.highStressDurationInMillis, 60_000),
       body_battery_high: num(s.bodyBattery?.maxValue), body_battery_low: num(s.bodyBattery?.minValue),
@@ -69,7 +70,10 @@ async function daily(g: Garmin, start: string, end: string): Promise<{ days: Map
       sleep_hr: round(s.avgHeartRate, 0), sleep_stress: round(s.avgSleepStress, 0),
       bedtime: wall(s.sleepStartTimestampLocal), wake_time: wall(s.sleepEndTimestampLocal),
       sleep_feedback: words(s.sleepScoreFeedback), sleep_insight: words(s.sleepScorePersonalizedInsight) ?? words(s.sleepScoreInsight),
-      sleep_need_feedback: words(s.sleepNeed?.feedback),
+      sleep_need_feedback: words(s.sleepNeed?.feedback), sleep_need_tonight_min: num(s.nextSleepNeed?.actual), // the night after this one
+      // what garmin made of the night's parts, so a poor score says why
+      sleep_rem_quality: words(s.sleepScores?.remPercentage?.qualifierKey), sleep_deep_quality: words(s.sleepScores?.deepPercentage?.qualifierKey),
+      sleep_stillness: words(s.sleepScores?.restlessness?.qualifierKey),
     });
   }
   for (const h of hrv?.hrvSummaries ?? []) {
@@ -78,7 +82,7 @@ async function daily(g: Garmin, start: string, end: string): Promise<{ days: Map
       hrv_baseline_low: num(h.baseline?.balancedLow), hrv_baseline_high: num(h.baseline?.balancedUpper), hrv_feedback: words(h.feedbackPhrase),
     });
   }
-  for (const v of Array.isArray(vo2) ? vo2 : []) put(day(v.calendarDate), { vo2max: round(v.generic?.vo2MaxPreciseValue ?? v.generic?.vo2MaxValue) });
+  for (const v of Array.isArray(vo2) ? vo2 : []) put(day(v.generic?.calendarDate), { vo2max: round(v.generic?.vo2MaxPreciseValue ?? v.generic?.vo2MaxValue) });
   // a day with only its date is a day the watch wasn't worn
   for (const [date, row] of days) if (Object.keys(row).length === 1) days.delete(date);
   return { days, weights: activities.weighIns(weight) };
@@ -86,11 +90,11 @@ async function daily(g: Garmin, start: string, end: string): Promise<{ days: Map
 
 /** The day summary's numbers that no range call carries: time sitting and active, body battery at wake and during sleep. */
 async function summary(g: Garmin, date: string): Promise<Data> {
-  const u = await g.get(`/usersummary-service/usersummary/daily?calendarDate=${date}`);
+  const u = await g.get<Replies.DaySummary>(`/usersummary-service/usersummary/daily?calendarDate=${date}`);
   const out: Data = {};
   const set = (k: string, v: number | undefined) => { if (v !== undefined) out[k] = v; };
   set("sedentary_min", mins(u?.sedentarySeconds));
-  set("active_min", num(u?.activeSeconds) === undefined && num(u?.highlyActiveSeconds) === undefined ? undefined : mins((u.activeSeconds ?? 0) + (u.highlyActiveSeconds ?? 0)));
+  set("active_min", num(u?.activeSeconds) === undefined && num(u?.highlyActiveSeconds) === undefined ? undefined : mins((u?.activeSeconds ?? 0) + (u?.highlyActiveSeconds ?? 0)));
   set("body_battery_at_wake", num(u?.bodyBatteryAtWakeTime));
   set("body_battery_during_sleep", num(u?.bodyBatteryDuringSleep));
   return out;
@@ -99,23 +103,23 @@ async function summary(g: Garmin, date: string): Promise<Data> {
 /** A day's intraday detail: heart rate every 2 minutes, overnight hrv every 5, body battery's turning points. */
 async function intraday(g: Garmin, date: string): Promise<db.Series> {
   const [hr, hrv, bb] = await Promise.all([
-    g.get(`/wellness-service/wellness/dailyHeartRate?date=${date}`),
-    g.get(`/hrv-service/hrv/${date}`),
-    g.get(`/wellness-service/wellness/bodyBattery/reports/daily?startDate=${date}&endDate=${date}`),
+    g.get<Replies.DayHeartRate>(`/wellness-service/wellness/dailyHeartRate?date=${date}`),
+    g.get<Replies.DayHrv>(`/hrv-service/hrv/${date}`),
+    g.get<Replies.BodyBattery>(`/wellness-service/wellness/bodyBattery/reports/daily?startDate=${date}&endDate=${date}`),
   ]);
   const series: db.Series = {};
   const fromGmt = (start: unknown) => (typeof start === "string" ? Date.parse(`${start.slice(0, 19)}Z`) : NaN);
   const hrStart = fromGmt(hr?.startTimestampGMT);
-  const hrPoints = (hr?.heartRateValues ?? []).filter((p: unknown[]) => num(p?.[0]) !== undefined && num(p?.[1]) !== undefined)
-    .map((p: number[]) => [Math.round((p[0] - hrStart) / 60_000), p[1]] as [number, number]);
+  const hrPoints = (hr?.heartRateValues ?? []).filter((p) => num(p?.[0]) !== undefined && num(p?.[1]) !== undefined)
+    .map((p) => [Math.round((p[0]! - hrStart) / 60_000), p[1]!] as [number, number]);
   if (hrPoints.length && Number.isFinite(hrStart)) series["heart rate"] = { unit: "bpm", points: hrPoints };
-  const hrvPoints = (hrv?.hrvReadings ?? []).filter((r: any) => num(r?.hrvValue) !== undefined && typeof r?.readingTimeLocal === "string")
-    .map((r: any) => [localMinute(date, r.readingTimeLocal), r.hrvValue] as [number, number]);
+  const hrvPoints = (hrv?.hrvReadings ?? []).flatMap((r): [number, number][] =>
+    r.hrvValue !== undefined && num(r.hrvValue) !== undefined && r.readingTimeLocal ? [[localMinute(date, r.readingTimeLocal), r.hrvValue]] : []);
   if (hrvPoints.length) series["overnight hrv"] = { unit: "ms", points: hrvPoints };
-  const report = Array.isArray(bb) ? bb.find((x: any) => x?.date === date) : null;
+  const report = Array.isArray(bb) ? bb.find((x) => x?.date === date) : null;
   const bbStart = fromGmt(report?.startTimestampGMT);
-  const bbPoints = (report?.bodyBatteryValuesArray ?? []).filter((p: unknown[]) => num(p?.[0]) !== undefined && num(p?.[1]) !== undefined)
-    .map((p: number[]) => [Math.round((p[0] - bbStart) / 60_000), p[1]] as [number, number]);
+  const bbPoints = (report?.bodyBatteryValuesArray ?? []).filter((p) => num(p?.[0]) !== undefined && num(p?.[1]) !== undefined)
+    .map((p) => [Math.round((p[0]! - bbStart) / 60_000), p[1]!] as [number, number]);
   if (bbPoints.length && Number.isFinite(bbStart)) series["body battery"] = { points: bbPoints };
   return series;
 }
@@ -166,7 +170,7 @@ export async function sync(env: GarminEnv, now = Date.now()): Promise<SyncReport
     weigh(weights);
     const latest = [...recent.keys()].sort().at(-1);
     if (latest) { // fitness age moves slowly and has no range call: read it for the newest day only
-      const age = round((await g.get(`/fitnessage-service/fitnessage/v2/${latest}`))?.fitnessAge);
+      const age = round((await g.get<Replies.FitnessAge>(`/fitnessage-service/fitnessage/v2/${latest}`))?.fitnessAge);
       if (age !== undefined) recent.get(latest)!.fitness_age = age;
     }
     const ids = await store(env.DB, tab, recent);

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { HISTORY, NOT_WORN, numbers, startFakeGarmin } from "./fake-garmin.ts";
+import { HISTORY, NOT_WORN, VO2_DAY, numbers, startFakeGarmin } from "./fake-garmin.ts";
 
 const root = join(import.meta.dir, "..");
 const artifacts = join(import.meta.dir, "artifacts");
@@ -622,12 +622,17 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(dates).toContain(iso(HISTORY)); // the oldest day: the backfill walked back three chunks and stopped after three empty ones
   expect(rows.length).toBe(HISTORY); // HISTORY + 1 days, minus the unworn one
   const day3 = rows.find((r) => r.date === iso(3));
-  // mapped from five range calls, the day summary and fitness age (newest day only); vo2max failed every time and nothing else did
+  // mapped from five range calls, the day summary and fitness age (newest day only); vo2max failed for the recent days and nothing else did
   expect(day3).toMatchObject({ hrv_ms: numbers(iso(3)).hrv, resting_hr: 46, steps: numbers(iso(3)).steps, intensity_min: 40, stress_rest_min: 420,
     sleep_deep_min: 90, sleep_score: 84, bedtime: `${iso(4)}T23:40`, sleep_feedback: "positive optimal structure",
     sleep_insight: "stress pos excellent or good sleep restful day", hrv_feedback: "hrv balanced", body_battery_feedback: "sleep time passed balanced and inactive",
     sedentary_min: 690, active_min: 60, body_battery_at_wake: 91, updated_by: "garmin" });
   expect(day3.vo2max).toBeUndefined();
+  expect(rows.filter((r) => r.vo2max !== undefined).map((r) => [r.date, r.vo2max])).toEqual([[iso(VO2_DAY), 51.7]]); // the one run that gave a reading
+  expect(day3).toMatchObject({ sleep_rem_quality: "fair", sleep_deep_quality: "excellent", sleep_stillness: "good", sleep_need_tonight_min: 510 });
+  // nothing is dropped in silence: every field the health tab has gets a value from the sync on some day (vo2max never did, for months)
+  const defined = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health.fields.map((f: any) => f.name);
+  expect(defined.filter((name: string) => !rows.some((r) => r[name] !== undefined))).toEqual([]);
   // merge: the recent run re-stored day 1 after its summary was fetched, and the summary's fields survived
   expect(rows.find((r) => r.date === iso(1)).sedentary_min).toBe(690);
   // old days: numbers and the day summary, no intraday (garmin dropped it), and an empty series so they stop being owed
@@ -686,7 +691,8 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(row("resting_hr")).toContain('<rect class="usual"');
   expect(row("body_battery_at_wake")).toContain('<circle class="today good"');
   expect(tabPage).toContain('<a class="metric" href="/body/metrics/bodyweight_kg">'); // the body tab's own numbers, shown here
-  expect(tabPage).not.toContain('href="/health/metrics/vo2max"'); // never had a value: no row
+  expect(row("vo2max")).toContain('<span class="val">51.7</span>'); // one reading, 40 days ago: still the fitness he has
+  expect(tabPage.indexOf(">fitness</span>")).toBeLessThan(tabPage.indexOf(">recovery</span>"));
   // one line on top, worked out again here from the rows alone, one day at a time
   const weighed = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health.views.flatMap((v: any) => v.metrics ?? []).filter((m: any) => m.goal);
   expect(weighed.map((m: any) => m.field)).toEqual(["sleep_min", "steps", "intensity_min"]);

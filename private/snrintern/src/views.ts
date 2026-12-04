@@ -224,6 +224,15 @@ function box(v: Verdict, end: number): string {
   return `<svg class="box" viewBox="0 0 ${W} ${H}" aria-hidden="true">${band}${lines}${dots}</svg>`;
 }
 
+/** Every reading of the tab's slow numbers (`change`), oldest first: vo2max comes with a run, so the window the daily numbers
+ * use can hold one reading or none, and how it moved is the point. */
+async function slowRows(tab: Tab, database: D1Database, list: Metric[]): Promise<db.Row[]> {
+  const names = list.filter((m) => m.change).map((m) => m.field), dateF = dateField(tab);
+  if (!names.length) return [];
+  return (await db.history(database, tab, dateF, names)).map((h) =>
+    ({ id: h.id, [dateF]: h.date, ...Object.fromEntries(names.flatMap((n, i) => (h.values[i] === null ? [] : [[n, h.values[i]]]))) }) as unknown as db.Row);
+}
+
 /** The last 14 readings, evenly spaced, for a number that doesn't come daily. */
 const rare = (rows: db.Row[], dateF: string, field: string) => { const ys = points(rows, dateF, field).map((p) => p.y); return ys.length > 1 ? dotBox(ys.slice(-BOX)) : "<span></span>"; };
 
@@ -234,10 +243,11 @@ async function metrics(v: Extract<View, { kind: "metrics" }>, { tab: own, recent
   if (!tab) return null;
   // another tab's numbers come when they come (a weigh-in), so all of them are read, not the last months'
   const rows = v.tab ? (await db.list(database, tab)).reverse() : await recent(), list = v.tab ? metricsOf(tab) : v.metrics ?? [], dateF = dateField(tab);
+  const slow = v.tab ? rows : await slowRows(tab, database, list);
   const newestDate = rows.length ? String(rows.at(-1)![dateF]) : null, newestT = newestDate ? dayOf(newestDate) : null;
   const data: Record<string, unknown>[] = [];
   const items = list.map((m) => {
-    const f = tab.fields.find((x) => x.name === m.field), verdict = judge(tab, m, rows, newestDate, today);
+    const from = m.change ? slow : rows, f = tab.fields.find((x) => x.name === m.field), verdict = judge(tab, m, from, newestDate, today);
     if (!verdict) return "";
     const t = dayOf(verdict.day[dateF])!;
     const live = liveDay(newestDate, today) ? newestT : null;
@@ -248,7 +258,7 @@ async function metrics(v: Extract<View, { kind: "metrics" }>, { tab: own, recent
     data.push({ field: m.field, name: metricName(m.field), value: verdict.value, shown, verdict: verdict.word || null, tone: verdict.tone || null,
       day: String(verdict.day[dateF]).slice(0, 10), when, ...(m.per === "week" ? { per: "week" } : {}),
       ...(verdict.soFar !== undefined ? { today_so_far: verdict.soFar } : {}), ...(verdict.band ? { usual: verdict.band.map((x) => Math.round(x * 10) / 10) } : {}) });
-    return `<a class="metric" href="/${tab.slug}/metrics/${m.field}"><span class="name">${escape(metricName(m.field))}</span><span class="val${verdict.tone ? ` ${verdict.tone}` : ""}">${escape(shown)}</span><span class="why">${words.join("")}</span>${verdict.box.length > 1 ? box(verdict, t) : rare(rows, dateF, m.field)}</a>`;
+    return `<a class="metric" href="/${tab.slug}/metrics/${m.field}"><span class="name">${escape(metricName(m.field))}</span><span class="val${verdict.tone ? ` ${verdict.tone}` : ""}">${escape(shown)}</span><span class="why">${words.join("")}</span>${!m.change && verdict.box.length > 1 ? box(verdict, t) : rare(from, dateF, m.field)}</a>`;
   }).filter(Boolean);
   return items.length ? result("metrics", v.label, { metrics: data }, `<div class="metrics">${items.join("")}</div>`) : null;
 }
@@ -265,7 +275,7 @@ export async function metricPage(tab: Tab, database: D1Database, name: string): 
   const today = await todayHere(database);
   const [entries, recentStreams, recentRows] = await Promise.all([db.history(database, tab, dateField(tab), [name]),
     metric.stream ? db.recentSeries(database, tab.slug, dateField(tab), STREAM_DAYS) : Promise.resolve([]),
-    db.since(database, tab, dateField(tab), isoDay(today - (RECENT - 1) * DAY))]);
+    metric.change ? slowRows(tab, database, [metric]) : db.since(database, tab, dateField(tab), isoDay(today - (RECENT - 1) * DAY))]);
   const pts = entries.map((h) => ({ t: dayOf(h.date), y: Number(h.values[0]), id: h.id })).filter((p): p is { t: number; y: number; id: number } => p.t !== null && finite(p.y));
   const head = `<h1>${escape(metricName(name))}</h1>`;
   if (!pts.length) return `${head}<p class="lift-best">nothing yet</p>`;
