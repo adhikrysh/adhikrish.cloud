@@ -56,7 +56,7 @@ function topline(label: string, more: string, step?: { prev: string; next: strin
 /** a page's data: the items it draws, and everything those feed, so every link on it can be followed there */
 function model(c: Ctx, page: DayModel["page"], date: string, weeks: Week[], drawn: Task[], more: Partial<DayModel> = {}): DayModel {
   const items = new Set([...drawn, ...drawn.flatMap((t) => chain(t, c.titles))]);
-  return { slug: c.tab.slug, page, date, today: c.today, now: bare(weekAround(c, c.today)), weeks: weeks.map(bare), items: [...items].map(taskOf), ...more };
+  return { slug: c.tab.slug, hint: c.tab.search ?? "search", page, date, today: c.today, now: bare(weekAround(c, c.today)), weeks: weeks.map(bare), items: [...items].map(taskOf), ...more };
 }
 const drawnBy = (m: DayModel) => `<div id="day"></div><script type="application/json" id="day-data">${JSON.stringify(m).replaceAll("<", "\\u003c")}</script><script src="${path}"></script>`; // a "</script>" written in a task can't end this one
 

@@ -1,4 +1,4 @@
-// Views: what a tab opens on, above its list. Each answers one question from the rows, configured in the
+// Views: what a tab opens on, under its search. Each answers one question from the rows, configured in the
 // tab definition (`views`), so a tab added later can use them too. A view with nothing to say renders nothing.
 // Charts are small inline svgs; green is good, red is bad, everything else is grey.
 // Each view computes once and returns both its numbers (`data`, served as json at /api/<tab>/_views for the agents) and its
@@ -7,7 +7,7 @@ import { escape } from "../../../design/html.ts";
 import { chart, type ChartPoint, type ChartStream } from "./charts.ts";
 import * as db from "./db.ts";
 import { dailyData } from "./daily.ts";
-import { graphBox } from "./graph.ts";
+import { mapBox } from "./graph.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
 import { ago, amount, DAY, dateField, dayOf, dotBox, filled, finite, fmt, instantOf, isoDay, liftSeries, mean, metricName, metricsOf, perDay, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
@@ -16,28 +16,30 @@ import { type Metric, type Tab, type View } from "./schema.ts";
 import { sports, year } from "./sports.ts";
 
 export const VIEW_CSS = `
-  .views { margin-top: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .views { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .view h2 { line-height: 1; margin-bottom: 14px; }
   .view .big { font-size: var(--fs-title); color: var(--bright); letter-spacing: -0.02em; line-height: 1.2; }
   .view .sub { color: var(--muted); font-size: var(--fs-small); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .view a { color: inherit; }
-  .score { display: flex; flex-wrap: wrap; gap: 8px 48px; align-items: flex-end; }
-  .score .said { color: var(--muted); }
-  .score + .pairs { margin-top: 16px; }
+  .score { display: flex; flex-wrap: wrap; gap: 4px 24px; color: var(--muted); font-size: var(--fs-small); }
+  .score b { font-weight: 450; color: var(--bright); font-size: var(--fs-title); letter-spacing: -0.02em; }
   .countdown { list-style: none; display: grid; gap: 14px; }
   .countdown li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 6px; align-items: baseline; }
   .countdown.led li { grid-template-columns: 3.2em minmax(0, 1fr) auto; }
   .countdown .lead { color: var(--bright); }
   .countdown small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
   .countdown small.bad { color: var(--bad); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; text-decoration: none; }
-  .card:hover { background: var(--surface); }
-  .card.first { border-color: var(--text); }
-  .card b { font-weight: 450; line-height: 1.25; display: block; color: var(--text); }
-  .card .sub { display: block; }
-  .card .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--faint); font-size: var(--fs-tiny); }
-  .card .foot svg { color: var(--muted); flex: none; margin-left: auto; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; }
+  .card { display: flex; flex-direction: column; min-width: 0; min-height: 122px; padding: 12px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); text-decoration: none; }
+  .card:hover, .card:focus-visible { color: inherit; box-shadow: inset 0 0 0 1px var(--ghost); }
+  .card.now { box-shadow: inset 0 0 0 1px var(--text); }
+  .card h3 { font-size: var(--fs-small); font-weight: 380; line-height: 1.35; overflow-wrap: anywhere; }
+  .card p { font-size: var(--fs-tiny); color: var(--muted); }
+  .card .lead { font-size: var(--fs-heading); font-weight: 450; color: var(--bright); }
+  .card.over h3, .card.over .lead { color: var(--muted); } .card.struck h3 { text-decoration: line-through; }
+  .card footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: auto; padding-top: 10px; }
+  .card small { font-size: var(--fs-tiny); color: var(--faint); min-width: 0; overflow-wrap: anywhere; }
+  .card svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .rowlist { list-style: none; display: grid; gap: 10px; }
   .rowlist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: baseline; }
   .rowlist small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
@@ -294,24 +296,21 @@ ${plot}
 const streamsOf = (recent: { id: number; date: string; series: db.Series }[], name: string): ChartStream[] =>
   recent.filter((r) => r.series[name]?.points?.length).map((r) => ({ date: r.date, id: r.id, points: r.series[name].points })).reverse();
 
-/** Plain rows: your average confidence and how many came true; once `min` (default 10) are scored, the same for each confidence level. Nothing until one is scored. */
+/** How many came true next to how sure you said you were, and for the agents the same for each confidence level. On the page once
+ * `min` (10) are settled: a share of fewer says little. Nothing until one is. */
 function calibration(v: Extract<View, { kind: "calibration" }>, { rows }: Ctx): ViewResult | null {
   const scored = rows.filter((row) => row[v.verdict] !== undefined && Number.isFinite(Number(row[v.confidence])));
   if (!scored.length) return null;
   const right = (rs: db.Row[]) => rs.filter((row) => row[v.verdict] === v.right).length;
-  const said = Math.round(scored.reduce((sum, row) => sum + Number(row[v.confidence]), 0) / scored.length);
-  const items = [["avg confidence", `${said}%`], ["came true", `${right(scored)} of ${scored.length}`]];
-  if (scored.length >= (v.min ?? 10)) {
+  const said = Math.round(mean(scored.map((row) => Number(row[v.confidence])))), enough = scored.length >= (v.min ?? 10);
+  const data: Record<string, string> = { "avg confidence": `${said}%`, "came true": `${right(scored)} of ${scored.length}` };
+  if (enough) {
     const buckets = new Map<number, db.Row[]>();
     for (const row of scored) { const b = Math.round(Number(row[v.confidence]) / 10) * 10; buckets.set(b, [...(buckets.get(b) ?? []), row]); }
-    for (const [b, rs] of [...buckets].sort((a, z) => a[0] - z[0])) items.push([`said ${b}%`, `${right(rs)} of ${rs.length} came true`]);
+    for (const [b, rs] of [...buckets].sort((a, z) => a[0] - z[0])) data[`said ${b}%`] = `${right(rs)} of ${rs.length} came true`;
   }
-  // the score, big: how many came true next to how sure you said you were, as counts until there are enough to make a rate honest;
-  // with `min` scored, each confidence level's record under it. no heading: it's the page's headline
-  const bands = items.slice(2);
-  const body = `<div class="score"><div><p class="big">${right(scored)} of ${scored.length}</p><p class="sub">came true</p></div><div><p class="big said">${said}%</p><p class="sub">you said, on average</p></div></div>`
-    + (bands.length ? `<dl class="pairs">${bands.map(([k, val]) => `<dt>${escape(k)}</dt><dd>${escape(val)}</dd>`).join("")}</dl>` : "");
-  return { ...result("calibration", "calibration", Object.fromEntries(items), ""), html: `<section class="view">${body}</section>` };
+  const share = Math.round((right(scored) / scored.length) * 100);
+  return { ...result("calibration", "calibration", data, ""), html: enough ? `<section class="view"><p class="score"><span><b>${share}%</b> came true</span><span><b>${said}%</b> you said, on average</span></p></section>` : "" };
 }
 
 /** One exercise: every session on a zoomable chart (a dot opens its session), then every session's sets, the best in green. */
@@ -472,15 +471,14 @@ function records(v: Extract<View, { kind: "records" }>, { tab, rows, today }: Ct
   return result("records", v.label ?? "records", { days, records: out }, `<div class="metrics records">${html.join("")}</div>`);
 }
 
-/** The rows and the tabs their refs reach as a graph: its nodes and edges are the data, drawn by src/graph.ts. */
+/** The rows and the tabs their refs reach as a graph: its nodes and edges are the data, drawn as a map by src/map. */
 async function graphView(v: Extract<View, { kind: "graph" }>, { tab, database }: Ctx): Promise<ViewResult | null> {
   const g = await graph(database, tab);
-  // no heading pill: the graph is the page's picture, not one view among several
-  return g.nodes.length ? { ...result("graph", v.label ?? "connections", g, ""), html: `<section class="view">${graphBox(g)}</section>` } : null;
+  return g.nodes.length ? { ...result("graph", v.label ?? "connections", g, ""), html: mapBox(g) } : null; // no heading: the map is the page
 }
 
 // a card's picture, by the value of its icon field: monoline, 16px, in currentColor so it follows the design's colours.
-// a value without one shows no picture.
+// a value without one gets a circle.
 const ICONS: Record<string, string> = {
   book: '<path d="M2 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7z"/>',
   movie: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.5" r="1.6"/><circle cx="12" cy="16.5" r="1.6"/><circle cx="7.5" cy="12" r="1.6"/><circle cx="16.5" cy="12" r="1.6"/>',
@@ -488,21 +486,34 @@ const ICONS: Record<string, string> = {
   podcast: '<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/>',
   article: '<path d="M6 2.5h9l4 4v15H6z"/><path d="M9 11h7M9 15h7M9 7h3"/>',
 };
-const icon = (value: unknown) => typeof value === "string" && ICONS[value]
-  ? `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${escape(value)}"><title>${escape(value)}</title>${ICONS[value]}</svg>` : "";
+const icon = (value: string) => `<svg viewBox="0 0 24 24" role="img" aria-label="${escape(value)}"><title>${escape(value)}</title>${ICONS[value] ?? '<circle cx="12" cy="12" r="3"/>'}</svg>`;
 
-/** A card per row whose `field` is one of `show`, grouped in that order (on it, then next), the first group outlined: the title and
- * `sub` on top, `foot` bottom left, the `icon` field's picture bottom right. No heading unless it has a label: the cards are the page. */
-function cards(v: Extract<View, { kind: "cards" }>, { tab, rows }: Ctx): ViewResult | null {
-  const shown = v.show.flatMap((value) => rows.filter((row) => row[v.field] === value));
-  if (!shown.length) return null;
-  const text = (row: db.Row, f?: string) => (f && row[f] !== undefined && row[f] !== "" ? escape(Array.isArray(row[f]) ? (row[f] as string[]).join(", ") : row[f]) : "");
-  const html = shown.map((row) => `<a class="card${row[v.field] === v.show[0] ? " first" : ""}" href="/${tab.slug}/${row.id}"><span><b>${title(tab, row)}</b>${v.sub && text(row, v.sub) ? `<span class="sub">${text(row, v.sub)}</span>` : ""}</span>
-<span class="foot"><span>${text(row, v.foot)}</span>${v.icon ? icon(row[v.icon]) : ""}</span></a>`);
-  const pick = (row: db.Row, f?: string) => (f ? { [f]: row[f] ?? null } : {});
-  const data = { rows: shown.map((row) => ({ id: row.id, title: row[tab.title] ?? null, [v.field]: row[v.field], ...pick(row, v.sub), ...pick(row, v.foot), ...pick(row, v.icon) })) };
-  const body = `<div class="cards">${html.join("")}</div>`;
-  return v.label ? result("cards", v.label, data, body) : { ...result("cards", "cards", data, ""), html: `<section class="view">${body}</section>` };
+/** Every row as a card, under a heading per value of `field`; what goes where is in View (schema.ts). */
+function cards(v: Extract<View, { kind: "cards" }>, { tab, rows, today }: Ctx): ViewResult | null {
+  if (!rows.length) return null;
+  const field = (name: string) => tab.fields.find((f) => f.name === name)!, text = (x: unknown) => (Array.isArray(x) ? x.join(", ") : String(x ?? ""));
+  const first = v.first ?? [], last = v.last ?? [], between = [...(field(v.field).options ?? []), ...rows.map((r) => text(r[v.field]))].filter((x) => !first.includes(x) && !last.includes(x));
+  const groups = [...new Set([...first, ...between, ...last])].map((value) => ({ value, over: last.includes(value), rows: rows.filter((r) => text(r[v.field]) === value) })).filter((g) => g.rows.length);
+  if (v.sort) for (const g of groups) g.rows.sort((a, b) => {
+    const [x, y] = [dayOf(a[v.sort!]), dayOf(b[v.sort!])];
+    return x === null || y === null ? Number(x === null) - Number(y === null) : g.over ? y - x : x - y;
+  });
+  const name = (value: string) => v.names?.[value] ?? (value || `no ${v.field.replaceAll("_", " ")}`);
+  const foot = (row: db.Row, over: boolean) => {
+    const at = v.foot && ["date", "datetime"].includes(field(v.foot).type) ? dayOf(row[v.foot]) : null;
+    if (at !== null) return over ? short(at) : at < today ? `<span class="bad">overdue ${ago(at, today).replace(" ago", "")}</span>` : ago(at, today);
+    const said = v.foot ? text(row[v.foot]) : "";
+    return escape(said ? `${v.say ? `${v.say} ` : ""}${said}` : v.icon ? text(row[v.icon]) : "");
+  };
+  const card = (row: db.Row, { value, over }: { value: string; over: boolean }) => {
+    const lead = v.lead && row[v.lead] !== undefined ? `<p class="lead">${escape(fmt(Number(row[v.lead])))}${escape(field(v.lead).unit ?? "")}</p>` : "", sub = v.sub ? text(row[v.sub]) : "", mark = v.mark ? text(row[v.mark]) : "";
+    const searched = [name(value), ...tab.fields.filter((f) => !f.hidden).map((f) => text(row[f.name]))].filter(Boolean).join(" ");
+    return `<a class="card${value && value === v.now ? " now" : ""}${over ? " over" : ""}${value && value === v.strike ? " struck" : ""}" href="/${tab.slug}/${row.id}" data-s="${escape(searched)}">${lead}<h3>${title(tab, row)}</h3>${sub ? `<p>${escape(sub)}</p>` : ""}`
+      + `<footer><small>${foot(row, over)}</small>${mark ? `<span class="pill ${field(v.mark!).colors?.[mark] ?? "outline"}">${escape(mark)}</span>` : ""}${v.icon && row[v.icon] ? icon(text(row[v.icon])) : ""}</footer></a>`;
+  };
+  const keep = [v.field, v.lead, v.sub, v.foot, v.icon, v.mark].filter((f): f is string => !!f);
+  const data = { rows: groups.flatMap((g) => g.rows).map((row) => ({ id: row.id, title: row[tab.title] ?? null, ...Object.fromEntries(keep.map((f) => [f, row[f] ?? null])) })) };
+  return { ...result("cards", "cards", data, ""), html: groups.map((g) => section(name(g.value), `<div class="cards">${g.rows.map((row) => card(row, g)).join("")}</div>`)).join("\n") };
 }
 
 /** Every view of a tab that has something to say, in order: its numbers and its html. Every row is loaded only for views that

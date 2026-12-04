@@ -1,0 +1,122 @@
+// People, predictions and recommendations used the way a person uses them, in real browsers against the running worker: a desktop
+// with a mouse (chromium) and an iphone with a finger (webkit). Run by the e2e test as
+//   node test/pages.ts <origin> <your jwt> <artifacts dir>
+// Writes a screenshot per stage to <artifacts>/pages/. Exits 1 with the first thing that was wrong.
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, devices, webkit, type Page } from "playwright";
+
+const [origin, mine, artifacts] = process.argv.slice(2), out = join(artifacts, "pages");
+rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+
+type Seen = { id: string; label: string; group: boolean; home?: string; lit: boolean; faded: boolean; named: boolean; x: number; y: number };
+/** The map as it is on the screen: cytoscape keeps itself on the element it draws in. Places are the page's, names only the ones shown. */
+const map = (page: Page) => page.evaluate(() => {
+  const box = document.querySelector("[data-graph]") as any, at = box.getBoundingClientRect(), cy = box._cyreg.cy;
+  return { zoom: cy.zoom() as number, box: { x: at.x, y: at.y, w: at.width, h: at.height }, nodes: cy.nodes().map((n: any) => ({
+    id: n.id(), label: n.data("label"), group: n.data("kind") === -1, home: n.data("home"), lit: n.hasClass("near"), faded: n.hasClass("faded"), named: !n.hasClass("quiet"),
+    x: at.x + n.renderedPosition().x, y: at.y + n.renderedPosition().y })) as Seen[] };
+});
+const find = async (page: Page, label: string) => { const n = (await map(page)).nodes.find((x) => x.label === label); assert.ok(n, `${label} is on the map`); return n; };
+const settle = (page: Page) => page.waitForTimeout(400); // the map flies for a quarter of a second
+
+for (const [name, engine, context] of [["desktop", chromium, { viewport: { width: 1280, height: 900 } }], ["phone", webkit, devices["iPhone 13"]]] as const) {
+  const browser = await engine.launch(), ctx = await browser.newContext({ ...context, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } });
+  await ctx.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.fallback() : r.abort()));
+  const page = await ctx.newPage(), errors: string[] = [], search = page.locator(".search input");
+  page.on("pageerror", (e) => errors.push(e.message));
+  const press = (p: { x: number; y: number }) => (name === "phone" ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y));
+  const shot = (what: string) => page.screenshot({ path: join(out, `${name}-${what}.png`), fullPage: true });
+
+  // the map: each group's people stand nearer to its own name than to any other's, and whoever has no group stands under them all
+  await page.goto(`${origin}/people`);
+  await page.waitForSelector("[data-graph] canvas"); await settle(page);
+  const first = await map(page), groups = first.nodes.filter((n) => n.group), people = first.nodes.filter((n) => n.id.startsWith("people/"));
+  assert.deepEqual(groups.map((g) => g.label).sort(), ["climate", "investors & mentors", "space & deep tech"]);
+  for (const p of people.filter((x) => x.home)) {
+    const far = (g: Seen) => Math.hypot(g.x - p.x, g.y - p.y), nearest = [...groups].sort((a, b) => far(a) - far(b))[0];
+    assert.equal(nearest.label, p.home, `${name}: ${p.label} stands with ${p.home}`);
+  }
+  const loose = people.filter((p) => !p.home);
+  assert.ok(loose.some((p) => p.label === "Cy Placeholder"));
+  for (const l of loose) for (const p of people.filter((x) => x.home)) assert.ok(l.y > p.y, `${name}: ${l.label} has no group, so stands under ${p.label}`);
+  for (const n of first.nodes) assert.ok(n.x >= first.box.x && n.x <= first.box.x + first.box.w && n.y >= first.box.y && n.y <= first.box.y + first.box.h, `${name}: ${n.label} is in the box`);
+  await shot("people");
+
+  // the same people stand in the same places every time
+  await page.reload(); await page.waitForSelector("[data-graph] canvas"); await settle(page);
+  assert.deepEqual((await map(page)).nodes.map((n) => [n.label, Math.round(n.x), Math.round(n.y)]), first.nodes.map((n) => [n.label, Math.round(n.x), Math.round(n.y)]));
+
+  // tap a person: they and who they're linked to light up, the rest fade, and what their row holds is under the map
+  await press(await find(page, "Gil Graph"));
+  await page.waitForSelector(".map-info h2");
+  const picked = (await map(page)).nodes;
+  assert.deepEqual(picked.filter((n) => n.lit).map((n) => n.label).sort(), ["Ada Lovelace", "Ben Sample", "Example Orbital", "Gil Graph", "Hal New", "space week"]);
+  assert.ok(picked.filter((n) => !n.lit).every((n) => n.faded));
+  assert.match(await page.locator(".map-info h2 a").getAttribute("href") ?? "", /^\/people\/\d+$/);
+  assert.match(await page.locator(".map-info dl").innerText(), /company\s+Example Orbital/);
+  await shot("picked");
+  // a linked name goes to them
+  await page.locator(".linked button", { hasText: "Ada Lovelace" }).click(); await settle(page);
+  assert.equal(await page.locator(".map-info h2").innerText(), "Ada Lovelace");
+
+  // a group's name flies to it, "all" comes back, and + and − zoom
+  await page.locator("[data-zoom='0']").click(); await settle(page);
+  await page.evaluate(() => scrollTo(0, 0)); await settle(page); // the details are under the map, and a phone scrolled down to them
+  await press(await find(page, "investors & mentors")); await settle(page);
+  assert.ok((await map(page)).zoom > first.zoom, `${name}: flew in`);
+  await page.locator("[data-zoom='0']").click(); await settle(page);
+  assert.equal((await map(page)).zoom, first.zoom);
+  await page.locator("[data-zoom='1.5']").click(); await settle(page);
+  const closer = await map(page);
+  assert.ok(Math.abs(closer.zoom - first.zoom * 1.5) < 0.01);
+  if (name === "desktop") { // the wheel zooms where the pointer is
+    await page.mouse.move(closer.box.x + 200, closer.box.y + 200); await page.mouse.wheel(0, -300); await settle(page);
+    assert.ok((await map(page)).zoom > closer.zoom, "the wheel zooms in");
+  }
+  await page.locator("[data-zoom='0']").click(); await settle(page);
+
+  // the search lights whoever matches, by anything in their row: a group, a company, a name
+  for (const [q, want] of [["climate", ["Eve New", "climate"]], ["orbital", ["Ada Lovelace", "Example Orbital", "Gil Graph"]], ["sample partner", ["Ben Sample"]]] as const) {
+    await search.fill(q);
+    assert.deepEqual((await map(page)).nodes.filter((n) => n.lit).map((n) => n.label).sort(), want, `${name}: "${q}"`);
+  }
+  await shot("searched");
+  await search.fill("nobody at all");
+  assert.equal((await page.locator(".results").innerText()).trim(), 'nothing matches "nobody at all".');
+  await page.keyboard.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  assert.ok((await map(page)).nodes.every((n) => !n.faded));
+
+  // cards: the search keeps the ones that match and drops the headings left empty; a reload keeps the search
+  const cards = () => page.locator(".card:visible h3").allInnerTexts(), headings = () => page.locator(".view:visible h2").allInnerTexts();
+  await page.goto(`${origin}/recommendations`);
+  const all = await cards();
+  assert.ok(all.length >= 6);
+  await page.keyboard.press("/"); await page.keyboard.type("priya");
+  assert.deepEqual((await cards()).sort(), ["The Making of the Atomic Bomb", "Thinking in Systems"]);
+  assert.deepEqual(await headings(), ["finished"]);
+  await page.waitForURL("**/recommendations?q=priya");
+  await page.reload();
+  assert.equal((await cards()).length, 2);
+  await shot("recommendations-searched");
+  await search.fill("dropped book");
+  assert.deepEqual(await cards(), ["Antifragile"]);
+  await search.fill("zzz");
+  assert.equal((await page.locator(".results").innerText()).trim(), 'nothing matches "zzz".');
+  await search.fill("");
+  assert.deepEqual(await cards(), all);
+  // a card opens its page, and the arrow comes back
+  await page.locator(".card", { hasText: "Severance" }).click();
+  await page.waitForURL(/\/recommendations\/\d+$/);
+  await page.locator("nav a.back").click();
+  await page.waitForURL(/\/recommendations$/);
+  // the bar goes anywhere from anywhere
+  await page.locator("nav a", { hasText: "predictions" }).click();
+  await page.waitForURL(/\/predictions$/);
+  await search.fill("wrong");
+  assert.deepEqual(await cards(), ["Overdue bet"]);
+  assert.deepEqual(errors, [], name);
+  await browser.close();
+}

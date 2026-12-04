@@ -1,7 +1,7 @@
 // End to end: d1 migrations applied by cf, the worker running in workerd (cloudflare's runtime), tabs defined
 // from test/fixtures/tabs.json the way production is (PUT /api/_tabs), rows written through the api the way
 // the agent writes them, and every page read back. A fake cloudflare access signs the jwts.
-// Writes test/artifacts/e2e-report.json and the rendered pages, then follows every link from home in an iphone and a desktop
+// Writes test/artifacts/e2e-report.json and the rendered pages, then follows every link from / in an iphone and a desktop
 // browser and fails if a page breaks on either (test/layout.ts), with screenshots in test/artifacts/layout/.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,12 +19,16 @@ const AUD = "e58f31f732ff5d00f7561ff36e3a9a23161176cdb806319370d50e6e2c0f387c"; 
 const report: { scenario: string; status: number; detail?: unknown }[] = [];
 /** The charts a page embeds: each one's data as the drawing script receives it. */
 const charts = (html: string) => [...html.matchAll(/data-chart="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"').replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&#39;", "'")));
-/** A page that opens from disk: the chart and graph libraries inlined instead of fetched from the worker, so the artifact draws. */
+/** A page that opens from disk: the chart library and the map's code inlined instead of fetched from the worker, so the artifact draws. */
 const CHART_LIB = readFileSync(join(import.meta.dir, "../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js"), "utf8");
-const GRAPH_LIB = ["cytoscape/dist/cytoscape.min.js", "layout-base/layout-base.js", "cose-base/cose-base.js", "cytoscape-fcose/cytoscape-fcose.js"]
-  .map((p) => readFileSync(join(import.meta.dir, "../node_modules", p), "utf8")).join(";\n");
 const standalone = (html: string) => html.replace(/<script src="\/_charts-[\d.]+\.js"><\/script>/, () => `<script>${CHART_LIB}</script>`)
-  .replace(/<script src="\/_graph-[\w.-]+\.js"><\/script>/, () => `<script>${GRAPH_LIB}</script>`);
+  .replace(/<script src="(\/_map-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8")}</script>`);
+/** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at the bottom. */
+const links = (html: string, tag: string) => [...html.split(`<${tag}`)[1].split(`</${tag}>`)[0].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
+const bar = (html: string) => links(html, "nav"), foot = (html: string) => links(html, "footer");
+/** The cards of a page: each heading with its cards' titles. */
+const cardsOf = (html: string) => [...html.matchAll(/<h2><span class="pill">([^<]+)<\/span><\/h2><div class="cards">(.*?)<\/div><\/section>/gs)].map((m) => [m[1], [...m[2].matchAll(/<h3>([^<]+)<\/h3>/g)].map((t) => t[1])]);
+const cardOf = (html: string, title: string) => [...html.matchAll(/<a class="card.*?<\/a>/gs)].map((m) => m[0]).find((c) => c.includes(`<h3>${title}</h3>`))!;
 mkdirSync(artifacts, { recursive: true }); // ignored by git, so a fresh checkout does not have it
 
 let jwks: ReturnType<typeof Bun.serve>;
@@ -128,7 +132,7 @@ beforeAll(async () => {
     const r = await send(token, `/api/_tabs/${slug}`, definition, "PUT");
     if (r.status >= 300) throw new Error(`${slug}: ${JSON.stringify(r.body)}`);
   }
-  // home's order, set the way production's was: each tab right after the one before it
+  // the bar's order, set the way production's was: each tab right after the one before it
   const home = ["daily", "training", "health", "people", "predictions", "recommendations"];
   for (let i = 1; i < home.length; i++) await send(token, `/api/_tabs/${home[i]}`, { ...(fixtures as any)[home[i]], after: home[i - 1] }, "PUT");
   for (const old of ["outbound", "gym", "forecasts"]) await call(`drop seed tab ${old}`, `/api/_tabs/${old}`, { method: "DELETE", token });
@@ -248,7 +252,7 @@ test("the training page is built from the data: a year of days, and every sport 
   expect(press).toContain("<polyline ");
   expect(line(page, "/training/lifts/pull%20up")).toContain('<span class="good">best +25 × 6</span>');
   expect(page).not.toContain("69.4 kg"); // weight is on health
-  expect(page).toContain('<nav aria-label="site"><a class="back" href="/" aria-label="back to senior intern">←</a><a class="external"'); // a tab goes back home
+  expect(bar(page).find((l) => l.on)).toEqual({ text: "training", href: "/training", on: true }); // lit in the bar
 
   // a brand-new exercise, a brand-new sport and its numbers show up with no code or definition change
   await send(dotsToken, "/api/training", { at: `${day(-9)}T18:00-08:00`, type: "strength", title: "arms", lifts: "hammer curl: 30x10" });
@@ -350,16 +354,17 @@ test("skills are served by the api and named in the agent's instructions, so it 
   expect((await call("skills are read-only", "/api/_skills/fitness-coach", { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
 });
 
-test("a coach keeps its memory as notes; each coach gets a link in the top bar, left of uptime, and a page of its thoughts, newest first", async () => {
+test("a coach keeps its memory as notes; each coach gets a link at the bottom of every page, and a page of its thoughts, newest first", async () => {
   const token = await me(), agent = await dots();
-  // every coach is on the top bar the moment its skill exists, before it has written anything; its page says so
+  // every coach is at the bottom of every page the moment its skill exists, before it has written anything; its page says so
   const before = (await call("home before notes", "/", { token })).body as string;
-  expect(before).toContain('<nav aria-label="site"><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a href="/coaches/forecaster">forecaster</a><a class="external"');
+  const skilled = ["daily planner", "fitness coach", "forecaster"];
+  expect(foot(before).map((l) => l.text)).toEqual([...skilled, "agents", "uptime"]);
   const empty = (await call("planner with no notes", "/coaches/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
   expect(empty).toContain("nothing remembered yet.");
-  // a coach with a skill links to it beside the arrow, and the skill renders as a page: the same file agents read
-  expect(empty).toContain('<a class="back" href="/" aria-label="back to senior intern">←</a><a href="/coaches/daily-planner/skill">skill</a>');
+  // a coach with a skill links to it, and the skill renders as a page: the same file agents read
+  expect(empty).toContain('<p class="links"><a href="/coaches/daily-planner/skill">skill</a></p>');
   const skill = (await call("planner's skill page", "/coaches/daily-planner/skill", { token })).body as string;
   expect(skill).toContain('<a class="back" href="/coaches/daily-planner" aria-label="back to daily planner">←</a>');
   expect(skill).toContain("<h1>daily planner</h1>");
@@ -374,10 +379,13 @@ test("a coach keeps its memory as notes; each coach gets a link in the top bar, 
   await note("2026-11-26T09:30-08:00", "a coach with no skill", "still listed, because it has notes.");
   expect((await note("2026-11-27", "fitness coach", "no time")).body.error).toContain("time"); // a note says when, to the minute
   expect((await send(agent, "/api/notes", { at: "2026-11-27T10:00-08:00", note: "who wrote this?" })).body.error).toStartWith('"coach" is required');
-  // home: each coach in the top bar on the left, the same kind of link as uptime on the right
-  const home = (await call("home with coaches", "/", { token })).body as string;
-  expect(home).toContain('<nav aria-label="site"><a href="/coaches/a-coach-with-no-skill">a coach with no skill</a><a href="/coaches/daily-planner">daily planner</a><a href="/coaches/fitness-coach">fitness coach</a><a href="/coaches/forecaster">forecaster</a><a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>');
-  expect(home).not.toContain('href="/notes"'); // the tab itself stays hidden
+  // every page: the coaches, what the agents are told, uptime
+  for (const path of ["/", "/people", "/coaches/forecaster"]) {
+    const links = foot((await call(`bottom of ${path}`, path, { token })).body as string);
+    expect(links.map((l) => l.text).filter((t) => t !== "schema")).toEqual(["a coach with no skill", ...skilled, "agents", "uptime"]);
+    expect(links.map((l) => l.href)).toEqual(expect.arrayContaining(["/coaches/a-coach-with-no-skill", "/agents", "https://uptime.adhikrish.cloud/"]));
+    expect(links.map((l) => l.href)).not.toContain("/notes"); // the tab itself stays hidden
+  }
   // a coach's page: readable time on the left, the thought on the right, newest first, only that coach
   const page = (await call("fitness coach notes", "/coaches/fitness-coach", { token })).body as string;
   expect(page).toContain("<h1>fitness coach</h1>");
@@ -387,7 +395,6 @@ test("a coach keeps its memory as notes; each coach gets a link in the top bar, 
   expect(page).not.toContain("this week's constraint");
   expect((await call("unknown coach", "/coaches/nobody", { token })).status).toBe(404);
   writeFileSync(join(artifacts, "page-coach.html"), page);
-  writeFileSync(join(artifacts, "page-home-coaches.html"), home);
 });
 
 test("a coach's memory has a size cap: every write says how full it is, a write past it is refused, and editing or removing frees room", async () => {
@@ -438,8 +445,7 @@ test("the agent reads its own instructions from senior intern; only adhi can cha
   expect(reread).toContain("## voice\n\nlowercase.\n\n---\n\n# your records");
   expect(reread.match(/# your records\n/g)).toHaveLength(1);
   expect((await call("agents subpath", "/api/_agents/x", { token: agent })).status).toBe(404);
-  // home's title opens the same text, rendered: everything the agents are told can be read on the site
-  expect((await call("home links the instructions", "/", { token })).body).toContain('<h1><a href="/agents">senior intern</a></h1>');
+  // a link at the bottom of every page opens the same text, rendered: everything the agents are told can be read on the site
   const shown = (await call("what the agents are told", "/agents", { token })).body as string;
   expect(shown).toContain("<h1>AGENTS.md (senior intern)</h1>");
   expect(shown).toContain("<h2>voice</h2>");
@@ -497,40 +503,41 @@ test("ten years of rows: pages of 50, search over all of them, the api and the c
   expect((await call("drop notes", "/api/_tabs/journal", { method: "DELETE", token: agent })).status).toBe(200);
 }, 120_000);
 
-test("predictions open on the score, then every open bet counting down with its confidence; scoring one (by the agent) moves it", async () => {
-  const token = await me();
-  const page = (await call("predictions page", "/predictions", { token })).body as string;
-  // the score first, big, as counts: 1 of 1 came true, next to how sure you said you were
-  expect(page).toContain('<div class="score"><div><p class="big">1 of 1</p><p class="sub">came true</p></div><div><p class="big said">80%</p><p class="sub">you said, on average</p></div></div>');
-  expect(page.indexOf('class="score"')).toBeLessThan(page.indexOf('<span class="pill">upcoming</span>'));
-  // upcoming: every open one, overdue first, each with its confidence; the overdue one in red
-  const upcoming = page.split('<h2><span class="pill">upcoming</span></h2>')[1].split("</section>")[0];
-  expect(upcoming.indexOf("Overdue bet")).toBeLessThan(upcoming.indexOf("Due soon bet"));
-  expect(upcoming.indexOf("Due soon bet")).toBeLessThan(upcoming.indexOf("Far away bet"));
-  expect(upcoming).toContain('<small class="bad">overdue 10 days</small>');
-  expect(upcoming).toContain('<li><span class="lead">80%</span><a href="/predictions/');
-  expect(upcoming).not.toContain("Scored bet");
-  const views = (await call("predictions views", "/api/predictions/_views", { token: await dots() })).body.views;
-  expect(views.find((v: any) => v.kind === "calibration")).toMatchObject({ "avg confidence": "80%", "came true": "1 of 1" }); // the api keeps its numbers
-  expect(views.find((v: any) => v.kind === "upcoming").rows[0]).toMatchObject({ title: "Overdue bet", overdue: true, confidence: 60 });
-  // rows: open a white pill, closed outlined, right green, wrong red; confidence and the review under the title, no description
-  expect(page).toContain('<span class="pill">open</span>');
-  expect(page).toContain('<span><span class="pill good">right</span></span><span><span class="pill outline">closed</span></span>');
-  expect(page).toContain("<span>80%</span><span>review in 5 days</span>");
-  expect(page).toContain('<span><span class="bad">review overdue by 10 days</span></span>'); // past and still open
-  expect(page).toContain("<span>reviewed 2 months ago</span>"); // past and scored
-  expect(page).not.toContain('class="snippet"'); // no description under rows; "expected" stays searchable and on the row page
+test("predictions are cards: what's due next, soonest first, then what's settled; the score waits for ten; scoring one (by the agent) moves it", async () => {
+  const token = await me(), agent = await dots();
+  const get = async () => (await call("predictions page", "/predictions", { token })).body as string;
+  const page = await get();
+  expect(cardsOf(page)).toEqual([["due next", ["Overdue bet", "Due soon bet", "Far away bet"]], ["settled", ["Scored bet"]]]);
+  // a card: how sure, the bet, when it's due (past and still open in red), and how it went once settled
+  expect(cardOf(page, "Due soon bet")).toContain('<p class="lead">80%</p><h3>Due soon bet</h3><footer><small>in 5 days</small></footer>');
+  expect(cardOf(page, "Overdue bet")).toContain('<small><span class="bad">overdue 10 days</span></small>');
+  expect(cardOf(page, "Scored bet")).toMatch(/class="card over".*<small>[a-z]{3} \d+<\/small><span class="pill good">right<\/span>/s);
+  expect(cardOf(page, "Due soon bet")).toContain("it happens"); // the search looks through the whole row, not only what the card shows
+  expect(page).not.toContain('<div class="rows">'); // no list
+  expect(page).not.toContain("came true"); // one settled bet is no score
+  // the agents' numbers don't wait
+  const views = async () => (await call("predictions views", "/api/predictions/_views", { token: agent })).body.views;
+  const before = await views();
+  expect(before.find((v: any) => v.kind === "calibration")).toMatchObject({ "avg confidence": "80%", "came true": "1 of 1" });
+  expect(before.find((v: any) => v.kind === "upcoming").rows[0]).toMatchObject({ title: "Overdue bet", overdue: true, confidence: 60 });
+
   const overdue = (await call("forecast rows", "/api/predictions?q=Overdue", { token })).body.rows[0];
-  await send(await dots(), `/api/predictions/${overdue.id}`, { verdict: "wrong", status: "closed" }, "PATCH");
-  const after = (await call("predictions page after scoring", "/predictions", { token })).body as string;
-  expect(after.split('<h2><span class="pill">upcoming</span></h2>')[1].split("</section>")[0]).not.toContain("Overdue bet");
-  expect(after).toContain("<span>reviewed 10 days ago</span>");
-  expect(after).toContain('<p class="big">1 of 2</p><p class="sub">came true</p></div><div><p class="big said">70%</p>');
-  expect(after).toContain('<span class="pill bad">wrong</span>');
+  expect((await call("an overdue bet's own page", `/predictions/${overdue.id}`, { token })).body).toContain('<span class="bad">review overdue by 10 days</span>');
+  await send(agent, `/api/predictions/${overdue.id}`, { verdict: "wrong", status: "closed" }, "PATCH");
+  const after = await get();
+  expect(cardsOf(after)).toEqual([["due next", ["Due soon bet", "Far away bet"]], ["settled", ["Overdue bet", "Scored bet"]]]); // newest settled first
+  expect(cardOf(after, "Overdue bet")).toContain('<span class="pill bad">wrong</span>');
+
+  // eight more make ten: 1 right of 2, then 5 of 8, said 70% on average, then 90%
+  const ids: number[] = [];
+  for (let i = 0; i < 8; i++) ids.push((await send(agent, "/api/predictions", { date: day(-30), decision: `Bet ${i}`, confidence: 90, review_date: day(-20 - i), status: "closed", verdict: i < 5 ? "right" : "wrong" })).body.row.id);
+  expect(await get()).toContain('<p class="score"><span><b>60%</b> came true</span><span><b>86%</b> you said, on average</span></p>');
+  expect((await views()).find((v: any) => v.kind === "calibration")).toMatchObject({ "came true": "6 of 10", "said 90%": "5 of 8 came true" });
+  for (const id of ids) await call("remove a bet", `/api/predictions/${id}`, { method: "DELETE", token: agent });
   writeFileSync(join(artifacts, "page-predictions.html"), after);
 });
 
-test("recommendations open on cards for what you're on and what's next, with who recommended each and its kind; everything else waits under the search", async () => {
+test("recommendations are cards, a heading per status: on it, next, then finished and dropped; a status or kind nobody planned for shows up by itself", async () => {
   const token = await me(), agent = await dots();
   const add = async (row: Record<string, unknown>) => (await send(agent, "/api/recommendations", row)).body.row;
   const bomb = await add({ title: "The Making of the Atomic Bomb", kind: "book", creator: "Richard Rhodes", status: "next", recommended_by: "priya" });
@@ -543,40 +550,45 @@ test("recommendations open on cards for what you're on and what's next, with who
   expect((await send(agent, "/api/recommendations", { title: "Bad Kind", kind: "game", status: "next" })).body.error).toStartWith('"kind" must be one of: book, movie, show, podcast, article');
   expect((await send(agent, "/api/recommendations", { title: "Bad Status", kind: "book", status: "to read" })).body.error).toStartWith('"status" must be one of: next, on it, finished, dropped');
   // a cards view checks its definition like every view
-  const bad = await send(token, "/api/_tabs/recommendations-bad", { label: "x", about: "x", title: "title", fields: [{ name: "title", type: "text" }, { name: "status", type: "enum", options: ["a", "b"] }], views: [{ kind: "cards", field: "status", show: ["c"] }] }, "PUT");
-  expect(bad.body.error).toContain('"show" must list values of "status"');
+  const bad = async (view: object) => (await send(token, "/api/_tabs/recommendations-bad", { label: "x", about: "x", title: "title", fields: [{ name: "title", type: "text" }, { name: "status", type: "enum", options: ["a", "b"] }], views: [{ kind: "cards", field: "status", ...view }] }, "PUT")).body.error;
+  expect(await bad({ first: ["c"] })).toContain('"first" must list values of "status"');
+  expect(await bad({ names: { c: "see" } })).toContain('"names" must map values of "status"');
+  expect(await bad({ show: ["a"] })).toContain('unknown key "show"');
 
-  const cards = (html: string) => html.split('<div class="cards">')[1]?.split("</div>")[0] ?? "";
-  const cardTitles = (html: string) => [...cards(html).matchAll(/<b>([^<]+)<\/b>/g)].map((m) => m[1]);
-  const page = (await call("recommendations page", "/recommendations", { token })).body as string;
-  // on it first and outlined, then next newest first; finished and dropped have no card
-  expect(cardTitles(page)).toEqual(["Severance", "Blueprint for Armageddon", "Perfect Days", "The Making of the Atomic Bomb"]);
-  expect(cards(page).match(/class="card first"/g)?.length).toBe(1);
-  expect(cards(page)).toContain('<a class="card first" href="/recommendations/');
-  for (const k of ["show", "podcast", "movie", "book"]) expect(cards(page)).toContain(`aria-label="${k}"`);
-  expect(cards(page)).toContain('<span class="sub">Richard Rhodes</span>');
-  expect(cards(page)).toContain("<span>maya</span>");
-  expect(cards(page)).not.toContain('<span class="pill">'); // no heading: the cards are the page
-  // under the search: every recommendation, the two without cards included
-  const log = page.split('<div class="rows">')[1];
-  for (const t of ["Severance", "Perfect Days", "Thinking in Systems", "Antifragile"]) expect(log).toContain(t);
+  const get = async () => (await call("recommendations page", "/recommendations", { token })).body as string;
+  const page = await get();
+  // every one of them is a card, newest added first under each heading
+  expect(cardsOf(page)).toEqual([["on it", ["Severance"]], ["next", ["Blueprint for Armageddon", "Perfect Days", "The Making of the Atomic Bomb"]], ["finished", ["Thinking in Systems"]], ["dropped", ["Antifragile"]]]);
+  expect(page).not.toContain('<div class="rows">'); // no list
+  expect(cardOf(page, "Severance")).toContain('class="card now"'); // outlined
+  expect(cardOf(page, "Thinking in Systems")).toContain('class="card over"');
+  expect(cardOf(page, "Antifragile")).toContain('class="card over struck"');
+  expect(cardOf(page, "The Making of the Atomic Bomb")).toMatch(/<h3>The Making of the Atomic Bomb<\/h3><p>Richard Rhodes<\/p><footer><small>from priya<\/small><svg .*aria-label="book"/s);
+  expect(cardOf(page, "Blueprint for Armageddon")).toContain("<small>podcast</small>"); // nobody recommended it: its kind instead
   // the api gives the same cards as data, for an agent that wants "what's next"
-  const views = (await call("recommendations views", "/api/recommendations/_views", { token: agent })).body;
-  const v = views.views.find((x: any) => x.kind === "cards");
-  expect(v.rows.map((r: any) => r.title)).toEqual(cardTitles(page));
+  const v = (await call("recommendations views", "/api/recommendations/_views", { token: agent })).body.views.find((x: any) => x.kind === "cards");
+  expect(v.rows.map((r: any) => r.title)).toEqual(cardsOf(page).flatMap(([, titles]) => titles));
   expect(v.rows[0]).toMatchObject({ title: "Severance", status: "on it", kind: "show", recommended_by: "jules" });
   expect((await call("search recommendations by who recommended", "/api/recommendations?q=priya", { token: agent })).body.rows.map((r: any) => r.title).sort()).toEqual(["The Making of the Atomic Bomb", "Thinking in Systems"]);
 
-  // one row for its whole life: start it, it joins the outlined ones; finish it, its card goes and it stays in the list
+  // one row for its whole life: start it, finish it, and its card moves
   await send(agent, `/api/recommendations/${bomb.id}`, { status: "on it" }, "PATCH");
-  const started = (await call("recommendations page after starting", "/recommendations", { token })).body as string;
-  expect(cardTitles(started)).toEqual(["Severance", "The Making of the Atomic Bomb", "Blueprint for Armageddon", "Perfect Days"]); // on it now, outlined, newest added first among them
+  expect(cardsOf(await get())[0]).toEqual(["on it", ["Severance", "The Making of the Atomic Bomb"]]);
   await send(agent, `/api/recommendations/${bomb.id}`, { status: "finished" }, "PATCH");
-  const done = (await call("recommendations page after finishing", "/recommendations", { token })).body as string;
-  expect(cardTitles(done)).not.toContain("The Making of the Atomic Bomb");
-  expect(done.split('<div class="rows">')[1]).toContain("The Making of the Atomic Bomb");
+  expect(cardsOf(await get())[2]).toEqual(["finished", ["Thinking in Systems", "The Making of the Atomic Bomb"]]);
   expect((await call("finished recommendation row", `/recommendations/${bomb.id}`, { token })).body).toContain("priya");
-  writeFileSync(join(artifacts, "page-recommendations.html"), started);
+
+  // an agent adds a status and a kind: they get a heading between what's next and what's over, and a plain picture, with no change to the page
+  const { slug: _s, position: _p, ...definition } = (await call("recommendations definition", "/api/_tabs/recommendations", { token })).body.tab;
+  const wider = { ...definition, fields: definition.fields.map((f: any) => (f.name === "status" ? { ...f, options: [...f.options, "lent out"] } : f.name === "kind" ? { ...f, options: [...f.options, "game"] } : f)) };
+  expect((await send(agent, "/api/_tabs/recommendations", wider, "PUT")).status).toBe(200);
+  const outer = await add({ title: "Outer Wilds", kind: "game", status: "lent out" });
+  const grown = await get();
+  expect(cardsOf(grown).map(([heading]) => heading)).toEqual(["on it", "next", "lent out", "finished", "dropped"]);
+  expect(cardOf(grown, "Outer Wilds")).toMatch(/<small>game<\/small><svg .*aria-label="game"><title>game<\/title><circle/s);
+  writeFileSync(join(artifacts, "page-recommendations.html"), grown);
+  await call("remove the game", `/api/recommendations/${outer.id}`, { method: "DELETE", token: agent });
+  expect((await send(agent, "/api/_tabs/recommendations", definition, "PUT")).status).toBe(200);
 });
 
 test("garmin fills health: full backfill under the request cap, merged days, intraday detail, metrics that judge the week", async () => {
@@ -735,6 +747,8 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   expect(stalePage).not.toContain("<span>today</span>");
   expect(stalePage).not.toContain("so far");
   expect(stalePage).toContain(`<span>${month} ${new Date(iso(30)).getUTCDate()}</span>`);
+  for (const r of (await call("stale rows", "/api/stale?limit=100", { token: agent })).body.rows) await call("delete a stale row", `/api/stale/${r.id}`, { method: "DELETE", token: agent });
+  expect((await call("drop the stale tab", "/api/_tabs/stale", { method: "DELETE", token: agent })).status).toBe(200);
 
   // the watch was off for 12 days: the line stops and starts again, with no jump drawn across; any tab with such numbers can have one
   const gauge = { label: "gauge", about: "a watch left in a drawer", title: "date", sort: "date", hidden: true, list: false, fields: [{ name: "date", type: "date", required: true },
@@ -901,7 +915,7 @@ test("training opens on what an agent needs, and /_views gives it the same numbe
   expect((await call("views of an unknown tab", "/api/nope/_views", { token: agent })).status).toBe(404);
 });
 
-test("people link to companies, events and each other by name, and their page opens on the graph", async () => {
+test("people link to companies, events and each other by name, and their page is a map with the groups in it", async () => {
   const token = await me(), agent = await instinct();
   const count = async (tab: string) => (await call(`count ${tab}`, `/api/${tab}?limit=1000`, { token })).body.rows.length;
   // the seeds already made their companies and event: a name with no row creates it
@@ -957,22 +971,20 @@ test("people link to companies, events and each other by name, and their page op
   expect(g.nodes.find((n: any) => n.label === "Example Orbital").data).toEqual({ about: "small satellites" });
   expect(g.nodes.find((n: any) => n.label === "Cy Placeholder")).toBeTruthy(); // nobody linked yet, still a node
 
-  // the page: the graph on top, drawn by the library beside the worker, and the groups under it
-  const page = (await call("people page", "/people", { token })).body as string;
-  expect(page).toContain('<section class="view"><div class="graph" data-graph="'); // no heading pill over it
-  expect(page).not.toContain('<span class="pill">connections</span>');
-  expect(page).toContain('<script src="/_graph-3.35.0-fcose-2.2.0.js"></script>');
+  expect(g.group).toBe("group"); // what the map puts people together by
+
+  // the page: the search, then the map, drawn by its own code, and nothing under it. what it does in a browser is the pages test
+  const get = async () => (await call("people page", "/people", { token })).body as string;
+  const page = await get(), drawn = (html: string) => JSON.parse(/data-graph="([^"]*)"/.exec(html)![1].replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+  expect(page.indexOf('<form class="search"')).toBeLessThan(page.indexOf('<section class="view map">'));
   expect(page).toContain("● people</span><span>■ companies</span><span>◆ events");
-  const lib = await fetch(`http://localhost:${port}/_graph-3.35.0-fcose-2.2.0.js`, { headers: { "cf-access-jwt-assertion": token } });
-  const text = await lib.text();
-  for (const part of ["cytoscape", "layoutBase", "coseBase", "cytoscapeFcose"]) expect(text).toContain(part);
-  const list = page.split('<div class="rows">')[1];
-  expect(list).toContain("<summary>space &amp; deep tech</summary>");
-  expect(list).toContain("<summary>no group</summary>");
-  expect(list).not.toContain('href="/companies'); // in the list only a row's title is a link
-  // a topic nobody defined anywhere: the agent just writes it, and it becomes a group
+  expect(page).not.toContain('<div class="rows">');
+  expect(drawn(page)).toEqual({ tabs: g.tabs, group: g.group, nodes: g.nodes, edges: g.edges }); // what an agent reads is what is drawn
+  const script = /<script src="(\/_map-[0-9a-f]{12}\.js)">/.exec(page)![1];
+  expect((await call("the map's own code", script, { token })).status).toBe(200);
+  // a group nobody defined anywhere: the agent just writes it, and the map gets it
   await send(await dots(), "/api/people", { name: "Eve New", group: "climate" });
-  expect((await call("people page after new topic", "/people", { token })).body).toContain("<summary>climate</summary>");
+  expect(drawn(await get()).nodes.find((n: any) => n.label === "Eve New").data).toEqual({ group: "climate" });
   // a person's page links each name to its row
   const gilPage = (await call("gil's page", `/people/${gil.body.row.id}`, { token })).body as string;
   expect(gilPage).toContain('<a href="/companies?q=Example%20Orbital">Example Orbital</a>');
@@ -980,17 +992,19 @@ test("people link to companies, events and each other by name, and their page op
   writeFileSync(join(artifacts, "page-people.html"), standalone(page));
 });
 
-test("tabs keep fixed titles; daily's and health's descriptions are live, worked out from the birthday secret; home goes daily first", async () => {
+test("tabs keep fixed titles; daily's and health's descriptions are live, worked out from the birthday secret; the bar has every tab, daily first, and / opens daily", async () => {
   const token = await me();
   await findHere();
-  const home = (await call("home names", "/", { token })).body as string;
-  // fixed titles over their descriptions, in this order: your days first, then the body, then everyone else
-  const order = [["daily", feltLeft()], ["training", "entropy"], ["health", weeksLeft()], ["people", "sonder"], ["predictions", "receipts"], ["recommendations", "conversations with the dead"]];
-  for (const [slug, about] of order) expect(home).toContain(`<a href="/${slug}"><span>${slug}</span></a>\n            <p>${about}</p>`);
-  const at = order.map(([slug]) => home.indexOf(`href="/${slug}"`));
-  expect(at).toEqual([...at].sort((x, y) => x - y));
+  const home = (await call("the first page", "/", { token })).body as string;
+  // every tab that isn't hidden, in this order on every page: your days first, then the body, then everyone else
+  const order = ["daily", "training", "health", "people", "predictions", "recommendations"];
+  expect(bar(home)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: slug === "daily" })));
+  for (const path of ["/people", "/coaches/forecaster", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
+  // / is daily itself, not a list of links and not a redirect
+  expect(home).toContain('<a class="on" href="/daily" aria-current="page">daily</a>');
+  expect(home).toContain('id="day-data"');
   for (const old of ["/forecasts", "/reccos", "/obsessions"]) expect((await call(`old path ${old}`, old, { token })).status).toBe(404); // renamed, no alias
-  // the agents see the same in GET /api; the definition keeps what was written and says it's live
+  // the agents read the live ones in GET /api; the definition keeps what was written and says it's live
   const tabs = Object.fromEntries((await call("api names", "/api", { token: await instinct() })).body.tabs.map((t: any) => [t.slug, t]));
   expect(tabs.daily).toMatchObject({ label: "daily", about: feltLeft() });
   expect(tabs.health).toMatchObject({ label: "health", about: weeksLeft() });
@@ -1111,16 +1125,6 @@ test("the daily, weekly and visions pages are yours to change, on a desktop and 
   if (code !== 0) throw new Error(err);
 }, 180_000);
 
-test("home is just the visible tabs, no numbers", async () => {
-  const page = (await call("home", "/", { token: await me() })).body as string;
-  for (const tab of ["people", "predictions", "training"]) expect(page).toContain(`href="/${tab}"`);
-  for (const hidden of ["body", "companies", "events"]) expect(page).not.toContain(`href="/${hidden}"`);
-  expect(page).not.toContain("<small>");
-  expect(page).not.toContain('class="views"');
-  expect(page).toContain('<a class="external" href="https://uptime.adhikrish.cloud/">uptime</a></nav>'); // uptime last, top right; coaches, if any, on its left
-  writeFileSync(join(artifacts, "page-home.html"), page);
-});
-
 test("tabs and columns are added through the api, with no migration, and every change is logged", async () => {
   const token = await dots();
   const body = (await call("body schema", "/api/_tabs/body", { token })).body.tab;
@@ -1140,12 +1144,10 @@ test("tabs and columns are added through the api, with no migration, and every c
     [{ ...thoughts, views: [{ kind: "list", label: "now", where: { nope: "x" } }] }, 'views[0] (list): "where" must map fields to values'],
   ];
   for (const [d, message] of bad) expect((await send(token, "/api/_tabs/scratch", d, "PUT")).body.error).toStartWith(message);
-  // order is data too: "after" puts a tab right after another on the home page
+  // order is data too: "after" puts a tab right after another in the bar
   const health = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health;
   expect((await send(token, "/api/_tabs/health", { ...health, after: "people" }, "PUT")).status).toBe(200);
-  const home = (await call("home after reorder", "/", { token: await me() })).body as string;
-  expect(home.indexOf('href="/health"')).toBeGreaterThan(home.indexOf('href="/people"'));
-  expect(home.indexOf('href="/health"')).toBeLessThan(home.indexOf('href="/predictions"'));
+  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "training", "people", "health", "predictions", "recommendations", "thoughts"]); // and the new tab has its place
   expect((await send(token, "/api/_tabs/health", { ...health, after: "nope" }, "PUT")).body.error).toBe('"after" must be the slug of another tab');
   const log = (await call("schema log", "/api/_log", { token })).body.changes;
   expect(log.slice(0, 3).map((c: any) => [c.tab, c.before === null ? "created" : "changed", c.by])).toEqual([
@@ -1177,11 +1179,17 @@ test("every page and a row render; a row shows its lifts per exercise", async ()
   const chest = (await call("chest", "/api/training?q=tricep", { token })).body.rows[0];
   const row = (await call("row page", `/training/${chest.id}`, { token })).body as string;
   expect(row).toContain('<span class="ex">tricep pushdown</span>50 × 8   50 × 8   50 × 8');
-  expect(row).toContain(`<a class="schema" href="/api/_tabs/training">schema</a>`);
+  expect(foot(row).at(-1)).toEqual({ text: "schema", href: "/api/_tabs/training", on: false });
   expect(row).toContain('<a class="back" href="/training" aria-label="back to training">←</a>'); // a row goes back to its tab
-  expect(row).not.toContain('<a href="/people">'); // no sibling tabs in the nav
+  expect(bar(row).filter((l) => l.on)).toEqual([{ text: "training", href: "/training", on: true }]);
   writeFileSync(join(artifacts, "page-training-row.html"), row);
 });
+
+test("people, predictions and recommendations in a browser, on a desktop and an iphone: the map's groups, its search, zoom and details, and the cards' search", async () => {
+  const run = Bun.spawn(["node", join(import.meta.dir, "pages.ts"), `http://localhost:${port}`, await me(), artifacts], { stdout: "pipe", stderr: "pipe" });
+  const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
+  if (code !== 0) throw new Error(err);
+}, 120_000);
 
 test("a restart loses nothing", { timeout: 60_000 }, async () => {
   const token = await me();
@@ -1214,7 +1222,7 @@ test("today is where you are, not in utc: a session minutes ago, in a place whos
   }
 });
 
-// last, so every tab above has its rows: every page, found by following links from home, on an iphone and a desktop
+// last, so every tab above has its rows: every page, found by following links from /, on an iphone and a desktop
 test("every page loads, fits and draws on a phone and a desktop: nothing fails to load or scrolls sideways, every chart and graph shows", async () => {
   const crawl = Bun.spawn(["node", join(import.meta.dir, "crawl.ts"), `http://localhost:${port}`, await me(), artifacts], { stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(crawl.stdout).text(), new Response(crawl.stderr).text(), crawl.exited]);

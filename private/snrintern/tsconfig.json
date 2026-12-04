@@ -12,5 +12,5 @@
     "types": ["@cloudflare/workers-types", "vite/client"]
   },
   "include": ["src", "cloudflare.config.ts", "../../design/*.ts"],
-  "exclude": ["src/day"]
+  "exclude": ["src/day", "src/map"]
 }

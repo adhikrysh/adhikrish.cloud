@@ -7,6 +7,7 @@
 //   delete  a row something links to can't be deleted until those links are gone
 // The graph is the rows as nodes and the refs as edges, computed when asked, like every view.
 import * as db from "./db.ts";
+import type { Edge, Graph, Node } from "./map/graph.ts";
 import type { Data, Field, Tab, Value } from "./schema.ts";
 
 type Titles = Map<string, { id: number; title: string }[]>; // lowercased title: the rows that carry it
@@ -99,10 +100,6 @@ export async function linksTo(database: D1Database, tab: Tab, title: string): Pr
   return out;
 }
 
-export type Node = { id: string; tab: string; row: number; label: string; data: Data };
-export type Edge = { from: string; to: string; field: string };
-export type Graph = { tabs: { slug: string; label: string }[]; nodes: Node[]; edges: Edge[] };
-
 /** The tab's rows and every tab its refs reach (people: companies, events, people), as nodes; each ref as an edge. */
 export async function graph(database: D1Database, start: Tab): Promise<Graph> {
   const all = await db.tabs(database);
@@ -126,5 +123,6 @@ export async function graph(database: D1Database, start: Tab): Promise<Graph> {
       }
     }
   });
-  return { tabs: reached.map((t) => ({ slug: t.slug, label: t.label })), nodes, edges };
+  const group = start.fields.find((f) => f.name === start.group && (f.type === "text" || f.type === "enum"))?.name;
+  return { tabs: reached.map((t) => ({ slug: t.slug, label: t.label })), ...(group ? { group } : {}), nodes, edges };
 }

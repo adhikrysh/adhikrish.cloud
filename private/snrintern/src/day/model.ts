@@ -15,7 +15,7 @@ export type Week = { start: string; end: string };
  * what it shows (the day's own week, or four of them), `now` the week today is in. `calendar` is the full calendar, with `from`
  * the day it was opened on. `born` and `last` are the first and last year of a life. */
 export type DayModel = {
-  slug: string; page: "day" | "week" | "visions"; date: string; today: string; now: Week; weeks: Week[]; items: Task[];
+  slug: string; hint: string; page: "day" | "week" | "visions"; date: string; today: string; now: Week; weeks: Week[]; items: Task[];
   calendar?: "week" | "month"; from?: string; born?: number; last?: number;
 };
 

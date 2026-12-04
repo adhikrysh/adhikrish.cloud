@@ -2,7 +2,7 @@
 
 how does "ada works at acme, i met her at space week, ben introduced us" become a graph on `seniorintern.adhikrish.cloud/people` that any agent can read and write, without anyone handling ids?
 
-**the short answer.** a field of type `ref` holds the title of a row in another tab: a person's `company` is "Acme", the name of a row in companies. the api matches the name to its row (ignoring case), creates the row if there is none, and stores the row's own spelling. the graph view walks every ref from people into companies, events and people, and returns the rows as nodes and the refs as edges. the page draws that json, and `GET /api/people/_views` returns the same json to agents. code: [`src/refs.ts`](../private/snrintern/src/refs.ts) (the rules and the graph), [`src/graph.ts`](../private/snrintern/src/graph.ts) (the drawing).
+**the short answer.** a field of type `ref` holds the title of a row in another tab: a person's `company` is "Acme", the name of a row in companies. the api matches the name to its row (ignoring case), creates the row if there is none, and stores the row's own spelling. the graph view walks every ref from people into companies, events and people, and returns the rows as nodes and the refs as edges. the page draws that json, and `GET /api/people/_views` returns the same json to agents. code: [`src/refs.ts`](../private/snrintern/src/refs.ts) (the rules and the graph), [`src/map`](../private/snrintern/src/map/) (the drawing).
 
 ## the objects
 
@@ -47,9 +47,22 @@ every check runs before anything is created, so a refused write (a name matching
 
 ## the page
 
-the graph sits above the list, which stays as it was (groups, search), on the page's own black. it's cytoscape.js with the fcose layout, a file beside the worker at `/_graph-<versions>.js` like the chart library. fcose packs many small parts (most people are a person and their company) into one round cluster, and spaces nodes by the size of their labels, so no two names overlap. each tab gets a shape (people bright circles, companies grey squares, events grey diamonds). labels have a fixed size in the graph, so they grow and shrink with the zoom and hide when they'd be too small to read.
+people has no list. the page is the search and a map, drawn by [`src/map`](../private/snrintern/src/map/) with cytoscape.js, a file beside the worker like the chart library.
 
-hovering a node lights up what it links to and fades the rest (the way obsidian's graph does). a click holds that and shows, under the graph, the node's fields, a link to its row and what it links to; clicking a linked name jumps there. drag a node to move it, drag the background to pan, and zoom with the wheel or a pinch, like the charts. where you dragged things isn't saved: every load lays the graph out again.
+a **group** is the text in a person's `group` field, and on the map it is a place: its name is written large and its people stand around it. nobody keeps a list of groups. an agent writes a new word in the field, and the next load has a new place.
+
+where everyone stands is worked out in the browser ([`lay.ts`](../private/snrintern/src/map/lay.ts)), in this order:
+
+1. the groups get patches of the map, two to a row, the largest first, each as tall as its people need. when they don't all fit, the map becomes larger than its box and opens zoomed out.
+2. inside a patch, people push apart until their names fit, and linked people pull close.
+3. a company or an event stands beside its person, or between its people, with the group most of them are in. a link that leaves the group is drawn faint.
+4. people with no group stand along the bottom.
+
+there is no chance in it, so the same rows always give the same map. (the graph used to be laid out by a force simulation with random starts: groups weren't visible, and every load looked different.)
+
+names keep their size while you zoom, and one that would land on another waits until there is room, the way street names do. groups go first, then people, events and companies. that is why a company is a nameless square until you zoom in or tap its person.
+
+tapping a group flies to it. tapping anyone else lights up what they're linked to and shows, under the map, what their row holds, a link to it and the linked names. the search lights whoever matches by anything in their row. the wheel, a pinch and the buttons zoom; dragging the background pans. where you drag a person isn't saved.
 
 ## misconceptions we hit
 
@@ -76,10 +89,10 @@ hovering a node lights up what it links to and fades the rest (the way obsidian'
 ## changing it safely
 
 - **a new link:** add a `ref` field to the definition (`PUT /api/_tabs/people`, and `test/fixtures/tabs.json`); the graph picks it up. its `to` tab must exist first.
-- **a new kind of node:** a new tab (hidden or not) with a title, and a ref pointing into it. it gets the next shape.
+- **a new kind of node:** a new tab (hidden or not) with a title, and a ref pointing into it. it gets the next shape (`SHAPES` in `src/map/main.ts`, and its sign in `src/graph.ts`).
 - **turning a text field into a ref:** change its type, then patch each row with its own value, so the api creates the targets and folds case.
 
 ## open questions
 
-- the page's phone layout is untested on a real phone; dragging on a touch screen may also scroll the page.
-- a large graph (hundreds of nodes) hasn't been tried; fcose lays it out in the browser on every load.
+- one finger on the map pans the map, not the page, so on a phone you scroll past it from beside or above it. untested on a real phone.
+- 160 made-up people in 9 groups lay out in under a fifth of a second and stay readable zoomed in. past a few hundred it hasn't been tried: the pushing apart compares every pair in a group.

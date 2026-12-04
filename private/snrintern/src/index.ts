@@ -1,9 +1,10 @@
 // seniorintern.adhikrish.cloud
 //   /_health         readiness for the uptime page (underscored like every system path, so no tab slug can shadow it)
 //   /api/...         json api (src/api.ts): dots and scripts
-//   /, /<tab>, /<tab>/<id>, /<tab>/lifts/<exercise>, /<tab>/metrics/<field>, /<tab>/<sport>/<number>, /coaches/<coach>, /coaches/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
+//   /                the first tab (daily)
+//   /<tab>, /<tab>/<id>, /<tab>/lifts/<exercise>, /<tab>/metrics/<field>, /<tab>/<sport>/<number>, /coaches/<coach>, /coaches/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
 //   except the hourly garmin sync (src/garmin.ts), which writes the health, training and body tabs directly.
-//   /_charts-*.js, /_graph-*.js, /_day-*.js   browser code: files cloudflare serves without running this (vite.config.ts)
+//   /_charts-*.js, /_map-*.js, /_day-*.js   browser code: files cloudflare serves without running this (vite.config.ts)
 // Every request that gets here, except /_health, must carry the jwt cloudflare access signs for requests it let in.
 import base from "../../../design/base.css?raw";
 import list from "../../../design/list.css?raw";
@@ -13,13 +14,13 @@ import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
 import { sync } from "./garmin.ts";
 import { dailyRoute } from "./daily.ts";
-import { agentsPage, coachPage, dailyPage, exercisePage, homePage, metricHistoryPage, rowPage, skillPage, sportNumberPage, tabPage } from "./page.ts";
+import { agentsPage, coachPage, dailyPage, exercisePage, metricHistoryPage, rowPage, skillPage, sportNumberPage, tabPage, type Site } from "./page.ts";
 
 type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string };
 
 const design = { base, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
-const RESERVED = new Set(["", "api", "agents", "coaches"]); // paths that are never a tab
+const RESERVED = new Set(["api", "agents", "coaches"]); // paths that are never a tab
 let caller: ReturnType<typeof verifier> | undefined; // one key cache per isolate
 
 export default {
@@ -40,10 +41,10 @@ export default {
     }
 
     caller ??= verifier({ team: env.ACCESS_TEAM, aud: env.ACCESS_AUD, certsUrl: env.ACCESS_CERTS_URL });
-    // Each trip to the database is about 20 ms, most of it getting there. A path that could be a daily page reads everything it
-    // needs in one, while the signature is being checked; nothing is answered from it until the check has passed.
-    const [, slug, id, name] = url.pathname.split("/"), route = request.method === "GET" && !RESERVED.has(slug) ? dailyRoute(id, name, url.searchParams) : null;
-    const reading = route && request.headers.has("cf-access-jwt-assertion") ? db.horizons<{ at: string }>(env.DB, slug, offsetStatement(env.DB)) : null;
+    // Each trip to the database is about 20 ms, most of it getting there. A page reads its frame, and a daily page its rows, in one,
+    // while the signature is being checked; nothing is answered from it until the check has passed.
+    const [, slug, id, name] = url.pathname.split("/"), route = RESERVED.has(slug) ? null : dailyRoute(id, name, url.searchParams);
+    const reading = request.method === "GET" && slug !== "api" && request.headers.has("cf-access-jwt-assertion") ? db.frame<{ at: string }>(env.DB, route ? slug : null, offsetStatement(env.DB)) : null;
     reading?.catch(() => {}); // awaited below, if it's still wanted
     const who = await caller(request, ctx);
     if (!who) return Response.json({ error: "not signed by cloudflare access" }, { status: 401 });
@@ -66,33 +67,35 @@ export default {
     }
     if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
 
-    if (!slug) return html(await homePage(design, env.DB, env.BIRTHDAY));
-    if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(design, env.DB)); // what every agent is told
+    const read = await reading;
+    if (!read) return html("not found", 404);
+    const site: Site = { design, tabs: read.tabs, writers: read.writers };
+    if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(site, env.DB)); // what every agent is told
     if (slug === "coaches") {
-      const found = id && !name ? await coachPage(design, env.DB, id) : id && name === "skill" ? await skillPage(design, id) : null;
+      const found = id && !name ? await coachPage(site, env.DB, id) : id && name === "skill" ? await skillPage(site, id) : null;
       return found ? html(found) : html("not found", 404);
     }
-    const read = await reading, tab = read ? read.tab : await db.tab(env.DB, slug);
+    const tab = read.tabs.find((t) => (slug ? t.slug === slug : !t.hidden));
     if (!tab) return html("not found", 404);
     // day, week and visions pages; a number is still a row's own page
-    if (read && route && tab.views?.some((v) => v.kind === "horizons")) return html(dailyPage(design, tab, read.rows, dayAt(offsetOf(read.also)), route, env.BIRTHDAY));
-    if (!id) return html(await tabPage(design, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1)));
+    if (route && tab.views?.some((v) => v.kind === "horizons")) return html(dailyPage(site, tab, read.rows, dayAt(offsetOf(read.also)), route, env.BIRTHDAY));
+    if (!id) return html(await tabPage(site, env.DB, tab, url.searchParams.get("q") ?? "", Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1)));
     if (id === "metrics" && name) {
-      const metric = await metricHistoryPage(design, env.DB, tab, decodeURIComponent(name));
+      const metric = await metricHistoryPage(site, env.DB, tab, decodeURIComponent(name));
       return metric ? html(metric) : html("not found", 404);
     }
     if (id === "lifts" && name) {
-      const lift = await exercisePage(design, env.DB, tab, decodeURIComponent(name));
+      const lift = await exercisePage(site, env.DB, tab, decodeURIComponent(name));
       return lift ? html(lift) : html("not found", 404);
     }
     if (name && !/^\d+$/.test(id)) {
-      const number = await sportNumberPage(design, env.DB, tab, decodeURIComponent(id), decodeURIComponent(name));
+      const number = await sportNumberPage(site, env.DB, tab, decodeURIComponent(id), decodeURIComponent(name));
       return number ? html(number) : html("not found", 404);
     }
     const row = await db.get(env.DB, tab.slug, Number(id));
     if (!row) return html("not found", 404);
     const [series, today] = await Promise.all([db.getSeries(env.DB, row.id), todayHere(env.DB)]);
-    return html(rowPage(design, tab, row, series, today));
+    return html(rowPage(site, tab, row, series, today));
   },
 
   // hourly: garmin's recent days, one month further back, and owed intraday detail (src/garmin.ts)

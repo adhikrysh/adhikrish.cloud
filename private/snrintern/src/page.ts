@@ -1,15 +1,15 @@
-// The read-only pages: home (the tabs), a tab (its views, then a searchable list), a row (everything about it).
-// Everything comes from the tab definition, so a tab added through the api gets the same layout.
+// The read-only pages: a tab (the search, its views, then its rows unless the views already show them all), a row (everything about it).
+// Every page has the same frame: the tabs in one line on top, and at the bottom the coaches, what the agents are told, and uptime.
+// Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { CHART_CSS, withCharts } from "./charts.ts";
 import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
 import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
-import { described } from "./live.ts";
 import { NOTES } from "./memory.ts";
 import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
-import { GRAPH_CSS, withGraph } from "./graph.ts";
+import { MAP_CSS, withMap } from "./graph.ts";
 import { parseLifts, type Field, type Tab, type Value } from "./schema.ts";
 import { amount, metricName, metricsOf } from "./measure.ts";
 import { OVERALL_CSS, PARTS_CSS } from "./overall.ts";
@@ -19,16 +19,29 @@ import { dayWords, LIFT_CSS, liftPage, matches, metricPage, renderViews, VIEW_CS
 /** Asks the browser to fetch a page when you point at its link or start to press it, so it's already here when you click. Browsers
  * that don't know this skip it. Every page is a plain read, and a write from the site drops what was fetched (src/index.ts). */
 const AHEAD = `\n<script type="speculationrules">${JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/api/*" } }] }, eagerness: "moderate" }] })}</script>`;
-/** Every page goes through here: a page with a chart or a graph gets its library and drawing script. */
-const page = (p: Parameters<typeof shell>[0]) => shell({ ...p, body: withGraph(withCharts(p.body)) + AHEAD,
-  css: `${p.css ?? ""}${p.body.includes("data-chart=") ? CHART_CSS : ""}${p.body.includes("data-graph=") ? GRAPH_CSS : ""}` });
+/** What every page is framed with: the tabs and everyone who has written notes (db.frame), and the shared css. */
+export type Site = { design: Design; tabs: Tab[]; writers: string[] };
+type Page = { title: string; body: string; css?: string; at?: string; back?: { href: string; label: string }; schema?: Tab };
+
+/** Every page goes through here. `at` is the tab it belongs to, lit in the bar; `back` puts an arrow to its parent before the bar, on
+ * every page below a tab; `schema` links the tab's definition at the bottom. A page with a chart or the map gets its drawing script. */
+function page(site: Site, { title, body, css = "", at, back, schema }: Page): string {
+  const bar = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
+    + site.tabs.filter((t) => !t.hidden).map((t) => `<a href="/${t.slug}"${t.slug === at ? ' class="on" aria-current="page"' : ""}>${escape(t.label)}</a>`).join("");
+  const foot = [...coaches(site).map((c) => [`/coaches/${coachSlug(c)}`, c]), ["/agents", "agents"], ["https://uptime.adhikrish.cloud/", "uptime"], ...(schema ? [[`/api/_tabs/${schema.slug}`, "schema"]] : [])];
+  return shell({ design: site.design, title: `${title} | senior intern`, nav: bar,
+    body: `${withMap(withCharts(body))}\n      <footer class="foot">${foot.map(([href, name]) => `<a href="${href}">${escape(name)}</a>`).join("")}</footer>${AHEAD}`,
+    css: `${CSS}${css}${body.includes("data-chart=") ? CHART_CSS : ""}${body.includes("data-graph=") ? MAP_CSS : ""}` });
+}
 
 const CSS = `
-  nav { flex-wrap: wrap; row-gap: 6px; }
-  /* home's title opens what the agents are told; a title stays a title, so no underline, only the hover dim */
-  h1 a { text-decoration: none; }
-  nav .external { margin-left: auto; }
-  .search { position: relative; margin-top: 28px; }
+  /* the bar: every tab, on every page, the one you're in lit. it is the site's only menu, so its links go without underlines */
+  nav { flex-wrap: wrap; row-gap: 4px; align-items: baseline; }
+  nav[aria-label="site"] a { text-decoration: none; } nav a.on { color: var(--bright); }
+  nav a.back { color: var(--text); padding-right: 4px; }
+  main, article { margin-top: 22px; }
+  .foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 64px; font-size: var(--fs-tiny); color: var(--faint); }
+  .search { position: relative; }
   .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; stroke: var(--faint); fill: none; stroke-width: 1.6; pointer-events: none; }
   .search input { width: 100%; background: var(--surface); border: 0; border-radius: 8px; color: var(--text);
                   font: inherit; padding: 10px 40px 10px 36px; outline: none; transition: background 220ms ease; -webkit-appearance: none; }
@@ -59,10 +72,8 @@ const CSS = `
   .pairs dt { color: var(--muted); }
   .pairs dd { margin: 0; overflow-wrap: anywhere; }
   dl.pairs { margin-top: 32px; }
-  .views + .search { margin-top: 40px; }
-  .searching .views { display: none; }
-  /* a page without a list: the search is on top, and looks through the page's own rows as well as everything ever logged */
-  .searching .views.found { display: grid; } .views.found .miss { display: none; }
+  /* a search looks through what the page shows. a page that ends in a list gives way to its results */
+  .searching .views:not(.found) { display: none; } .views.found .miss { display: none; }
   .search + .views { margin-top: 28px; }
   .empty { color: var(--muted); margin-top: 32px; }
   /* pages as white rounded squares; the one you're on is outlined, like a state pill */
@@ -84,8 +95,6 @@ const CSS = `
   details.group summary::before { content: "›"; color: var(--faint); display: inline-block; width: 10px; margin-right: 8px; line-height: 1; text-align: center; transition: transform 220ms ease; }
   details.group[open] summary::before { transform: rotate(90deg); }
   details.group .project-list { margin: 4px 0 18px 18px; }
-  a.schema { display: inline-block; margin-top: 64px; color: var(--ghost); font-size: var(--fs-tiny); }
-  a.schema:hover { color: var(--muted); }
   .section h2 { margin-top: 36px; }
   .section dl { margin-top: 12px; }
   .part { margin-top: 14px; }
@@ -101,16 +110,20 @@ const CSS = `
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
 
-// Live search over every row, not just this page: typing asks the server for the matching first page and swaps the results in
-// (views hide while searching; on a page without a list, the rows on it that match stay). Answers that arrive out of order are dropped; the url follows, so back and reload keep the search.
-const LIVE_SEARCH = `<script>(()=>{const i=document.querySelector(".search input"),box=document.querySelector(".results");if(!i||!box)return;
-const views=document.querySelector(".views.found"),look=q=>{if(!views)return;const w=q.toLowerCase().split(/\\s+/).filter(Boolean);
-for(const s of views.querySelectorAll(".view")){const h=s.querySelector("h2")?.textContent??"",rows=[...s.querySelectorAll(".metric")];for(const r of rows)r.classList.toggle("miss",!w.every(x=>(h+" "+r.textContent).toLowerCase().includes(x)));
-s.classList.toggle("miss",!!w.length&&!rows.some(r=>!r.classList.contains("miss")))}};look(i.value);if(views)document.body.classList.toggle("searching",!!i.value.trim());
-let n=0,t;const run=()=>{const q=i.value.trim(),k=++n,u=new URL(location.href);u.search=q?"?q="+encodeURIComponent(q):"";look(q);
-document.body.classList.toggle("searching",!!q);
-fetch(u).then(r=>r.text()).then(h=>{if(k!==n)return;const d=new DOMParser().parseFromString(h,"text/html").querySelector(".results");if(d)box.innerHTML=d.innerHTML;history.replaceState(null,"",u)})};
-i.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(run,180)});
+// Live search. What the page already shows is matched as you type: a metric's row, a card (by everything its row holds, data-s), a
+// place on the map (src/map does its own). On a page whose views show every row that is the whole search; on the others the server is
+// asked for the matching rows too, and answers that arrive out of order are dropped. The url follows, so back and reload keep the search.
+const LIVE_SEARCH = `<script>(()=>{const f=document.querySelector(".search"),i=f?.querySelector("input"),box=document.querySelector(".results");if(!i||!box)return;
+const views=document.querySelector(".views.found"),whole=f.hasAttribute("data-whole"),map=document.querySelector("[data-graph]");
+const look=q=>{document.body.classList.toggle("searching",!!q);if(!views)return;const w=q.toLowerCase().split(/\\s+/).filter(Boolean);let any=false;
+for(const s of views.querySelectorAll(".view:not(.map)")){const h=s.querySelector("h2")?.textContent??"",rows=[...s.querySelectorAll(".metric,.card")];
+for(const r of rows){const miss=!w.every(x=>(h+" "+(r.dataset.s??r.textContent)).toLowerCase().includes(x));r.classList.toggle("miss",miss);any||=!miss}
+s.classList.toggle("miss",!!w.length&&!rows.some(r=>!r.classList.contains("miss")))}
+if(whole&&!map){box.replaceChildren();if(q&&!any){const p=document.createElement("p");p.className="empty";p.textContent='nothing matches "'+q+'".';box.append(p)}}};look(i.value.trim());
+let n=0,t;const run=()=>{const q=i.value.trim(),k=++n,u=new URL(location.href);u.search=q?"?q="+encodeURIComponent(q):"";look(q);clearTimeout(t);
+t=setTimeout(()=>{if(whole)return history.replaceState(null,"",u);fetch(u).then(r=>r.text()).then(h=>{if(k!==n)return;const d=new DOMParser().parseFromString(h,"text/html").querySelector(".results");if(d)box.innerHTML=d.innerHTML;history.replaceState(null,"",u)})},180)};
+i.addEventListener("input",run);f.addEventListener("submit",e=>e.preventDefault());
+i.addEventListener("keydown",e=>{if(e.key==="Escape"&&i.value){e.preventDefault();i.value="";i.dispatchEvent(new Event("input"))}});
 addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement!==i){e.preventDefault();i.focus();i.select()}})})()</script>`;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -214,56 +227,39 @@ const titleOf = (tab: Tab, row: db.Row, where: "aside" | "detail") => {
   return p ? escape(day(p, where === "detail" ? "long" : "short")) : escape(v);
 };
 
-/** Uptime top right on every page; below home, an arrow back to the parent on the left (a tab goes home, a row or lift goes to its tab);
- * on home, the coaches on the left instead, as plain nav links like uptime. `left` sits beside the arrow (a coach's skill). */
-function nav(parent?: { href: string; label: string }, left = ""): string {
-  const uptime = `<a class="external" href="https://uptime.adhikrish.cloud/">uptime</a>`;
-  return parent ? `<a class="back" href="${parent.href}" aria-label="back to ${escape(parent.label)}">←</a>${left}${uptime}` : `${left}${uptime}`;
-}
-const schemaLink = (tab: Tab) => `<a class="schema" href="/api/_tabs/${tab.slug}">schema</a>`;
-
-// ---- coaches: each coach's memory (the hidden notes tab), on its own page. a coach reads many tabs, so it sits above them ----
+// ---- coaches: each coach's memory (the hidden notes tab), on its own page. a coach reads many tabs, so it sits outside them ----
 const coachSlug = (coach: string) => coach.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 /** every coach: each skill's, the moment it exists, and any other that has written notes; alphabetical */
-async function coaches(database: D1Database): Promise<string[]> {
-  const notes = await db.tab(database, NOTES);
-  const writers = notes ? (await db.list(database, notes)).map((r) => String(r.coach ?? "")).filter(Boolean) : [];
-  return [...new Set([...SKILL_COACHES, ...writers])].sort();
-}
+const coaches = (site: Site) => [...new Set([...SKILL_COACHES, ...site.writers])].sort();
 
 /** One coach's notes, newest first: when it wrote each, readable and in the time it was written, on the left; the thought on the right. */
-export async function coachPage(design: Design, database: D1Database, slug: string): Promise<string | null> {
-  const notes = await db.tab(database, NOTES);
-  const rows = notes ? (await db.list(database, notes)).filter((r) => coachSlug(String(r.coach ?? "")) === slug) : [];
-  const named = SKILL_COACHES.find((c) => coachSlug(c) === slug);
-  if (!rows.length && !named) return null;
-  // a coach with a skill links to it beside the arrow: the instructions it follows, rendered, so he can read what it was told
-  const top = nav({ href: "/", label: "senior intern" }, named ? `<a href="/coaches/${slug}/skill">skill</a>` : "");
-  if (!rows.length) return page({ design, title: `${named} | senior intern`, nav: top, body: `      <h1>${escape(named)}</h1>\n      <p class="empty">nothing remembered yet.</p>`, css: CSS + NOTES_CSS });
+export async function coachPage(site: Site, database: D1Database, slug: string): Promise<string | null> {
+  const coach = coaches(site).find((c) => coachSlug(c) === slug), notes = site.tabs.find((t) => t.slug === NOTES);
+  if (!coach) return null;
+  const rows = notes ? (await db.list(database, notes)).filter((r) => r.coach === coach) : [];
   const when = (v: unknown) => { const p = parse(String(v ?? "")); return p ? `${day(p, "short")}${clock(p) ? `, ${clock(p)}` : ""}` : ""; };
   const items = rows.map((r) => `        <li><time>${escape(when(r.at))}</time><p>${escape(String(r.note ?? ""))}</p></li>`);
-  const body = `      <h1>${escape(String(rows[0].coach))}</h1>
-      <ul class="notes">
-${items.join("\n")}
-      </ul>`;
-  return page({ design, title: `${String(rows[0].coach)} | senior intern`, nav: top, body, css: CSS + NOTES_CSS });
+  // a coach with a skill links to it: the instructions it follows, rendered, so he can read what it was told
+  const body = `      <h1>${escape(coach)}</h1>${SKILL_OF[coach] ? `\n      <p class="links"><a href="/coaches/${slug}/skill">skill</a></p>` : ""}
+${rows.length ? `      <ul class="notes">\n${items.join("\n")}\n      </ul>` : `      <p class="empty">nothing remembered yet.</p>`}`;
+  return page(site, { title: coach, body, css: NOTES_CSS });
 }
 
 /** Markdown as html. Loaded when a page needs it: reading the library took half of every fresh start of the worker. */
 const rendered = async (md: string) => (await import("marked")).marked.parse(md, { async: false });
 
 /** What every agent is told, exactly as GET /api/_agents returns it (his AGENTS.md, then how to use senior intern), rendered. */
-export async function agentsPage(design: Design, database: D1Database): Promise<string> {
+export async function agentsPage(site: Site, database: D1Database): Promise<string> {
   const body = `      <article class="skill">\n${await rendered(await instructions(database))}      </article>`;
-  return page({ design, title: "what the agents are told | senior intern", nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + SKILL_CSS });
+  return page(site, { title: "what the agents are told", body, css: SKILL_CSS });
 }
 
 /** A coach's skill, the markdown file agents read at /api/_skills/<name>, rendered as a page; back goes to the coach. */
-export async function skillPage(design: Design, slug: string): Promise<string | null> {
+export async function skillPage(site: Site, slug: string): Promise<string | null> {
   const coach = SKILL_COACHES.find((c) => coachSlug(c) === slug);
   if (!coach) return null;
   const body = `      <article class="skill">\n${await rendered(SKILLS[SKILL_OF[coach]])}      </article>`;
-  return page({ design, title: `${coach}'s skill | senior intern`, nav: nav({ href: `/coaches/${slug}`, label: coach }), body, css: CSS + SKILL_CSS });
+  return page(site, { title: `${coach}'s skill`, back: { href: `/coaches/${slug}`, label: coach }, body, css: SKILL_CSS });
 }
 const SKILL_CSS = `
   .skill { margin-top: 0; overflow-wrap: anywhere; }
@@ -285,36 +281,18 @@ const NOTES_CSS = `
 `;
 
 /** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
-export function dailyPage(design: Design, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string): string {
-  const day = new Date(today).toISOString().slice(0, 10);
-  const shown = described(tab, birthday, today);
-  const body = `      <h1>${escape(shown.label)}</h1>\n${dailyBody(tab, rows, day, route, birthday)}`;
-  return page({ design, title: `${shown.label} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + DAILY_CSS });
+export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string): string {
+  return page(site, { title: tab.label, at: tab.slug, body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday), css: DAILY_CSS });
 }
 
-export async function homePage(design: Design, database: D1Database, birthday?: string): Promise<string> {
-  const [all, today, coachList] = await Promise.all([db.tabs(database), todayHere(database), coaches(database)]);
-  const tabs = all.filter((t) => !t.hidden).map((t) => described(t, birthday, today)); // live descriptions (weeks left) under fixed titles
-  const items = tabs.map((tab) => `          <li>
-            <a href="/${tab.slug}"><span>${escape(tab.label)}</span></a>
-            <p>${escape(tab.about)}</p>
-          </li>`);
-  const coachLinks = coachList.map((c) => `<a href="/coaches/${coachSlug(c)}">${escape(c)}</a>`).join("");
-  // the title opens what every agent is told, so nothing it follows is hidden from him
-  const body = `      <h1><a href="/agents">senior intern</a></h1>
-      <ul class="project-list">
-${items.join("\n")}
-      </ul>`;
-  return page({ design, title: "senior intern", nav: nav(undefined, coachLinks), body, css: CSS });
-}
-
-/** Rows a page shows. A tab grouped by a value (people by topic) is one page: its groups are collapsed, and pages would split a topic. */
+/** Rows a page shows. A tab grouped by a value is one page: its groups are collapsed, and pages would split one. */
 const PAGE = 50;
 
-export async function tabPage(design: Design, database: D1Database, tab: Tab, q: string, at: number): Promise<string> {
+export async function tabPage(site: Site, database: D1Database, tab: Tab, q: string, at: number): Promise<string> {
   const groupBy = tab.group ? field(tab, tab.group) : undefined;
   const byDay = groupBy && (groupBy.type === "date" || groupBy.type === "datetime") ? groupBy : undefined;
-  const paged = !groupBy || !!byDay, listed = tab.list !== false || !!q; // a tab without a list shows its rows only to a search
+  const whole = tab.list === false && !!tab.views?.some((v) => v.page !== false && (v.kind === "cards" || v.kind === "graph")); // its views show every row
+  const paged = !groupBy || !!byDay, listed = !whole && (tab.list !== false || !!q); // a tab without a list shows its rows only to a search
   const [rows, views, total, today] = await Promise.all([
     listed ? db.list(database, tab, { q: q || undefined, ...(paged ? { limit: PAGE, offset: (at - 1) * PAGE } : {}) }) : Promise.resolve([]),
     (q || at > 1) && tab.list !== false ? Promise.resolve("") : renderViews(tab, database),
@@ -363,17 +341,17 @@ export async function tabPage(design: Design, database: D1Database, tab: Tab, q:
       `<details class="group"${q ? " open" : ""}><summary>${escape(key || `no ${label(groupBy.name)}`)}</summary>${ul(rows.filter((r) => String(r[groupBy.name] ?? "") === key))}</details>`).join("\n");
   } else list = ul(rows);
   const icon = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>`;
-  const search = `      <form class="search" action="/${tab.slug}" role="search">${icon}<input type="search" name="q" value="${escape(q)}" placeholder="search" aria-label="search ${escape(tab.slug)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>`;
-  const top = tab.list === false ? `${search}\n${views.replace('class="views"', 'class="views found"')}` : `${views ? `      ${views}\n` : ""}${search}`;
-  const body = `      <h1>${escape(tab.label)}</h1>
-${top}
+  const search = `      <form class="search" action="/${tab.slug}" role="search"${whole ? " data-whole" : ""}>${icon}<input type="search" name="q" value="${escape(q)}" placeholder="${escape(tab.search ?? "search")}" aria-label="search ${escape(tab.label)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>`;
+  const empty = `      <p class="empty">${q ? `nothing matches "${escape(q)}"` : at > 1 ? "nothing older" : "nothing yet"}.</p>`;
+  const body = `${search}
+${tab.list === false ? views.replace('class="views"', 'class="views found"') : views}
       <div class="results">
-${!listed ? "" : rows.length ? `      <div class="rows">\n${list}\n      </div>` : `      <p class="empty">${q ? `nothing matches "${escape(q)}"` : at > 1 ? "nothing older" : "nothing yet"}.</p>`}
+${listed ? (rows.length ? `      <div class="rows">\n${list}\n      </div>` : empty) : whole && !views ? empty : ""}
 ${pager(tab, q, at, Math.ceil(total / PAGE))}
       </div>
-      ${schemaLink(tab)}
       ${LIVE_SEARCH}`;
-  return page({ design, title: `${tab.label} | senior intern`, nav: nav({ href: "/", label: "senior intern" }), body, css: CSS + VIEW_CSS + (tab.views?.some((v) => v.kind === "overall") ? OVERALL_CSS : "") + (tab.views?.some((v) => v.kind === "year" || v.kind === "sports") ? SPORTS_CSS : "") });
+  const has = (...kinds: string[]) => tab.views?.some((v) => kinds.includes(v.kind));
+  return page(site, { title: tab.label, at: tab.slug, schema: tab, body, css: VIEW_CSS + (has("overall") ? OVERALL_CSS : "") + (has("year", "sports") ? SPORTS_CSS : "") });
 }
 
 /** The pages under a paged list, newest first: every page when there are few, else 1 2 3, the pages beside the one you're on and
@@ -446,14 +424,16 @@ function sectioned(tab: Tab, row: db.Row, series: db.Series | null, today: numbe
   return [...sections, ...charts].filter(Boolean).join("\n");
 }
 
-export function rowPage(design: Design, tab: Tab, row: db.Row, series: db.Series | null, today: number): string {
+/** A page under a tab: the tab lit, and an arrow back to it. */
+const below = (tab: Tab) => ({ at: tab.slug, back: { href: `/${tab.slug}`, label: tab.label } });
+
+export function rowPage(site: Site, tab: Tab, row: db.Row, series: db.Series | null, today: number): string {
   if (tab.parts?.length) {
     const body = `      <article class="detail">
       <h1>${titleOf(tab, row, "detail")}</h1>
       ${sectioned(tab, row, series, today)}
-      </article>
-      ${schemaLink(tab)}`;
-    return page({ design, title: `${row[tab.title] ?? "untitled"} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body, css: CSS });
+      </article>`;
+    return page(site, { title: String(row[tab.title] ?? "untitled"), ...below(tab), schema: tab, body });
   }
   const shown = new Set([tab.title, ...tab.line, ...tab.aside]);
   const long = (f: Field) => f.type === "text" && present(row[f.name]) && (f.name === tab.snippet || /\n| · /.test(String(row[f.name])) || String(row[f.name]).length > 120);
@@ -483,27 +463,26 @@ export function rowPage(design: Design, tab: Tab, row: db.Row, series: db.Series
       ${links(tab, row, today)}
       ${sections.join("\n")}
       ${rest.join("\n")}
-      </article>
-      ${schemaLink(tab)}`;
-  return page({ design, title: `${row[tab.title] ?? "untitled"} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body, css: CSS });
+      </article>`;
+  return page(site, { title: String(row[tab.title] ?? "untitled"), ...below(tab), schema: tab, body });
 }
 
 /** One metric's history (from the tab's metrics views). */
-export async function metricHistoryPage(design: Design, database: D1Database, tab: Tab, name: string): Promise<string | null> {
+export async function metricHistoryPage(site: Site, database: D1Database, tab: Tab, name: string): Promise<string | null> {
   const body = await metricPage(tab, database, name);
   if (!body) return null;
-  return page({ design, title: `${metricName(name)} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body, css: CSS + LIFT_CSS + (name === "overall" ? PARTS_CSS : "") });
+  return page(site, { title: metricName(name), ...below(tab), body, css: LIFT_CSS + (name === "overall" ? PARTS_CSS : "") });
 }
 
 /** One number of one sport (from the tab's sports view): /training/run/pace. */
-export async function sportNumberPage(design: Design, database: D1Database, tab: Tab, kind: string, name: string): Promise<string | null> {
+export async function sportNumberPage(site: Site, database: D1Database, tab: Tab, kind: string, name: string): Promise<string | null> {
   const found = await sportPage(tab, database, kind, name);
-  return found && page({ design, title: `${found.title} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body: found.body, css: CSS + LIFT_CSS });
+  return found && page(site, { title: found.title, ...below(tab), body: found.body, css: LIFT_CSS });
 }
 
 /** One exercise's history (from the tab's sports view): a full chart and every session. */
-export async function exercisePage(design: Design, database: D1Database, tab: Tab, exercise: string): Promise<string | null> {
+export async function exercisePage(site: Site, database: D1Database, tab: Tab, exercise: string): Promise<string | null> {
   const body = await liftPage(tab, database, exercise);
   if (!body) return null;
-  return page({ design, title: `${exercise} | senior intern`, nav: nav({ href: `/${tab.slug}`, label: tab.label }), body, css: CSS + LIFT_CSS });
+  return page(site, { title: exercise, ...below(tab), body, css: LIFT_CSS });
 }

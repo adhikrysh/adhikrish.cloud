@@ -42,8 +42,8 @@ after:  start ─┬► check the signature, keys from the cache ─┬─► th
                └► tab, where you are and tasks in one trip ─┘
 ```
 
-- **the worker carries only what the worker runs.** the chart and graph libraries and the day page's react are files beside it (`vite.config.ts` writes them, cloudflare serves them from the nearest data center, browsers keep them forever). inside it they were over three quarters of its 1.6 MB, read on every fresh start. they're public code, so they skip the worker's own signature check; access still guards them.
-- **one trip.** a path that could be a daily page reads everything in one batch (`horizons` in `src/db.ts`) while the signature is being checked (`src/index.ts`). nothing is answered from it until the check passes.
+- **the worker carries only what the worker runs.** the chart library, the day page's react and the people map are files beside it (`vite.config.ts` writes them, cloudflare serves them from the nearest data center, browsers keep them forever). inside it they were over three quarters of its 1.6 MB, read on every fresh start. they're public code, so they skip the worker's own signature check; access still guards them.
+- **one trip.** every page reads its frame (the tabs in the bar, the coaches at the bottom) and a daily page its rows in one batch (`frame` in `src/db.ts`) while the signature is being checked (`src/index.ts`). nothing is answered from it until the check passes.
 - **the signing keys are kept for a day** in the data center's cache (`src/auth.ts`). a signature by a key it doesn't know fetches them again.
 - **the next page is fetched when you point at its link** (chrome; other browsers skip it). any write from the site makes the browser drop those copies, so a click after an edit never shows the day before it.
 - **not done: drawing the day on the worker**, so it shows before any script runs. react took about 18 ms of cpu for the first drawing on a fresh copy, against the free plan's 10 ms a request, to save about 20 ms in the browser.

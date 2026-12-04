@@ -80,6 +80,7 @@
     "kind": "horizons"
    }
   ],
+  "search": "tasks, goals, meetings",
   "fields": [
    {
     "name": "title",
@@ -367,6 +368,8 @@
     "page": false
    }
   ],
+  "list": false,
+  "search": "squat, football, 2026-11",
   "fields": [
    {
     "name": "at",
@@ -600,8 +603,7 @@
     "name": "notes",
     "type": "text"
    }
-  ],
-  "list": false
+  ]
  },
  "health": {
   "label": "health",
@@ -804,6 +806,8 @@
     "tab": "body"
    }
   ],
+  "list": false,
+  "search": "heart, sleep, 2026-11",
   "fields": [
    {
     "name": "date",
@@ -1121,8 +1125,7 @@
     "type": "number",
     "section": "fitness"
    }
-  ],
-  "list": false
+  ]
  },
  "people": {
   "label": "people",
@@ -1136,6 +1139,15 @@
   ],
   "sort": "id",
   "snippet": "notes",
+  "group": "group",
+  "views": [
+   {
+    "kind": "graph",
+    "label": "connections"
+   }
+  ],
+  "search": "a name, a company, a group",
+  "list": false,
   "fields": [
    {
     "name": "name",
@@ -1199,13 +1211,6 @@
     "name": "last_contact",
     "type": "date"
    }
-  ],
-  "group": "group",
-  "views": [
-   {
-    "kind": "graph",
-    "label": "connections"
-   }
   ]
  },
  "predictions": {
@@ -1221,6 +1226,45 @@
    "review_date"
   ],
   "sort": "date",
+  "views": [
+   {
+    "kind": "calibration",
+    "confidence": "confidence",
+    "verdict": "verdict",
+    "right": "right",
+    "min": 10
+   },
+   {
+    "kind": "cards",
+    "field": "status",
+    "first": [
+     "open"
+    ],
+    "last": [
+     "closed"
+    ],
+    "names": {
+     "open": "due next",
+     "closed": "settled"
+    },
+    "sort": "review_date",
+    "lead": "confidence",
+    "foot": "review_date",
+    "mark": "verdict"
+   },
+   {
+    "kind": "upcoming",
+    "field": "review_date",
+    "where": {
+     "status": "open"
+    },
+    "limit": 20,
+    "lead": "confidence",
+    "page": false
+   }
+  ],
+  "search": "a word in a bet, wrong, due next",
+  "list": false,
   "fields": [
    {
     "name": "date",
@@ -1277,24 +1321,6 @@
      "closed": "outline"
     }
    }
-  ],
-  "views": [
-   {
-    "kind": "calibration",
-    "confidence": "confidence",
-    "verdict": "verdict",
-    "right": "right",
-    "min": 10
-   },
-   {
-    "kind": "upcoming",
-    "field": "review_date",
-    "where": {
-     "status": "open"
-    },
-    "limit": 20,
-    "lead": "confidence"
-   }
   ]
  },
  "recommendations": {
@@ -1313,15 +1339,24 @@
    {
     "kind": "cards",
     "field": "status",
-    "show": [
+    "first": [
      "on it",
      "next"
     ],
+    "last": [
+     "finished",
+     "dropped"
+    ],
+    "now": "on it",
+    "strike": "dropped",
     "sub": "creator",
     "foot": "recommended_by",
+    "say": "from",
     "icon": "kind"
    }
   ],
+  "search": "a title, a kind, who it's from",
+  "list": false,
   "fields": [
    {
     "name": "title",

@@ -1,5 +1,6 @@
 // D1 access. Tabs are rows in `tabs` holding a json definition; data rows are json documents in `rows`.
 // Every value, including json paths, goes through a bound parameter.
+import { NOTES } from "./memory.ts";
 import type { Data, Tab, TabDefinition } from "./schema.ts";
 
 export type Row = { id: number; created_at: string; updated_at: string; updated_by: string } & Data;
@@ -14,17 +15,20 @@ export async function tabs(db: D1Database): Promise<Tab[]> {
   return (await db.prepare("SELECT slug, position, definition FROM tabs ORDER BY position, slug").all<TabRecord>()).results.map(toTab);
 }
 
-/** A tab with what its daily page needs, in one trip: the tab, every row of it when it has the horizons view (none otherwise),
- * in the order `list` gives, and whatever `also` asks. */
-export async function horizons<T>(db: D1Database, slug: string, also: D1PreparedStatement): Promise<{ tab: Tab | null; rows: Row[]; also: T | undefined }> {
-  const [t, rows, other] = await db.batch<any>([
-    db.prepare("SELECT slug, position, definition FROM tabs WHERE slug = ?").bind(slug),
+/** What every page needs, in one trip: the tabs (the bar on top), who has written notes (the links at the bottom) and whatever `also`
+ * asks. `slug` is the tab being opened, or "" for the first one: when it has the horizons view its rows come along, in the order
+ * `list` gives, because its page draws from them. */
+export async function frame<T>(db: D1Database, slug: string | null, also: D1PreparedStatement): Promise<{ tabs: Tab[]; writers: string[]; rows: Row[]; also: T | undefined }> {
+  const [t, writers, rows, other] = await db.batch<any>([
+    db.prepare("SELECT slug, position, definition FROM tabs ORDER BY position, slug"),
+    db.prepare("SELECT DISTINCT json_extract(data, '$.coach') AS coach FROM rows WHERE tab = ? AND coach IS NOT NULL").bind(NOTES),
     db.prepare(`SELECT rows.id, rows.data, rows.created_at, rows.updated_at, rows.updated_by FROM tabs JOIN rows ON rows.tab = tabs.slug
-      WHERE tabs.slug = ? AND EXISTS (SELECT 1 FROM json_each(tabs.definition, '$.views') WHERE json_extract(value, '$.kind') = 'horizons')
+      WHERE tabs.slug = CASE ?1 WHEN '' THEN (SELECT slug FROM tabs WHERE json_extract(definition, '$.hidden') IS NOT 1 ORDER BY position, slug LIMIT 1) ELSE ?1 END
+      AND EXISTS (SELECT 1 FROM json_each(tabs.definition, '$.views') WHERE json_extract(value, '$.kind') = 'horizons')
       ORDER BY json_extract(rows.data, '$.' || json_extract(tabs.definition, '$.sort')) DESC, rows.id DESC`).bind(slug),
     also,
   ]);
-  return { tab: t.results[0] ? toTab(t.results[0]) : null, rows: rows.results.map(toRow), also: other.results[0] };
+  return { tabs: t.results.map(toTab), writers: writers.results.map((r: { coach: string }) => r.coach), rows: rows.results.map(toRow), also: other.results[0] };
 }
 
 export async function tab(db: D1Database, slug: string): Promise<Tab | null> {
@@ -48,7 +52,7 @@ export async function putTab(db: D1Database, slug: string, definition: TabDefini
   return { tab: (await tab(db, slug))!, created: !before };
 }
 
-/** Moves a tab to sit right after another in the home page's order, renumbering every tab 1, 2, 3... in one batch. */
+/** Moves a tab to sit right after another in the top bar's order, renumbering every tab 1, 2, 3... in one batch. */
 export async function placeAfter(db: D1Database, slug: string, after: string): Promise<void> {
   const order = (await tabs(db)).map((t) => t.slug).filter((s) => s !== slug);
   order.splice(order.indexOf(after) + 1, 0, slug);

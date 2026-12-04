@@ -14,18 +14,19 @@ export type Field = { name: string; type: FieldType; required?: boolean; min?: n
 /** How an enum value's pill looks: white (no tone), "outline" (black with a white border), "good" (green border), "bad" (red border). */
 export type Tone = "outline" | "good" | "bad";
 export type TabDefinition = {
-  label: string; // shown on the pages
-  about: string; // one line on the home page
+  label: string; // its name in the bar on every page
+  about: string; // one line on what it's for, for the agents
   title: string; // the field shown as each row's title
   aside: string[]; // fields shown at the right of a row
   line: string[]; // fields shown in the muted line under a row
   sort: string; // "id" (newest first) or a field name (descending)
   snippet?: string; // a text field previewed under each row in the list
-  group?: string; // a date/datetime field groups the list by day ("wed, sep 17"); a text or enum field groups it by value
-  views?: View[]; // what the tab opens on, above the list (see View)
-  list?: boolean; // false: the page is its views, and rows are found by searching (else they're listed under the views)
-  hidden?: boolean; // left out of the nav and home (its data still feeds other tabs' views)
+  group?: string; // a date/datetime field groups the list by day ("wed, sep 17"); a text or enum field groups it by value, and the graph view puts each value's rows in one place
+  views?: View[]; // what the tab opens on, under the search (see View)
+  list?: boolean; // false: the page is its search and its views (else every row is listed under them)
+  hidden?: boolean; // left out of the bar (its data still feeds other tabs' views)
   parts?: Part[]; // on a row's page: one bar per part, each field a share of it (sleep: deep, light, rem, awake)
+  search?: string; // what the empty search box suggests typing: "a name, a company, a group"
   live?: Live; // the description (about) becomes a number about your life, from the BIRTHDAY secret (src/live.ts); the label never changes
   fields: Field[];
 };
@@ -41,7 +42,7 @@ type ViewKind =
   | { kind: "line"; field: string; tab?: string } // a number over time, from this tab or another
   | { kind: "upcoming"; field: string; where?: Record<string, string>; limit?: number; lead?: string } // the next rows by a date, overdue first, each with a bar for how near it is; `lead` (a number field, like confidence) before the title
   | { kind: "list"; label: string; where: Record<string, string>; sort?: string; aside?: string } // the rows matching `where`, by `sort` or in the tab's order
-  | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how often each confidence level came true
+  | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how many came true next to how sure you said you were; on the page once `min` (10) are settled
   | { kind: "metrics"; label: string; metrics?: Metric[]; tab?: string } // each number's last 7 days against its usual, its best, 90 days of it; with `tab`, that tab's own metrics instead (weight, from body)
   | { kind: "overall" } // one line for every metric on the tab with a `better`, against your own baseline; what's going well and what to work on (src/overall.ts)
   // sessions (training). every window ends today where you are and counts whole local days.
@@ -49,9 +50,13 @@ type ViewKind =
   | { kind: "limit"; field: string; where?: Record<string, string>; days?: number; over?: number; label?: string } // the longest in `days` (30) and the next one's limit, `over` (10) % past it; sessions that went past it
   | { kind: "weeks"; by: string; fields: string[]; zones?: string[]; weeks?: number; label?: string } // per value of `by` (a sport), `fields` summed over 7-day weeks; `zones` as shares of the last 28 days
   | { kind: "records"; records: Record_[]; days?: number; label?: string } // each record's best ever and its best in the last `days` (90)
-  | { kind: "graph"; label?: string } // the rows as nodes and their ref fields as edges, with the tabs those refs reach (people, companies, events)
+  | { kind: "graph"; label?: string } // the rows and the tabs their refs reach (people, companies, events) as a map you zoom: each value of the tab's `group` is a place, its rows around its name
   | { kind: "horizons" } // the tab becomes three pages, day, week and visions, over items that name what they serve (src/daily.ts); needs its fields
-  | { kind: "cards"; field: string; show: string[]; sub?: string; foot?: string; icon?: string; label?: string }; // a card per row whose enum `field` is one of `show`, in that order, the first outlined; `sub` under the title, `foot` bottom left, the enum `icon` as a picture bottom right
+  // a card per row, every one of them, under a heading per value of `field` (a status), whatever values the rows have: the ones in `first`, then any
+  // others, then the ones in `last`, which are over and go quiet. `names` words a heading, `now` outlines a value's cards, `strike` crosses its titles out.
+  // `sort`, a date: soonest first, and newest first once over; without it, the tab's order. on a card: `lead` (a number, big) over the title, `sub` under
+  // it, `foot` bottom left with `say` before it (a date as how near it is, red once past), the enum `icon` as a picture, the enum `mark` as a pill
+  | { kind: "cards"; field: string; first?: string[]; last?: string[]; names?: Record<string, string>; now?: string; strike?: string; sort?: string; lead?: string; sub?: string; foot?: string; say?: string; icon?: string; mark?: string };
 /** One record: the largest (or smallest, `best: "min"`, for times) value of `field`, among rows matching `where`. */
 export type Record_ = { label: string; field: string; best: "max" | "min"; where?: Record<string, string> };
 /** One number a sport is measured by: a field, or with `over` the field divided by another (moving_min over distance_km is the pace).
@@ -91,7 +96,7 @@ const validDate = (s: string) => !Number.isNaN(Date.parse(s.slice(0, 10)));
 export function checkDefinition(input: unknown): TabDefinition | string {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return "definition must be a json object";
   const d = input as Record<string, unknown>;
-  const known = new Set(["label", "about", "title", "aside", "line", "sort", "snippet", "group", "views", "list", "hidden", "parts", "live", "fields"]);
+  const known = new Set(["label", "about", "title", "aside", "line", "sort", "snippet", "group", "views", "list", "hidden", "parts", "live", "search", "fields"]);
   for (const key of Object.keys(d)) if (!known.has(key)) return `unknown key "${key}". keys: ${[...known].join(", ")}`;
   if (typeof d.label !== "string" || !d.label.trim()) return '"label" must be a non-empty string';
   if (typeof d.about !== "string") return '"about" must be a string';
@@ -179,6 +184,7 @@ export function checkDefinition(input: unknown): TabDefinition | string {
     if (typeof d.group !== "string" || !["date", "datetime", "enum", "text"].includes(types.get(d.group) ?? "")) return `"group" must name a date, datetime, text or enum field`;
     group = d.group;
   }
+  if (d.search !== undefined && (typeof d.search !== "string" || !d.search.trim() || d.search.length > 40)) return `"search" must be a few words, like "a name, a company"`;
   const parts: Part[] = [];
   if (d.parts !== undefined) {
     if (!Array.isArray(d.parts)) return '"parts" must be a list';
@@ -196,7 +202,7 @@ export function checkDefinition(input: unknown): TabDefinition | string {
   if (d.list === false && !views.length) return `"list" can only be false on a tab with views: there would be nothing on its page`;
   if (d.live !== undefined && !LIVE.includes(d.live as Live)) return `"live" must be one of ${LIVE.join(", ")}`;
   return { label: d.label.trim(), about: d.about, title, aside, line, sort, ...(snippet ? { snippet } : {}),
-    ...(group ? { group } : {}), ...(views.length ? { views } : {}), ...(d.list === false ? { list: false } : {}), ...(d.hidden ? { hidden: true } : {}), ...(parts.length ? { parts } : {}), ...(d.live ? { live: d.live as Live } : {}), fields };
+    ...(group ? { group } : {}), ...(views.length ? { views } : {}), ...(d.list === false ? { list: false } : {}), ...(d.hidden ? { hidden: true } : {}), ...(parts.length ? { parts } : {}), ...(d.live ? { live: d.live as Live } : {}), ...(d.search ? { search: d.search as string } : {}), fields };
 }
 
 /** Checks one row body against a tab's fields. `partial` is for PATCH: only the given fields are checked. */
@@ -328,12 +334,18 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (v.label !== undefined && (typeof v.label !== "string" || !v.label.trim())) return `${where}: "label" must be a heading like "connections"`;
         break;
       case "cards": {
-        const options = fields.find((f) => f.name === v.field && f.type === "enum")?.options;
-        if (!options) return `${where}: "field" must name an enum field, like "status"`;
-        if (!Array.isArray(v.show) || !v.show.length || !v.show.every((o: unknown) => typeof o === "string" && options.includes(o))) return `${where}: "show" must list values of "${v.field}", like ["on it", "next"]`;
+        if (!isField(v.field, ["enum", "text"])) return `${where}: "field" must name an enum or text field, like "status"`;
+        const options = fields.find((f) => f.name === v.field)!.options, value = (o: unknown) => typeof o === "string" && (!options || options.includes(o));
+        for (const k of ["first", "last"]) if (v[k] !== undefined && (!Array.isArray(v[k]) || !v[k].every(value))) return `${where}: "${k}" must list values of "${v.field}", like ["on it", "next"]`;
+        for (const k of ["now", "strike"]) if (v[k] !== undefined && !value(v[k])) return `${where}: "${k}" must be a value of "${v.field}"`;
+        if (v.names !== undefined && (typeof v.names !== "object" || v.names === null || Array.isArray(v.names) || !Object.entries(v.names).every(([k, n]) => value(k) && typeof n === "string" && n.trim()))) return `${where}: "names" must map values of "${v.field}" to headings, like { "open": "due next" }`;
+        if (v.sort !== undefined && !isField(v.sort, ["date", "datetime"])) return `${where}: "sort" must name a date field`;
+        if (v.lead !== undefined && !isField(v.lead, ["int", "number"])) return `${where}: "lead" must name a number field, like "confidence"`;
         for (const k of ["sub", "foot"]) if (v[k] !== undefined && !types.has(v[k])) return `${where}: "${k}" must name a field`;
-        if (v.icon !== undefined && !isField(v.icon, ["enum"])) return `${where}: "icon" must name an enum field, like "kind"`;
-        if (v.label !== undefined && (typeof v.label !== "string" || !v.label.trim())) return `${where}: "label" must be a heading like "next"`;
+        if (v.say !== undefined && (typeof v.say !== "string" || !v.say.trim())) return `${where}: "say" must be a word to put before "foot", like "from"`;
+        for (const k of ["icon", "mark"]) if (v[k] !== undefined && !isField(v[k], ["enum"])) return `${where}: "${k}" must name an enum field, like "kind"`;
+        const bad = Object.keys(v).find((k) => !["kind", "page", "field", "first", "last", "names", "now", "strike", "sort", "lead", "sub", "foot", "say", "icon", "mark"].includes(k));
+        if (bad) return `${where}: unknown key "${bad}"`;
         break;
       }
       case "horizons": {

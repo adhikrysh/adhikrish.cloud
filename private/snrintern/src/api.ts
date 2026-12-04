@@ -34,7 +34,7 @@ import { computeViews } from "./views.ts";
 
 const AGENTS = "agents.md"; // the meta key holding the agent's instructions
 /** everything an agent starts with: who it is (adhi's AGENTS.md), then how to use senior intern. one read, so the api is part
- * of its instructions, not a lookup; the home page renders the same text, so what agents are told can always be seen */
+ * of its instructions, not a lookup; /agents renders the same text, so what agents are told can always be seen */
 export async function instructions(database: D1Database): Promise<string> {
   const mine = await db.getMeta(database, AGENTS);
   return mine === null ? DOCS.core : `${mine.trimEnd()}\n\n---\n\n${DOCS.core}`;
@@ -63,7 +63,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
   if (!first) {
     if (request.method !== "GET") return fail(405, "use GET");
     const [tabs, counts, today] = await Promise.all([db.tabs(database), db.counts(database), todayHere(database)]);
-    // each tab as home shows it (a live description is worked out now); GET /api/_tabs/<slug> keeps the definition as written
+    // each tab with its description as it reads today (a live one is worked out now); GET /api/_tabs/<slug> keeps the definition as written
     return json({ tabs: tabs.map((t) => ({ ...described(t, birthday, today), rows: counts.get(t.slug) ?? 0 })), skills: Object.keys(SKILLS).sort(), api: API });
   }
 
@@ -107,7 +107,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
     const current = await db.tab(database, second);
     if (request.method === "GET") return current ? json({ tab: current }) : fail(404, "no such tab");
     if (request.method === "PUT") {
-      // "after": a tab slug to sit right after in the home page's order; it isn't part of the definition
+      // "after": a tab slug to sit right after in the bar's order; it isn't part of the definition
       const raw = await body(), after = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).after : undefined;
       if (after !== undefined && (typeof after !== "string" || after === second || !(await db.tab(database, after)))) return fail(400, '"after" must be the slug of another tab');
       const { after: _a, ...rest } = (raw ?? {}) as Record<string, unknown>;
