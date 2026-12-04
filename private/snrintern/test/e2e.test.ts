@@ -25,9 +25,9 @@ const charts = (html: string) => [...html.matchAll(/data-chart="([^"]*)"/g)].map
 const CHART_LIB = readFileSync(join(import.meta.dir, "../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js"), "utf8");
 const standalone = (html: string) => html.replace(/<script src="\/_charts-[\d.]+\.js"><\/script>/, () => `<script>${CHART_LIB}</script>`)
   .replace(/<script src="(\/_map-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8")}</script>`);
-/** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at the bottom. */
-const links = (html: string, tag: string) => [...html.split(`<${tag}`)[1].split(`</${tag}>`)[0].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
-const bar = (html: string) => links(html, "nav"), foot = (html: string) => links(html, "footer");
+/** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at its right. */
+const links = (html: string, part: number) => [...html.split("<nav")[1].split("</nav>")[0].split("<div")[part].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
+const bar = (html: string) => links(html, 1), side = (html: string) => links(html, 2);
 /** The cards of a page: each heading with its cards' titles. */
 const cardsOf = (html: string) => [...html.matchAll(/<h2><span class="pill">([^<]+)<\/span><\/h2><div class="cards">(.*?)<\/div><\/section>/gs)].map((m) => [m[1], [...m[2].matchAll(/<h3>([^<]+)<\/h3>/g)].map((t) => t[1])]);
 const cardOf = (html: string, title: string) => [...html.matchAll(/<a class="card.*?<\/a>/gs)].map((m) => m[0]).find((c) => c.includes(`<h3>${title}</h3>`))!;
@@ -369,12 +369,12 @@ test("skills are served by the api and named in the agent's instructions, so it 
   expect((await call("skills are read-only", "/api/_skills/fitness-coach", { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
 });
 
-test("a coach keeps its memory as notes; each coach gets a link at the bottom of every page, and a page of its thoughts, newest first", async () => {
+test("a coach keeps its memory as notes; each coach gets a link at the top right of every page, and a page of its thoughts, newest first", async () => {
   const token = await me(), agent = await dots();
-  // every coach is at the bottom of every page the moment its skill exists, before it has written anything; its page says so
+  // every coach is at the top right of every page the moment its skill exists, before it has written anything; its page says so
   const before = (await call("home before notes", "/", { token })).body as string;
   const skilled = ["daily planner", "fitness coach", "forecaster"];
-  expect(foot(before).map((l) => l.text)).toEqual([...skilled, "agents", "uptime"]);
+  expect(side(before).map((l) => l.text)).toEqual([...skilled, "agents", "uptime"]);
   const empty = (await call("planner with no notes", "/coaches/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
   expect(empty).toContain("nothing remembered yet.");
@@ -396,8 +396,8 @@ test("a coach keeps its memory as notes; each coach gets a link at the bottom of
   expect((await send(agent, "/api/notes", { at: "2026-11-27T10:00-08:00", note: "who wrote this?" })).body.error).toStartWith('"coach" is required');
   // every page: the coaches, what the agents are told, uptime
   for (const path of ["/", "/people", "/coaches/forecaster"]) {
-    const links = foot((await call(`bottom of ${path}`, path, { token })).body as string);
-    expect(links.map((l) => l.text).filter((t) => t !== "schema")).toEqual(["a coach with no skill", ...skilled, "agents", "uptime"]);
+    const links = side((await call(`top of ${path}`, path, { token })).body as string);
+    expect(links.map((l) => l.text)).toEqual(["a coach with no skill", ...skilled, "agents", "uptime"]);
     expect(links.map((l) => l.href)).toEqual(expect.arrayContaining(["/coaches/a-coach-with-no-skill", "/agents", "https://uptime.adhikrish.cloud/"]));
     expect(links.map((l) => l.href)).not.toContain("/notes"); // the tab itself stays hidden
   }
@@ -1287,7 +1287,7 @@ test("every page and a row render; a row shows its lifts per exercise", async ()
   const chest = (await call("chest", "/api/training?q=tricep", { token })).body.rows[0];
   const row = (await call("row page", `/training/${chest.id}`, { token })).body as string;
   expect(row).toContain('<span class="ex">tricep pushdown</span>50 × 8   50 × 8   50 × 8');
-  expect(foot(row).at(-1)).toEqual({ text: "schema", href: "/api/_tabs/training", on: false });
+  expect(row).toContain('<a class="schema" href="/api/_tabs/training">schema</a>');
   expect(row).toContain('<a class="back" href="/training" aria-label="back to training">←</a>'); // a row goes back to its tab
   expect(bar(row).filter((l) => l.on)).toEqual([{ text: "training", href: "/training", on: true }]);
   writeFileSync(join(artifacts, "page-training-row.html"), row);

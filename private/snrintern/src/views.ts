@@ -29,15 +29,16 @@ export const VIEW_CSS = `
   .countdown .lead { color: var(--bright); }
   .countdown small { color: var(--muted); font-size: var(--fs-tiny); white-space: nowrap; }
   .countdown small.bad { color: var(--bad); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; }
-  .card { display: flex; flex-direction: column; min-width: 0; min-height: 122px; padding: 12px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); text-decoration: none; }
-  .card:hover, .card:focus-visible { color: inherit; box-shadow: inset 0 0 0 1px var(--ghost); }
+  /* two beside each other on a phone, as many as fit on a wider screen */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(148px, 18vw, 240px), 1fr)); gap: clamp(10px, 1.2vw, 16px); }
+  .card { display: flex; flex-direction: column; min-width: 0; min-height: 150px; padding: clamp(14px, 1.7vw, 24px); border-radius: 20px; background: var(--surface); text-decoration: none; transition: background 220ms ease; }
+  .card:hover, .card:focus-visible { color: inherit; background: var(--raised); }
   .card.now { box-shadow: inset 0 0 0 1px var(--text); }
-  .card h3 { font-size: var(--fs-small); font-weight: 380; line-height: 1.35; overflow-wrap: anywhere; }
-  .card p { font-size: var(--fs-tiny); color: var(--muted); }
+  .card h3 { font-size: var(--fs-body); font-weight: 380; line-height: 1.35; letter-spacing: -0.02em; color: var(--bright); overflow-wrap: anywhere; }
+  .card p { margin-top: 4px; font-size: var(--fs-small); color: var(--muted); }
   .card .lead { font-size: var(--fs-heading); font-weight: 450; color: var(--bright); }
   .card.over h3, .card.over .lead { color: var(--muted); } .card.struck h3 { text-decoration: line-through; }
-  .card footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: auto; padding-top: 10px; }
+  .card p.lead { margin: 0 0 4px; } .card footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: auto; padding-top: 20px; }
   .card small { font-size: var(--fs-tiny); color: var(--faint); min-width: 0; overflow-wrap: anywhere; }
   .card svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .rowlist { list-style: none; display: grid; gap: 10px; }

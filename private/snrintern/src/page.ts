@@ -1,5 +1,6 @@
 // The read-only pages: a tab (the search, its views, then its rows unless the views already show them all), a row (everything about it).
-// Every page has the same frame: the tabs in one line on top, and at the bottom the coaches, what the agents are told, and uptime.
+// Every page has the same frame, as wide as the window: on top the tabs, and at the right the coaches, what the agents are told, and
+// uptime. Under it a tab's search, always at the top right, then the page: the whole width, or a reading column in the middle.
 // Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { TRAINING } from "./activities.ts";
@@ -24,30 +25,40 @@ import { dayWords, LIFT_CSS, liftPage, matches, metricPage, renderViews, VIEW_CS
 const AHEAD = `\n<script type="speculationrules">${JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/api/*" } }] }, eagerness: "moderate" }] })}</script>`;
 /** What every page is framed with: the tabs and everyone who has written notes (db.frame), and the shared css. */
 export type Site = { design: Design; tabs: Tab[]; writers: string[] };
-type Page = { title: string; body: string; css?: string; at?: string; back?: { href: string; label: string }; schema?: Tab };
+type Page = { title: string; body: string; css?: string; at?: string; back?: { href: string; label: string }; schema?: Tab; search?: string; wide?: boolean };
 
 /** Every page goes through here. `at` is the tab it belongs to, lit in the bar; `back` puts an arrow to its parent before the bar, on
- * every page below a tab; `schema` links the tab's definition at the bottom. A page with a chart or the map gets its drawing script. */
-function page(site: Site, { title, body, css = "", at, back, schema }: Page): string {
-  const bar = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
+ * every page below a tab; `schema` links the tab's definition at the bottom; `search` goes to the top right; `wide` is a page that uses
+ * the whole window. A page with a chart or the map gets its drawing script. */
+function page(site: Site, { title, body, css = "", at, back, schema, search, wide }: Page): string {
+  const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + site.tabs.filter((t) => !t.hidden).map((t) => `<a href="/${t.slug}"${t.slug === at ? ' class="on" aria-current="page"' : ""}>${escape(t.label)}</a>`).join("");
-  const foot = [...coaches(site).map((c) => [`/coaches/${coachSlug(c)}`, c]), ["/agents", "agents"], ["https://uptime.adhikrish.cloud/", "uptime"], ...(schema ? [[`/api/_tabs/${schema.slug}`, "schema"]] : [])];
-  return shell({ design: site.design, title: `${title} | senior intern`, nav: bar,
-    body: `${withMap(withCharts(body))}\n      <footer class="foot">${foot.map(([href, name]) => `<a href="${href}">${escape(name)}</a>`).join("")}</footer>${AHEAD}`,
+  const side = [...coaches(site).map((c) => [`/coaches/${coachSlug(c)}`, c]), ["/agents", "agents"], ["https://uptime.adhikrish.cloud/", "uptime"]];
+  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div>${tabs}</div><div class="elsewhere">${side.map(([href, name]) => `<a href="${href}">${escape(name)}</a>`).join("")}</div>`,
+    body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${withMap(withCharts(body))}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: `${CSS}${css}${body.includes("data-chart=") ? CHART_CSS : ""}${body.includes("data-graph=") ? MAP_CSS : ""}` });
 }
 
 const CSS = `
-  /* the bar: every tab, on every page, the one you're in lit. it is the site's only menu, so its links go without underlines */
-  nav { flex-wrap: wrap; row-gap: 4px; align-items: baseline; }
-  nav[aria-label="site"] a { text-decoration: none; } nav a.on { color: var(--bright); }
-  nav a.back { color: var(--text); padding-right: 4px; }
-  main, article { margin-top: 22px; }
-  .foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 64px; font-size: var(--fs-tiny); color: var(--faint); }
+  /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
+  :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --edge: clamp(20px, 3.4vw, 56px); }
+  body { padding: 0 var(--edge) 64px; }
+  .reading { max-width: none; }
+  /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
+     its links go without underlines */
+  nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: 16px 0 12px; }
+  nav[aria-label="site"] > div { display: flex; flex-wrap: wrap; gap: 0 22px; align-items: baseline; }
+  nav[aria-label="site"] a { padding-block: 8px; font-size: var(--fs-tiny); text-decoration: none; } nav a.on { color: var(--bright); }
+  nav .elsewhere a { color: var(--faint); } nav a:hover, nav .elsewhere a:hover { color: var(--bright); }
+  nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
+  main { margin-top: 12px; } article { margin-top: 0; }
+  .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
+  .column { max-width: 640px; margin-inline: auto; }
+  .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
   .search { position: relative; }
   .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; stroke: var(--faint); fill: none; stroke-width: 1.6; pointer-events: none; }
   .search input { width: 100%; background: var(--surface); border: 0; border-radius: 8px; color: var(--text);
-                  font: inherit; padding: 10px 40px 10px 36px; outline: none; transition: background 220ms ease; -webkit-appearance: none; }
+                  font: inherit; font-size: var(--fs-small); line-height: 24px; padding: 10px 32px 10px 38px; outline: none; transition: background 220ms ease; -webkit-appearance: none; }
   .search input::placeholder { color: var(--faint); }
   .search input:hover, .search input:focus { background: var(--raised); }
   .search input::-webkit-search-cancel-button { -webkit-appearance: none; }
@@ -77,7 +88,6 @@ const CSS = `
   dl.pairs { margin-top: 32px; }
   /* a search looks through what the page shows. a page that ends in a list gives way to its results */
   .searching .views:not(.found) { display: none; } .views.found .miss { display: none; }
-  .search + .views { margin-top: 28px; }
   .empty { color: var(--muted); margin-top: 32px; }
   /* pages as white rounded squares; the one you're on is outlined, like a state pill */
   .pager { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 40px; }
@@ -111,6 +121,9 @@ const CSS = `
   .timeline text { fill: var(--faint); font-size: var(--fs-tiny); }
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
+  /* a phone gets the same page with its sides under each other, and the search across it */
+  @media (max-width: 720px) { .top { margin-bottom: 24px; } .top > * { flex: 1; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } }
+  @media (pointer: coarse) { .search input { font-size: var(--fs-body); } } /* an iphone zooms the whole page into any field smaller than 16px */
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
 
@@ -286,7 +299,7 @@ const NOTES_CSS = `
 
 /** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
 export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string, meetings: Meeting[] = []): string {
-  return page(site, { title: tab.label, at: tab.slug, body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday, meetings), css: DAILY_CSS });
+  return page(site, { title: tab.label, at: tab.slug, search: route.kind === "day" && route.calendar ? undefined : '<div id="day-search"></div>', body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday, meetings), css: DAILY_CSS });
 }
 
 /** Rows a page shows. A tab grouped by a value is one page: its groups are collapsed, and pages would split one. */
@@ -345,17 +358,16 @@ export async function tabPage(site: Site, database: D1Database, tab: Tab, q: str
       `<details class="group"${q ? " open" : ""}><summary>${escape(key || `no ${label(groupBy.name)}`)}</summary>${ul(rows.filter((r) => String(r[groupBy.name] ?? "") === key))}</details>`).join("\n");
   } else list = ul(rows);
   const icon = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>`;
-  const search = `      <form class="search" action="/${tab.slug}" role="search"${whole ? " data-whole" : ""}>${icon}<input type="search" name="q" value="${escape(q)}" placeholder="${escape(tab.search ?? "search")}" aria-label="search ${escape(tab.label)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>`;
+  const search = `<form class="search" action="/${tab.slug}" role="search"${whole ? " data-whole" : ""}>${icon}<input type="search" name="q" value="${escape(q)}" placeholder="${escape(tab.search ?? "search")}" aria-label="search ${escape(tab.label)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></form>`;
   const empty = `      <p class="empty">${q ? `nothing matches "${escape(q)}"` : at > 1 ? "nothing older" : "nothing yet"}.</p>`;
-  const body = `${search}
-${tab.list === false ? views.replace('class="views"', 'class="views found"') : views}
+  const body = `${tab.list === false ? views.replace('class="views"', 'class="views found"') : views}
       <div class="results">
 ${listed ? (rows.length ? `      <div class="rows">\n${list}\n      </div>` : empty) : whole && !views ? empty : ""}
 ${pager(tab, q, at, Math.ceil(total / PAGE))}
       </div>
       ${LIVE_SEARCH}`;
   const has = (...kinds: string[]) => tab.views?.some((v) => kinds.includes(v.kind));
-  return page(site, { title: tab.label, at: tab.slug, schema: tab, body, css: VIEW_CSS + (has("overall") ? OVERALL_CSS : "") + (has("year", "sports") ? SPORTS_CSS : "") });
+  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards"), body, css: VIEW_CSS + (has("overall") ? OVERALL_CSS : "") + (has("year", "sports") ? SPORTS_CSS : "") });
 }
 
 /** The pages under a paged list, newest first: every page when there are few, else 1 2 3, the pages beside the one you're on and

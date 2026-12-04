@@ -71,7 +71,7 @@ function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>, meetings: Meeti
   const drawn = [...level(c, "day").filter((r) => (dateOf(r) >= first && dateOf(r) <= last) || isCarried(r, c.today)), ...week.items];
   const top = topline(isToday ? "today" : nice(date), bn ? `<a class="bottleneck" href="${weekHref(c, date)}#${anchor(bn.title)}"><span>bottleneck</span> ${escape(bn.title)}</a>` : "",
     { prev: `${base}/${shift(date, -1)}`, next: `${base}/${shift(date, 1)}`, links: [["calendar", `${base}/${date}?calendar=week&amp;from=${date}`], ...(isToday ? [] : [["today", base] as [string, string]])] });
-  return (route.calendar ? "" : `<div id="day-search"></div>${switcher(c, "day")}${top}`) + drawnBy(model(c, "day", date, [week], drawn, { calendar: route.calendar, from: route.from, meetings }));
+  return (route.calendar ? "" : `${switcher(c, "day")}${top}`) + drawnBy(model(c, "day", date, [week], drawn, { calendar: route.calendar, from: route.from, meetings }));
 }
 /** four weeks, the last one around the date: their goals and tasks, and on this week's the goals still open from before */
 function weekBody(c: Ctx, date: string): string {
@@ -79,7 +79,7 @@ function weekBody(c: Ctx, date: string): string {
   while (weeks.length < 4) weeks.unshift(weekAround(c, shift(weeks[0].start, -1)));
   const [first, last] = [weeks[0], weeks[3]], shows = (t: Task) => dateOf(t) >= first.start && dateOf(t) <= last.end;
   const drawn = [...level(c, "day").filter(shows), ...level(c, "week").filter((t) => shows(t) || (weeks.some((w) => w.start === now.start) && isLate(t, now))), ...level(c, "life")];
-  return `<div id="day-search"></div>${switcher(c, "week")}${topline(`${dayMonth(first.start)} to ${dayMonth(last.end)}`, "", { prev: `${base}/week/${shift(last.start, -1)}`, next: weekHref(c, shift(last.end, 1)),
+  return `${switcher(c, "week")}${topline(`${dayMonth(first.start)} to ${dayMonth(last.end)}`, "", { prev: `${base}/week/${shift(last.start, -1)}`, next: weekHref(c, shift(last.end, 1)),
     links: [["a month back", `${base}/week/${shift(first.start, -1)}`], ...(last.start === now.start ? [] : [["this week", `${base}/week`] as [string, string]]), ["a month on", weekHref(c, shift(last.start, 28))]] })}`
     + drawnBy(model(c, "week", date, weeks, drawn));
 }
@@ -87,7 +87,7 @@ function weekBody(c: Ctx, date: string): string {
 function visionsBody(c: Ctx, birthday: string | undefined): string {
   const life = level(c, "life"), drawn = [...life, ...life.flatMap((v) => latelyFed(v, c.items, c.titles))], day = at(c.today);
   const left = birthday ? `<p class="left">${escape(liveLabel("weeks_left", birthday, day))} left, ${escape(liveLabel("felt_time_left", birthday, day))}</p>` : "";
-  return `<div id="day-search"></div>${switcher(c, "visions")}${topline("a life", left)}${drawnBy(model(c, "visions", c.today, [], drawn, birthday ? lifeYears(birthday) : {}))}`;
+  return `${switcher(c, "visions")}${topline("a life", left)}${drawnBy(model(c, "visions", c.today, [], drawn, birthday ? lifeYears(birthday) : {}))}`;
 }
 
 export function dailyBody(tab: Tab, rows: db.Row[], today: string, route: Route, birthday?: string, meetings: Meeting[] = []): string {
@@ -128,7 +128,7 @@ export function dailyRoute(id: string | undefined, name: string | undefined, que
 }
 
 export const DAILY_CSS = `
-  .horizons { display: flex; gap: 6px; margin-top: 20px; }
+  .horizons { display: flex; gap: 6px; }
   .horizons a { text-decoration: none; padding: 2px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-small); }
   .horizons a.on { background: var(--text); color: var(--bg); box-shadow: none; }
   /* one layout at every width: ‹ and › at the ends, and where you are beside the bottleneck, on one line. a title too long for it wraps instead of

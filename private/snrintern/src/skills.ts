@@ -1,5 +1,5 @@
 // skills: procedures an agent follows (the fitness coach, the daily planner), one markdown file each in ../skills, read when
-// one applies. the api serves them; the pages name each one's coach, so a coach is at the bottom of every page the moment its skill exists.
+// one applies. the api serves them; the pages name each one's coach, so a coach is at the top right of every page the moment its skill exists.
 export const SKILLS: Record<string, string> = Object.fromEntries(Object.entries(import.meta.glob<string>("../skills/*.md", { query: "?raw", import: "default", eager: true }))
   .map(([path, text]) => [path.slice("../skills/".length, -".md".length), text]));
 

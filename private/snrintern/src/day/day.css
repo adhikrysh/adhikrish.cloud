@@ -1,7 +1,7 @@
   /* the daily, weekly and visions pages (src/day), and what opens from them. one layout at every width */
   button, :where(#day) :is(input, select, textarea) { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; } button { cursor: pointer; }
-  #day-search { min-height: 45px; } #day { margin-top: 22px; }
-  .others { list-style: none; margin: 10px 0 0; display: grid; gap: 4px; font-size: var(--fs-small); } .others small { margin-left: 8px; font-size: var(--fs-tiny); color: var(--faint); }
+  #day { margin-top: 22px; }
+  .others { position: absolute; z-index: 10; top: calc(100% + 8px); left: 0; right: 0; list-style: none; padding: 14px 18px; border-radius: 12px; background: var(--raised); display: grid; gap: 8px; font-size: var(--fs-small); } .others small { margin-left: 8px; font-size: var(--fs-tiny); color: var(--faint); }
   .nomatch { opacity: 0.15; }
   /* a circle's see-through border is part of the button, so a finger has 27px to hit; the margin gives the space back */
   button.dot { --d: 13px; flex: none; position: relative; display: block; padding: 0; width: calc(var(--d) + 14px); height: calc(var(--d) + 14px); margin: -7px; border: 7px solid transparent; background-clip: padding-box !important; }
