@@ -47,7 +47,7 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   ], `${name}: the list`);
 
   // form: pulse 50 - 15 = 35 and calm 50 - 5 = 45, so the heart is 40. rest 50 + 12 = 62. halfway is 51
-  assert.match(await page.locator(".chart h2").first().innerText(), /^form\s*1?\s*51 up 1 usually 50$/, `${name}: form`);
+  assert.match(await page.locator(".chart h2").first().innerText(), /^form\s*1?\s*51 up 1\s*usually 50$/, `${name}: form`);
   const sums = await page.$$eval(".notes table", (ts) => [...ts[0].querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((d) => d.textContent)));
   assert.deepEqual(sums, [["pulse", "75 bpm", "60 bpm", "35"], ["calm", "45 ms", "50 ms", "45"], ["heart, average", "", "", "40"], ["rest", "92", "80", "62"], ["form, average of heart and sleep", "", "", "51"]], `${name}: how form is made`);
 
@@ -62,7 +62,7 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   await page.locator(".trends .row", { hasText: "walks" }).click();
   await page.waitForTimeout(300);
   assert.match(page.url(), /#walks$/);
-  assert.match(await page.locator(".shown .chart h2").first().innerText(), /^walks\s*13,000 up 30% usually 10,000$/);
+  assert.match(await page.locator(".shown .chart h2").first().innerText(), /^walks\s*13,000 up 30%\s*usually 10,000$/);
   const facts = await page.locator(".facts span").allInnerTexts();
   assert.ok(facts.some((f) => f.includes("13,000, past your goal of 10,000")), `${name}: ${facts}`);
   await page.reload(); await page.waitForSelector(".graph canvas"); await page.waitForTimeout(400);
@@ -108,7 +108,7 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   assert.deepEqual(groups, [["chest", "up 2%"], ["back", "up 20%"], ["legs", ""], ["other lifts", ""], ["running", ""], ["yoga", ""]], `${name}: chest is the average of up 14.3% and down 10%`);
   await page.locator(".trends .row", { hasText: "pull up" }).click();
   await page.waitForTimeout(300);
-  assert.match(await page.locator(".shown .chart h2").innerText(), /^pull up\s*12 reps up 20% usually 10 reps$/);
+  assert.match(await page.locator(".shown .chart h2").innerText(), /^pull up\s*12 reps up 20%\s*usually 10 reps$/);
   assert.match((await page.locator(".facts span").allInnerTexts()).join("; "), /25 added × 6, bodyweight × 11; best 25 added × 6, /);
 
   // a button for each sport, and none for a watch started by accident
