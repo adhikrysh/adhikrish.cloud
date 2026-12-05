@@ -18,8 +18,6 @@ import { amount, fmt, metricName } from "./units.ts";
 export const VIEW_CSS = `
   .views { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .view h2 { line-height: 1; margin-bottom: 14px; }
-  .view .big { font-size: var(--fs-title); color: var(--bright); letter-spacing: -0.02em; line-height: 1.2; }
-  .view .sub { color: var(--muted); font-size: var(--fs-small); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .view a { color: inherit; }
   .countdown { list-style: none; display: grid; gap: 14px; }
   .countdown li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 6px; align-items: baseline; }
