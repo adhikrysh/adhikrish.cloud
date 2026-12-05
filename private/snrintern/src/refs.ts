@@ -7,7 +7,7 @@
 //   delete  a row something links to can't be deleted until those links are gone
 // The graph is the rows as nodes and the refs as edges, computed when asked, like every view.
 import * as db from "./db.ts";
-import type { Edge, Graph, Node } from "./map/graph.ts";
+import type { Edge, Graph, Node } from "./people/graph.ts";
 import type { Data, Field, Tab, Value } from "./schema.ts";
 
 type Titles = Map<string, { id: number; title: string }[]>; // lowercased title: the rows that carry it

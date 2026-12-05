@@ -6,7 +6,6 @@
 import { escape } from "../../../design/html.ts";
 import * as db from "./db.ts";
 import { dailyData } from "./daily.ts";
-import { mapBox } from "./graph.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
 import { ago, DAY, dateField, dayOf, dotBox, filled, finite, instantOf, isoDay, liftSeries, mean, metricsOf, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
@@ -327,10 +326,10 @@ function records(v: Extract<View, { kind: "records" }>, { tab, rows, today }: Ct
   return result("records", v.label ?? "records", { days, records: out }, `<div class="metrics records">${html.join("")}</div>`);
 }
 
-/** The rows and the tabs their refs reach as a graph: its nodes and edges are the data, drawn as a map by src/map. */
+/** The rows and the tabs their refs reach as a graph: its nodes and edges are the data, drawn as a map by src/people. */
 async function graphView(v: Extract<View, { kind: "graph" }>, { tab, database }: Ctx): Promise<ViewResult | null> {
   const g = await graph(database, tab);
-  return g.nodes.length ? { ...result("graph", v.label ?? "connections", g, ""), html: mapBox(g) } : null; // no heading: the map is the page
+  return g.nodes.length ? { kind: "graph", label: v.label ?? "connections", data: g, html: "" } : null;
 }
 
 // a card's picture, by the value of its icon field: monoline, 16px, in currentColor so it follows the design's colours.

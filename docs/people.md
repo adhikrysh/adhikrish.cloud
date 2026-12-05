@@ -47,24 +47,20 @@ every check runs before anything is created, so a refused write (a name matching
 
 ## the page
 
-people has no list. the page is the search and a map, drawn by [`src/map`](../private/snrintern/src/map/) with cytoscape.js, a file beside the worker like the chart library.
+people has no list. the page is a map, and beside it the search and whoever you looked at. the worker sends the same graph an agent reads, and [`src/people`](../private/snrintern/src/people/) draws it in the browser (what stands where: [`network.ts`](../private/snrintern/src/people/network.ts); the map: [`map.tsx`](../private/snrintern/src/people/map.tsx)).
 
-a **group** is the text in a person's `group` field, and on the map it is a place: its name is written large and its people stand around it. nobody keeps a list of groups. an agent writes a new word in the field, and the next load has a new place.
+a **group** is the text in a person's `group` field, and on the map it is a place: its name in a pill with its people under it. nobody keeps a list of groups. an agent writes a new word in the field, and the next load has a new place.
 
-where everyone stands is worked out in the browser ([`lay.ts`](../private/snrintern/src/map/lay.ts)), in this order:
+1. a company or an event that only one person is linked to gets no place of its own. it's written under their name. once a second person is linked to it, it becomes a point between them.
+2. the groups stand in rows above and below the middle, the largest first, and the shared companies and events stand in the middle, where every line has to go.
+3. inside a group, whoever has a line stands nearest the middle, so a line rarely crosses a name.
+4. whoever has no group stands last, under no name.
 
-1. a company or an event that only one person is linked to gets no place of its own. it's written under their name with its tab's shape. once a second person is linked to it, it becomes a point.
-2. the groups get patches of the map, two to a row, the largest first, each as tall as its names need. when they don't all fit, the map becomes larger than its box and opens zoomed out.
-3. inside a patch, everyone pushes apart until their names fit, and the linked pull close. a shared company or event stands in the group most of its people are in.
-4. whoever has no group stands along the bottom.
+css places the names, and the lines are drawn between them afterwards. there is no chance in it, so the same rows always give the same map. (before this it was a drawing on a canvas, first pushed apart by a simulation with random starts, then by our own placing code. ordinary rows of text needed neither, and read better.)
 
-there is no chance in it, so the same rows always give the same map. (the graph used to be laid out by a force simulation with random starts: groups weren't visible, and every load looked different.)
+it opens as large as fits, but never so small that a name can't be read: past that the map is taller than its box, and you drag it. the wheel and a pinch zoom, dragging moves, a double click goes back. on a phone the groups are under each other and the page scrolls like any other.
 
-names never shrink as you zoom out, and grow slowly as you zoom in. one that would land on another waits until there is room, the way street names do: groups go first, then people, then the rest. what is written under a name shows once the map is at its own size: at once on a desktop, after a tap on a group or a zoom on a phone with many people.
-
-the names are the page's own text laid over the drawing, not cytoscape's. cytoscape draws a name that keeps its size as tiny text blown up, and a browser spaces 3px letters so badly that they run together.
-
-tapping a group flies to it. tapping anyone else, the dot or the name, lights up what they're linked to and shows, under the map, what their row holds, a link to it and the linked names. the search lights whoever matches by anything in their row. the wheel, a pinch and the buttons zoom; dragging the background pans. where you drag a person isn't saved.
+pointing at or pressing anyone lights whoever they're linked to. pressing also opens them beside the map: everything their row holds, who links to them, and a link to the row. a linked name there goes to that one. whoever you opened stays in the list, folded, until the browser tab closes. the search lights whoever matches by anything in their row, and `/people?q=<name>` opens someone.
 
 ## misconceptions we hit
 
@@ -91,10 +87,10 @@ tapping a group flies to it. tapping anyone else, the dot or the name, lights up
 ## changing it safely
 
 - **a new link:** add a `ref` field to the definition (`PUT /api/_tabs/people`, and `test/fixtures/tabs.json`); the graph picks it up. its `to` tab must exist first.
-- **a new kind of node:** a new tab (hidden or not) with a title, and a ref pointing into it. it gets the next shape (`SHAPES` in `src/map/main.ts`, and its sign in `src/graph.ts`).
+- **a new kind of node:** a new tab (hidden or not) with a title, and a ref pointing into it. the map needs nothing: it stands there like a company does.
 - **turning a text field into a ref:** change its type, then patch each row with its own value, so the api creates the targets and folds case.
 
 ## open questions
 
-- one finger on the map pans the map, not the page, so on a phone you scroll past it from beside or above it. untested on a real phone.
-- 160 made-up people in 9 groups lay out in under a fifth of a second and stay readable zoomed in. past a few hundred it hasn't been tried: the pushing apart compares every pair in a group.
+- 160 made-up people haven't been tried on this map. a few dozen real ones fit a laptop without zooming; past a few hundred, expect to live in the search.
+- a pinch on the map on a real phone is untested. there the map has no zoom of its own, so it should zoom the page.

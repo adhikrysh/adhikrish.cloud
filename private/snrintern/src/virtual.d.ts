@@ -1,8 +1,8 @@
-// the browser code the plugin in vite.config.ts bundles: the daily page's (src/day), the people map's (src/map), the bets' (src/bets) and the graphs (src/trends)
+// the browser code the plugin in vite.config.ts bundles: the daily page's (src/day), the people map's (src/people), the bets' (src/bets) and the graphs (src/trends)
 declare module "virtual:day" {
   export const path: string;
 }
-declare module "virtual:map" {
+declare module "virtual:people" {
   export const path: string;
 }
 declare module "virtual:trends" {

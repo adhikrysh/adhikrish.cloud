@@ -1,9 +1,9 @@
-// The search at the top right: it lists the numbers and days that match what is typed. "/" goes to it.
+// The search at the top right: it lists what matches what is typed. "/" goes to it.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 type BarProps = { hint: string; value: string; type: (text: string) => void; onKeyDown: (e: KeyboardEvent) => void };
 
-function SearchBar({ hint, value, type, onKeyDown }: BarProps) {
+export function SearchBar({ hint, value, type, onKeyDown }: BarProps) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const slash = (e: globalThis.KeyboardEvent) => {
@@ -23,7 +23,7 @@ function SearchBar({ hint, value, type, onKeyDown }: BarProps) {
   );
 }
 
-const matches = (text: string, typed: string) => typed.toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
+export const matches = (text: string, typed: string) => typed.toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
 
 /** Something a page can find, and what choosing it does. `says` is found too, though not shown. `where` is the search bar, for a card to open beside. */
 export type Thing = { key: string; name: string; about?: string; says?: string; open: (where: DOMRect) => void };

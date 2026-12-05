@@ -13,8 +13,9 @@ import { todayHere } from "./here.ts";
 import { NOTES } from "./memory.ts";
 import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
-import { MAP_CSS, withMap } from "./graph.ts";
 import { parseLifts } from "./lifts.ts";
+import { people, PEOPLE_CSS } from "./people.ts";
+import { graph } from "./refs.ts";
 import type { Field, Tab, Value } from "./schema.ts";
 import { paces, splits, type Point, type Track } from "./track.ts";
 import { amount, grouped, hhmm, metricName } from "./units.ts";
@@ -31,14 +32,14 @@ type Page = { title: string; body: string; css?: string; at?: string; back?: { h
 
 /** Every page goes through here. `at` is the tab it belongs to, lit in the bar; `back` puts an arrow to its parent before the bar, on
  * every page below a tab; `schema` links the tab's definition at the bottom; `search` goes to the top right; `wide` is a page that uses
- * the whole window. A page with a chart or the map gets its drawing script. */
+ * the whole window. */
 function page(site: Site, { title, body, css = "", at, back, schema, search, wide }: Page): string {
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + site.tabs.filter((t) => !t.hidden).map((t) => `<a href="/${t.slug}"${t.slug === at ? ' class="on" aria-current="page"' : ""}>${escape(t.label)}</a>`).join("");
   const side = [...coaches(site).map((c) => [`/coaches/${coachSlug(c)}`, c]), ["/agents", "agents"], ["https://uptime.adhikrish.cloud/", "uptime"]];
   return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div>${tabs}</div><div class="elsewhere">${side.map(([href, name]) => `<a href="${href}">${escape(name)}</a>`).join("")}</div>`,
-    body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${withMap(body)}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
-    css: `${CSS}${css}${body.includes("data-graph=") ? MAP_CSS : ""}` });
+    body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
+    css: CSS + css });
 }
 
 const CSS = `
@@ -134,16 +135,15 @@ const CSS = `
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
 
-// Live search. What the page already shows is matched as you type: a metric's row, a card (by everything its row holds, data-s), a
-// place on the map (src/map does its own). On a page whose views show every row that is the whole search; on the others the server is
+// Live search. What the page already shows is matched as you type: a metric's row, a card (by everything its row holds, data-s). On a page whose views show every row that is the whole search; on the others the server is
 // asked for the matching rows too, and answers that arrive out of order are dropped. The url follows, so back and reload keep the search.
 const LIVE_SEARCH = `<script>(()=>{const f=document.querySelector(".search"),i=f?.querySelector("input"),box=document.querySelector(".results");if(!i||!box)return;
-const views=document.querySelector(".views.found"),whole=f.hasAttribute("data-whole"),map=document.querySelector("[data-graph]");
+const views=document.querySelector(".views.found"),whole=f.hasAttribute("data-whole");
 const look=q=>{document.body.classList.toggle("searching",!!q);if(!views)return;const w=q.toLowerCase().split(/\\s+/).filter(Boolean);let any=false;
-for(const s of views.querySelectorAll(".view:not(.map)")){const h=s.querySelector("h2")?.textContent??"",rows=[...s.querySelectorAll(".metric,.card")];
+for(const s of views.querySelectorAll(".view")){const h=s.querySelector("h2")?.textContent??"",rows=[...s.querySelectorAll(".metric,.card")];
 for(const r of rows){const miss=!w.every(x=>(h+" "+(r.dataset.s??r.textContent)).toLowerCase().includes(x));r.classList.toggle("miss",miss);any||=!miss}
 s.classList.toggle("miss",!!w.length&&!rows.some(r=>!r.classList.contains("miss")))}
-if(whole&&!map){box.replaceChildren();if(q&&!any){const p=document.createElement("p");p.className="empty";p.textContent='nothing matches "'+q+'".';box.append(p)}}};look(i.value.trim());
+if(whole){box.replaceChildren();if(q&&!any){const p=document.createElement("p");p.className="empty";p.textContent='nothing matches "'+q+'".';box.append(p)}}};look(i.value.trim());
 let n=0,t;const run=()=>{const q=i.value.trim(),k=++n,u=new URL(location.href);u.search=q?"?q="+encodeURIComponent(q):"";look(q);clearTimeout(t);
 t=setTimeout(()=>{if(whole)return history.replaceState(null,"",u);fetch(u).then(r=>r.text()).then(h=>{if(k!==n)return;const d=new DOMParser().parseFromString(h,"text/html").querySelector(".results");if(d)box.innerHTML=d.innerHTML;history.replaceState(null,"",u)})},180)};
 i.addEventListener("input",run);f.addEventListener("submit",e=>e.preventDefault());
@@ -318,10 +318,14 @@ export async function tabPage(site: Site, database: D1Database, tab: Tab, q: str
     const [rows, today] = await Promise.all([db.list(database, tab), todayHere(database)]);
     return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: BROWSER_CSS + FILLS_CSS + BETS_CSS, body: bets(tab, bet, rows, today), search: '<div id="lead"></div><div id="finder" class="finder"></div>' });
   }
+  if (tab.list === false && tab.views?.some((v) => v.page !== false && v.kind === "graph")) { // everyone is on the map, which has its own search
+    const [all, today] = await Promise.all([graph(database, tab), todayHere(database)]);
+    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: BROWSER_CSS + FILLS_CSS + PEOPLE_CSS, body: people(tab, all, today) });
+  }
   const groupBy = tab.group ? field(tab, tab.group) : undefined;
   const byDay = groupBy && (groupBy.type === "date" || groupBy.type === "datetime") ? groupBy : undefined;
   const drawn = !!tab.views?.some(isTrend) && ((!q && at === 1) || tab.list === false); // graphs, from src/trends
-  const whole = tab.list === false && !!tab.views?.some((v) => v.page !== false && (v.kind === "cards" || v.kind === "graph")); // its views show every row
+  const whole = tab.list === false && !!tab.views?.some((v) => v.page !== false && v.kind === "cards"); // its views show every row
   const paged = !groupBy || !!byDay, listed = !whole && (tab.list !== false || (!!q && !drawn)); // a tab without a list shows its rows only to a search
   const [rows, views, total, today] = await Promise.all([
     listed ? db.list(database, tab, { q: q || undefined, ...(paged ? { limit: PAGE, offset: (at - 1) * PAGE } : {}) }) : Promise.resolve([]),

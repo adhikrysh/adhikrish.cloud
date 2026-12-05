@@ -1,0 +1,37 @@
+/* people: the map, and beside it the search and whoever he has looked at */
+#people { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 32px; height: 100%; }
+#people button { border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
+#people .map { overflow: hidden; border-radius: 20px; background: var(--surface); cursor: grab; user-select: none; -webkit-user-select: none; } #people .map:active { cursor: grabbing; }
+.content { position: relative; display: flex; flex-direction: column; min-height: 100%; padding: 32px 0; transform-origin: 0 0; isolation: isolate; }
+.content svg { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; overflow: visible; }
+.content path { fill: none; stroke: var(--ghost); } .content path.lit { stroke: var(--text); }
+.content :is(button, h2, path) { transition: opacity 200ms; } .content .dim { opacity: .18; }
+
+/* bigger groups above, the rest below; both fill from the side nearest the middle, where the linked ones go first */
+.shelf { display: flex; flex-wrap: wrap; gap: 40px 0; } .shelf.above { align-items: flex-end; }
+.shelf section { min-width: 134px; } .shelf h2 { margin-bottom: 22px; text-align: center; line-height: 1; }
+.shelf .names { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px 0; } .above .names { flex-wrap: wrap-reverse; }
+.shared { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 24px 72px; min-height: 190px; }
+#people .content button { width: 134px; padding: 0 4px; text-align: center; font-size: var(--fs-small); line-height: 1.35; color: var(--text); text-wrap: balance; overflow-wrap: anywhere; } #people .shared button { width: auto; max-width: 180px; }
+#people .content button:hover, #people .content button[aria-pressed=true] { color: var(--bright); }
+.content button::before { content: ""; display: block; width: 8px; height: 8px; margin: 0 auto 6px; border-radius: 50%; background: var(--text); }
+.shared button::before { border-radius: 1px; rotate: 45deg; background: var(--muted); }
+.content small { display: block; font-size: var(--fs-tiny); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .content small:empty::after { content: "\a0"; }
+
+.side { min-height: 0; overflow: auto; scrollbar-width: none; overflow-wrap: anywhere; } .side .search { position: sticky; top: 0; z-index: 1; margin-bottom: 16px; background: var(--bg); }
+.side article { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+#people .name { display: block; width: 100%; padding: 8px 0; font-size: var(--fs-small); text-align: left; color: var(--muted); } #people .name:hover, #people .about button:hover { color: var(--bright); }
+#people .open .name { font-size: var(--fs-heading); line-height: 1.3; letter-spacing: -.022em; color: var(--bright); }
+#people .remove { padding: 8px 4px 8px 12px; color: var(--faint); } #people .remove:hover { color: var(--bright); }
+.about { grid-column: 1 / -1; display: grid; gap: 14px; padding: 4px 0 24px; font-size: var(--fs-small); line-height: 1.55; } .about h3 { font-size: var(--fs-tiny); font-weight: 400; color: var(--faint); }
+.about p { white-space: pre-wrap; } #people .about button { display: block; padding: 2px 0; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.side .empty { margin-top: 0; font-size: var(--fs-small); }
+@media (prefers-reduced-motion: reduce) { .content :is(button, h2, path) { transition: none; } }
+
+/* a phone: the search and whoever is open stay on top, and the groups go by under them. a line shows once someone is picked */
+@media (max-width: 1000px) {
+  .reading { height: auto; } #people { display: flex; flex-direction: column-reverse; height: auto; gap: 12px; }
+  .side { position: sticky; top: 0; z-index: 1; max-height: 50svh; padding: 8px 0; background: var(--bg); }
+  #people .map { cursor: auto; } .shelf { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 36px; } #people .shelf section { flex: none !important; } .shelf.above { align-items: stretch; }
+  .content path:not(.lit) { opacity: 0; } .shared { flex: none; gap: 20px; padding: 36px 12px; min-height: 0; }
+}

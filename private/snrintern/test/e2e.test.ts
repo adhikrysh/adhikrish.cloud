@@ -22,7 +22,7 @@ const report: { scenario: string; status: number; detail?: unknown }[] = [];
 /** What a page of graphs gives the browser to draw. */
 const drawnOf = (html: string) => JSON.parse(html.split('id="page-data">')[1].split("</script>")[0]);
 /** A page that opens from disk: its browser code inlined instead of fetched from the worker, so the artifact draws. */
-const standalone = (html: string) => html.replace(/<script src="(\/_(?:map|trends|bets)-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8").replaceAll("</script", "<\\/script")}</script>`);
+const standalone = (html: string) => html.replace(/<script src="(\/_(?:people|trends|bets)-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8").replaceAll("</script", "<\\/script")}</script>`);
 /** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at its right. */
 const links = (html: string, part: number) => [...html.split("<nav")[1].split("</nav>")[0].split("<div")[part].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
 const bar = (html: string) => links(html, 1), side = (html: string) => links(html, 2);
@@ -965,18 +965,16 @@ test("people link to companies, events and each other by name, and their page is
 
   expect(g.group).toBe("group"); // what the map puts people together by
 
-  // the page: the search, then the map, drawn by its own code, and nothing under it. what it does in a browser is the pages test
+  // the page: the map, drawn by its own code from what an agent reads. what it does in a browser is the pages test
   const get = async () => (await call("people page", "/people", { token })).body as string;
-  const page = await get(), drawn = (html: string) => JSON.parse(/data-graph="([^"]*)"/.exec(html)![1].replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
-  expect(page.indexOf('<form class="search"')).toBeLessThan(page.indexOf('<section class="view map">'));
-  expect(page).toContain('<i class="sign s0"></i>people</span><span><i class="sign s1"></i>companies</span><span><i class="sign s2"></i>events');
+  const page = await get();
   expect(page).not.toContain('<div class="rows">');
-  expect(drawn(page)).toEqual({ tabs: g.tabs, group: g.group, nodes: g.nodes, edges: g.edges }); // what an agent reads is what is drawn
-  const script = /<script src="(\/_map-[0-9a-f]{12}\.js)">/.exec(page)![1];
+  expect(drawnOf(page).graph).toEqual({ tabs: g.tabs, group: g.group, nodes: g.nodes, edges: g.edges });
+  const script = /<script src="(\/_people-[0-9a-f]{12}\.js)">/.exec(page)![1];
   expect((await call("the map's own code", script, { token })).status).toBe(200);
   // a group nobody defined anywhere: the agent just writes it, and the map gets it
   await send(await dots(), "/api/people", { name: "Eve New", group: "climate" });
-  expect(drawn(await get()).nodes.find((n: any) => n.label === "Eve New").data).toEqual({ group: "climate" });
+  expect(drawnOf(await get()).graph.nodes.find((n: any) => n.label === "Eve New").data).toEqual({ group: "climate" });
   // a person's page links each name to its row
   const gilPage = (await call("gil's page", `/people/${gil.body.row.id}`, { token })).body as string;
   expect(gilPage).toContain('<a href="/companies?q=Example%20Orbital">Example Orbital</a>');
@@ -1219,7 +1217,7 @@ test("every page and a row render; a row shows its lifts per exercise", async ()
   writeFileSync(join(artifacts, "page-training-row.html"), row);
 });
 
-test("people, recommendations and predictions in a browser, on a desktop and an iphone: the map's groups, its search, zoom and details, the cards' search, and the bets on their timeline", async () => {
+test("people, recommendations and predictions in a browser, on a desktop and an iphone: the map's groups, lines, search, zoom and details, the cards' search, and the bets on their timeline", async () => {
   await inBrowser("pages.ts", artifacts);
 }, 120_000);
 

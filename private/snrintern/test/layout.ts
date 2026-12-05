@@ -3,7 +3,7 @@
 // checked without anyone listing it. On each page it checks what can break on one screen and not the other:
 //   - the page answers 200, loads every script and image it asks for, and throws nothing
 //   - nothing scrolls sideways, sits past the edge, or spills out of its box (a word wider than its column)
-//   - every chart and the people graph actually drew: a canvas of real size with pixels on it, not an empty box
+//   - every graph, the map of people and the timeline of bets actually drew: not an empty box
 // Content inside a box that scrolls on purpose (the records row) may sit past the edge.
 // Writes one screenshot per kind of page per screen to <artifacts>/layout/, and <artifacts>/layout-report.json.
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -48,7 +48,7 @@ function inspect(): string[] {
     for (let i = 3; i < px.length; i += 4) if (px[i]) return true;
     return false;
   });
-  for (const el of document.querySelectorAll<HTMLElement>("[data-graph]")) if (!painted(el)) found.push("the graph drew nothing");
+  if (document.querySelector("#people") && !document.querySelector("#people .content button, #people .empty")) found.push("the map drew nothing");
   if (document.querySelector("#trends") && !document.querySelector("#trends .graph, #trends .empty")) found.push("the numbers drew nothing");
   for (const el of document.querySelectorAll<HTMLElement>("#trends .graph")) if (!painted(el)) found.push(`a graph drew nothing: ${name(el.closest("section") ?? el)}`);
   if (document.querySelector("#bets") && !document.querySelector("#bets .timeline .axis, #bets .empty")) found.push("the timeline drew nothing");
