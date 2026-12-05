@@ -41,7 +41,7 @@
   /* a phone: the board's columns under each other, still beside the day, one of it, so a task can be carried onto an hour. the page scrolls the
      board, and the day stays in sight and scrolls on its own, so the last task of a long backlog has the hours beside it too */
   @media (max-width: 1000px) {
-    .ways .bottleneck { order: 1; flex-basis: 100%; } .reading:has(.day2) { height: auto; } .day2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; align-items: start; } .side { grid-auto-flow: row; gap: 22px; } .cal2 { position: sticky; top: 8px; height: calc(100svh - 16px); }
+    .ways .bottleneck { order: 1; flex-basis: 100%; } .reading:has(.day2) { height: auto; } .day2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; align-items: start; } .side { grid-auto-flow: row; gap: 22px; } .cal2 { position: sticky; top: 8px; height: calc(100svh - 16px); } .hoursbox { padding-bottom: 50svh; /* its end is below the screen until the page moves, so late at night now would be too */ }
     .col[aria-label="in progress"] { order: -1; } .col[aria-label="backlog"] { order: 1; } .col > header { margin-bottom: 8px; } .col > .stack { overflow: visible; min-height: 34px; padding: 0; } .card { padding: 9px 10px; }
   }
 

@@ -323,8 +323,11 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.screenshot({ path: join(out, "phone-day.png"), fullPage: true });
   // it opens on now, beside the board, and stays there however far down the board you are
   const hours = page.locator(".hoursbox"), seen = async () => { const b = (await hours.boundingBox())!; return b.y >= 0 && b.y < page.viewportSize()!.height / 2; };
-  const now = await page.evaluate(() => { const l = document.querySelector(".nowline")?.getBoundingClientRect(), b = document.querySelector(".hoursbox")!.getBoundingClientRect(); return l ? l.top >= b.top && l.top < b.bottom : true; });
-  assert.ok(now, "now isn't in the hours it opens on");
+  for (const clock of ["09:30", "18:00", "23:30"]) {
+    const late = await page.context().newPage(); await late.clock.setFixedTime(new Date(`${today}T${clock}:00`)); await late.goto(`${origin}/daily`); await late.locator(".nowline").waitFor();
+    const line = (await late.locator(".nowline").boundingBox())!, box = (await late.locator(".hoursbox").boundingBox())!;
+    assert.ok(line.y >= box.y && line.y < late.viewportSize()!.height, `at ${clock} now is at ${line.y}, off the screen`); await late.close();
+  }
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(200);
   assert.ok(await seen(), "the day scrolled away from the board"); await page.screenshot({ path: join(out, "phone-bottom.png") });
   await page.evaluate(() => scrollTo(0, 0)); await hours.evaluate((b) => { b.scrollTop = 0; });
