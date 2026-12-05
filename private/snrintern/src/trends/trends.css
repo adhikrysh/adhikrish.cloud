@@ -3,7 +3,8 @@
 .chart h2 { min-height: 36px; font-size: var(--fs-title); font-weight: 380; line-height: 1.4; letter-spacing: -.03em; color: var(--bright); }
 .chart h2 b { font-weight: inherit; }
 .chart h2 small { display: inline-block; font-size: var(--fs-small); letter-spacing: -.01em; color: var(--muted); }
-.graph { height: clamp(200px, 26vh, 320px); margin-top: 16px; padding: 16px 12px 12px 0; overflow: hidden; border-radius: 20px; background: var(--surface); cursor: pointer; }
+.graph { height: clamp(200px, 26vh, 320px); margin-top: 16px; padding: 16px 12px 12px 0; overflow: hidden; border-radius: 20px; background: var(--surface); cursor: pointer; isolation: isolate; }
+/* isolation: the chart library puts its canvases at z-index 1 and 2. without it they paint over a graph pinned above them on a phone */
 .graph > div { height: 100%; }
 
 /* which days he trained */
@@ -29,7 +30,7 @@
 .list section + section { margin-top: 40px; }
 .list header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .list small { font-size: var(--fs-small); text-align: right; white-space: nowrap; color: var(--faint); }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) auto 76px; align-items: baseline; gap: 12px; width: 100%; padding: 6px 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); line-height: 1.5; text-align: left; color: var(--muted); cursor: pointer; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto 96px; align-items: baseline; gap: 12px; width: 100%; padding: 6px 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); line-height: 1.5; text-align: left; color: var(--muted); cursor: pointer; }
 .row b { font-weight: 380; color: var(--text); font-variant-numeric: tabular-nums; }
 .row:hover > span, .row[aria-pressed=true] > span, .row[aria-pressed=true] b { color: var(--bright); }
 

@@ -63,6 +63,25 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
     await page.locator(".trends .row", { hasText: row }).click(); await page.waitForTimeout(100);
     assert.equal(await page.locator(".shown .facts").count(), 0, `${name}: lines under ${row}`);
   }
+  // a phone keeps the picked graph on top while the page scrolls. the graphs of its parts go under it, never over it
+  if (name === "phone") {
+    await page.locator(".trends .row", { hasText: "rest" }).click();
+    await page.waitForSelector(".parts .graph canvas"); await page.waitForTimeout(300);
+    const hidden = await page.evaluate(() => {
+      const graph = document.querySelector(".shown > .chart .graph")!, parts = document.querySelector(".parts")!;
+      scrollBy(0, parts.getBoundingClientRect().top - (graph.getBoundingClientRect().top + graph.getBoundingClientRect().height / 2));
+      const g = graph.getBoundingClientRect(), top = parts.getBoundingClientRect().top, over: string[] = [];
+      for (let x = g.left + 4; x < g.right; x += 8) for (let y = Math.max(top, g.top) + 2; y < g.bottom; y += 8) {
+        const at = document.elementFromPoint(x, y);
+        if (at && parts.contains(at)) over.push(`${Math.round(x)},${Math.round(y)}`);
+      }
+      return { under: over.length === 0, parts: top < g.bottom, over: over.slice(0, 5).join(" ") };
+    });
+    assert.ok(hidden.parts, "the parts' graphs never reached the picked one");
+    assert.ok(hidden.under, `a part's graph is drawn over the picked graph, at ${hidden.over}`);
+    await shot("parts-under");
+    await page.evaluate(() => scrollTo(0, 0));
+  }
   // picking a number draws it, and the address remembers it
   await page.locator(".trends .row", { hasText: "walks" }).click();
   await page.waitForTimeout(300);
@@ -77,7 +96,7 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   await page.locator(".search input").press("Enter");
   await page.waitForSelector(".pop");
   const card = await page.$$eval(".pop dl > div", (ds) => ds.map((d) => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]));
-  assert.deepEqual(card, [["pulse", "75 bpm"], ["calm", "45 ms"], ["rest", "92"], ["walks", "13,000"], ["lungs", "44"]], `${name}: the day's card`);
+  assert.deepEqual(card, [["pulse", "75 bpm"], ["calm", "45 ms"], ["rest", "92"], ["deep", "90"], ["light", "250"], ["walks", "13,000"], ["lungs", "44"]], `${name}: the day's card, with the parts of rest`);
   await shot("card");
   await page.locator(".pop a", { hasText: "the whole day" }).click();
   await page.waitForURL(/\/vitals\/\d+$/);

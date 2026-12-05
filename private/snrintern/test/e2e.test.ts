@@ -712,13 +712,13 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   // what the page works out, checked against sums done by hand, in real browsers: two levels for 20 days each, 10 days off the wrist
   // after each, then the last 5 days
   const vitals = { label: "vitals", about: "numbers with sums short enough for paper", title: "date", sort: "date", hidden: true, list: false, search: "numbers, days", fields: [{ name: "date", type: "date", required: true },
-    { name: "pulse", type: "int", unit: "bpm" }, { name: "calm", type: "int", unit: "ms" }, ...["rest", "walks", "walk_goal"].map((name) => ({ name, type: "int" })), { name: "lungs", type: "number" }, { name: "height", type: "int", unit: "cm" }],
+    { name: "pulse", type: "int", unit: "bpm" }, { name: "calm", type: "int", unit: "ms" }, ...["rest", "deep", "light", "walks", "walk_goal"].map((name) => ({ name, type: "int" })), { name: "lungs", type: "number" }, { name: "height", type: "int", unit: "cm" }],
     views: [{ kind: "form", of: [{ name: "heart", fields: ["pulse", "calm"] }, { name: "sleep", fields: ["rest"] }] },
-      { kind: "metrics", label: "days", metrics: [{ field: "pulse", better: "lower" }, { field: "calm", better: "higher" }, { field: "rest", better: "higher" }, { field: "walks", better: "higher", finished: true, goal: "walk_goal" }] },
+      { kind: "metrics", label: "days", metrics: [{ field: "pulse", better: "lower" }, { field: "calm", better: "higher" }, { field: "rest", better: "higher", parts: [{ field: "deep", better: "higher" }, { field: "light" }] }, { field: "walks", better: "higher", finished: true, goal: "walk_goal" }] },
       { kind: "metrics", label: "now and then", metrics: [{ field: "lungs", better: "higher", change: true }, { field: "height", change: true }] }] };
   expect((await send(agent, "/api/_tabs/vitals", { ...vitals, views: [{ kind: "form", of: [{ name: "heart", fields: ["nope"] }, { name: "sleep", fields: ["rest"] }] }] }, "PUT")).status).toBe(400);
   expect((await send(agent, "/api/_tabs/vitals", vitals, "PUT")).status).toBe(201);
-  const level = (n: number) => (n >= 41 && n <= 60 ? { pulse: 50, calm: 40, rest: 70, walks: 8000 } : n >= 11 && n <= 30 ? { pulse: 70, calm: 60, rest: 90, walks: 12000 } : n <= 4 ? { pulse: 75, calm: 45, rest: 92, walks: n ? 13000 : 100 } : null);
+  const level = (n: number) => (n >= 41 && n <= 60 ? { pulse: 50, calm: 40, rest: 70, deep: 60, light: 200, walks: 8000 } : n >= 11 && n <= 30 ? { pulse: 70, calm: 60, rest: 90, deep: 80, light: 240, walks: 12000 } : n <= 4 ? { pulse: 75, calm: 45, rest: 92, deep: 90, light: 250, walks: n ? 13000 : 100 } : null);
   for (let n = 60; n >= 0; n--) if (level(n)) await send(agent, "/api/vitals", { date: iso(n), ...level(n), walk_goal: 10000, ...(n === 50 ? { lungs: 40, height: 180 } : n === 2 ? { lungs: 44 } : {}) });
 
   // and what training works out. a lift done only twice, a pull up with weight added (he weighs 150), a chin up with only his own weight, one done once this month, one
