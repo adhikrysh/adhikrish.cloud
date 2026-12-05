@@ -24,8 +24,9 @@ const drawnAt = (page: Page, graph: number, shares: number[]) => page.evaluate((
   }));
 }, [graph, shares] as const);
 
-for (const [name, engine, context] of [["desktop", chromium, { viewport: { width: 1280, height: 900 } }], ["phone", webkit, devices["iPhone 13"]]] as const) {
-  const browser = await engine.launch(), ctx = await browser.newContext({ ...context, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } });
+// the desktop and the phone at once: neither writes anything the other reads. both in the zone the e2e test pins (TZ)
+await Promise.all(([["desktop", chromium, { viewport: { width: 1280, height: 900 } }], ["phone", webkit, devices["iPhone 13"]]] as const).map(async ([name, engine, context]) => {
+  const browser = await engine.launch(), ctx = await browser.newContext({ ...context, timezoneId: process.env.TZ, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } });
   await ctx.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.fallback() : r.abort()));
   const page = await ctx.newPage(), errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -181,4 +182,4 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
 
   assert.deepEqual(errors, [], name);
   await browser.close();
-}
+}));

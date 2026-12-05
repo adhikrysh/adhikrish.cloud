@@ -45,7 +45,7 @@ const hourAt = (page: Page, date: string, minutes: number) => page.evaluate(([d,
 
 /** Opens the page as someone would, signed in, with only this site reachable. Anything it throws fails the test. */
 async function open(browser: import("playwright").Browser, context: object) {
-  const ctx = await browser.newContext({ ...context, timezoneId: "Etc/GMT+8", extraHTTPHeaders: { "cf-access-jwt-assertion": mine } }); // -08:00, the place every seeded time is in
+  const ctx = await browser.newContext({ ...context, timezoneId: process.env.TZ, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } }); // the zone the e2e test pins: -08:00, the place every seeded time is in
   await ctx.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.fallback() : r.abort()));
   const page = await ctx.newPage(), errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));

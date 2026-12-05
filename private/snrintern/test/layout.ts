@@ -5,6 +5,7 @@
 //   - nothing scrolls sideways, sits past the edge, or spills out of its box (a word wider than its column)
 //   - every graph, the map of people and the timeline of bets actually drew: not an empty box
 // Content inside a box that scrolls on purpose (the records row) may sit past the edge.
+// The three screens crawl at once, each in its own browser, in the zone the e2e test pins (TZ), so a page reads the same clock on any machine.
 // Writes one screenshot per kind of page per screen to <artifacts>/layout/, and <artifacts>/layout-report.json.
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,6 +58,15 @@ function inspect(): string[] {
   return found;
 }
 
+/** Whether every graph, map and timeline on the page has drawn. Runs in the browser, on every frame until it is true. */
+const DRAWN = `(${inspect})().every((f) => !f.includes("drew nothing"))`;
+
+/** `work`, or undefined once `ms` have passed. The timer is cleared either way, so it never keeps node running after the crawl. */
+function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([work, new Promise<undefined>((done) => { timer = setTimeout(done, ms); })]).finally(() => clearTimeout(timer));
+}
+
 /** Crawl the site at `origin` from / in each screen. `headers` go with every request (the access jwt). Returns every problem. */
 export async function checkSite(origin: string, headers: Record<string, string>, artifacts: string): Promise<string[]> {
   const out = join(artifacts, "layout");
@@ -65,12 +75,12 @@ export async function checkSite(origin: string, headers: Record<string, string>,
   mkdirSync(out, { recursive: true });
   const problems: string[] = [];
   const report: Record<string, string[]> = {};
-  for (const screen of SCREENS) {
+  await Promise.all(SCREENS.map(async (screen) => {
     const browser: Browser = await screen.engine.launch();
     try {
       // one page in a fresh context: what it found, and its links (or undefined if it never finished)
       const visit = async (url: URL, screenshot: string | undefined, stage: { now: string }) => {
-        const context = await browser.newContext({ ...screen.context, extraHTTPHeaders: headers });
+        const context = await browser.newContext({ ...screen.context, timezoneId: process.env.TZ, extraHTTPHeaders: headers });
         try {
           // only this site: the font and icon come from the public site, which a test must not depend on (the system font stands in)
           await context.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.continue() : r.abort()));
@@ -83,9 +93,12 @@ export async function checkSite(origin: string, headers: Record<string, string>,
           page.on("response", (r) => { if (r.url() !== url.href && r.url().startsWith(origin) && r.status() >= 400) errors.push(`${r.status()} for ${r.url().replace(origin, "")}`); });
           stage.now = "loading";
           const response = await page.goto(url.href, { waitUntil: "load", timeout: 20_000 });
-          await page.waitForTimeout(400); // the charts and the graph draw after load
           const status = response?.status() ?? 0;
           if (status !== 200) return { found: [`answered ${status}`, ...errors], links: [] as string[] };
+          stage.now = "drawing";
+          // the charts and the graph draw after load: two frames for the page's own code to run, then until everything drew. one that never does is a problem inspect names
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+          await page.waitForFunction(DRAWN, null, { polling: "raf", timeout: 3_000 }).catch(() => {});
           stage.now = "checking";
           const found = [...errors, ...(await page.evaluate(inspect))];
           stage.now = "taking its screenshot";
@@ -94,10 +107,16 @@ export async function checkSite(origin: string, headers: Record<string, string>,
           const graph = page.locator("#trends .graph").first();
           if (await graph.count()) {
             stage.now = "opening a day";
-            await graph.scrollIntoViewIfNeeded();
-            const box = (await graph.boundingBox())!;
-            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-            await page.waitForSelector(".pop", { timeout: 3_000 }).catch(() => found.push("pressing a graph opened no day"));
+            // on a phone a graph can miss a press made the moment it first paints (likely still sizing itself after the full-page
+            // screenshot resized the window), so it is pressed again until a day opens: three presses a second apart, then it's a problem
+            let opened = false;
+            for (let press = 0; press < 3 && !opened; press++) {
+              await graph.scrollIntoViewIfNeeded();
+              const box = (await graph.boundingBox())!;
+              await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+              opened = await page.waitForSelector(".pop", { timeout: 1_000 }).then(() => true, () => false);
+            }
+            if (!opened) found.push("pressing a graph opened no day");
             found.push(...(await page.evaluate(inspect)).map((f) => `with a day open: ${f}`));
             if (screenshot) await page.screenshot({ path: screenshot.replace(".png", "-day.png") });
           }
@@ -105,7 +124,7 @@ export async function checkSite(origin: string, headers: Record<string, string>,
           const links: string[] = await page.$$eval("a[href]", (as) => as.map((a) => (a as HTMLAnchorElement).href));
           return { found, links };
         } finally {
-          await Promise.race([context.close().catch(() => {}), new Promise((done) => setTimeout(done, 5_000))]); // never wait long on a stuck page
+          await within(5_000, context.close().catch(() => {})); // never wait long on a stuck page
         }
       };
       const seen = new Set<string>(), shot = new Set<string>(), kinds = new Map<string, number>([[kind(new URL("/", origin)), 1]]), queue = [new URL("/", origin)];
@@ -121,7 +140,7 @@ export async function checkSite(origin: string, headers: Record<string, string>,
         let result: { found: string[]; links: string[] } | undefined, stage = { now: "opening" };
         for (let attempt = 0; attempt < 2 && !result; attempt++) {
           stage = { now: "opening" };
-          result = await Promise.race([visit(url, screenshot, stage), new Promise<undefined>((done) => setTimeout(done, 20_000))]);
+          result = await within(20_000, visit(url, screenshot, stage));
         }
         let found = result?.found;
         if (!found) { // stuck: ask the worker itself, so the report says whether the server or the browser is the one stuck
@@ -147,7 +166,7 @@ export async function checkSite(origin: string, headers: Record<string, string>,
     } finally {
       await browser.close();
     }
-  }
+  }));
   writeFileSync(join(artifacts, "layout-report.json"), JSON.stringify(report, null, 1));
   return problems;
 }

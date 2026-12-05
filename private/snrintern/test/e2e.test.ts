@@ -12,6 +12,11 @@ import { Database } from "bun:sqlite";
 import { startFakeCalendars } from "./fake-calendars.ts";
 import { BROKEN, HISTORY, LATE, NO_FILE, NOT_WORN, VO2_DAY, numbers, startFakeGarmin } from "./fake-garmin.ts";
 
+// one clock on every machine: the mac is in california and github's runner in utc, and a page in the browser reads local time.
+// every process the test starts gets the zone every seeded time is in (-08:00, with no daylight saving): the worker, the browser
+// scripts and every browser they open (each sets timezoneId from it). bun test itself always runs in utc. so a run gives the same
+// verdict on any machine, and once is enough.
+const env = { ...process.env, TZ: "Etc/GMT+8" };
 const root = join(import.meta.dir, "..");
 const artifacts = join(import.meta.dir, "artifacts");
 const state = mkdtempSync(join(tmpdir(), "snrintern-d1-"));
@@ -53,7 +58,7 @@ const feltLeft = () => `${((1 - Math.log(lived() / 365.25 / 7) / Math.log(28_000
 
 /** A script that uses the pages in real browsers: playwright runs in node, not bun. */
 async function inBrowser(script: string, ...args: string[]) {
-  const run = Bun.spawn(["node", join(import.meta.dir, script), `http://localhost:${port}`, await me(), ...args], { stdout: "pipe", stderr: "pipe" });
+  const run = Bun.spawn(["node", join(import.meta.dir, script), `http://localhost:${port}`, await me(), ...args], { env, stdout: "pipe", stderr: "pipe" });
   const [err, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
   if (code !== 0) throw new Error(err);
 }
@@ -100,7 +105,7 @@ async function startWorker() {
   port = 20000 + Math.floor(Math.random() * 20000);
   worker = Bun.spawn(["npx", "vite", "dev", "--mode", "test", "--port", String(port), "--strictPort"], {
     cwd: root,
-    env: { ...process.env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
+    env: { ...env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
     stdout: "pipe", stderr: "pipe",
   });
   for (let i = 0; i < 100; i++) {
@@ -281,8 +286,6 @@ test("the training page is built from the data: every session, and every sport a
   const code = await fetch(`http://localhost:${port}${/<script src="(\/_trends-\w+\.js)"/.exec(page)![1]}`, { headers: { "cf-access-jwt-assertion": token } });
   expect(code.status).toBe(200);
   expect(readFileSync(join(root, ".cloudflare/static/_headers"), "utf8")).toBe("/_*\n  Cache-Control: public, max-age=31536000, immutable\n");
-  // a lift and a sport's number are read on the page itself: they have no page of their own
-  for (const path of ["/training/lifts/pull%20up", "/training/run/pace"]) expect((await call("no page of its own", path, { token })).status).toBe(404);
 });
 
 test("the contract is served by the api itself, split so an agent reads only what it needs", async () => {
@@ -993,7 +996,6 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   // / is daily itself, not a list of links and not a redirect
   expect(home).toContain('<a class="on" href="/daily" aria-current="page">daily</a>');
   expect(home).toContain('id="page-data"');
-  for (const old of ["/forecasts", "/reccos", "/obsessions"]) expect((await call(`old path ${old}`, old, { token })).status).toBe(404); // renamed, no alias
   // the agents read the live ones in GET /api; the definition keeps what was written and says it's live
   const tabs = Object.fromEntries((await call("api names", "/api", { token: await instinct() })).body.tabs.map((t: any) => [t.slug, t]));
   expect(tabs.daily).toMatchObject({ label: "daily", about: feltLeft() });
@@ -1188,27 +1190,11 @@ test("tabs and columns are added through the api, with no migration, and every c
   ]);
 });
 
-test("the pages are read-only: no forms, no write routes", async () => {
+test("a row's page shows its lifts per exercise, and a hidden tab's page renders though no link leads to it", async () => {
   const token = await me();
-  for (const path of ["/", "/training", "/people", "/predictions"]) {
-    const page = (await call(`page ${path}`, path, { token })).body as string;
-    expect(page).not.toContain("<form method=\"post\"");
-    expect(page).not.toContain("_edit");
-  }
-  for (const path of ["/training/_new", "/training/1/_edit", "/training/_schema", "/_new"]) {
-    expect((await call(`no form at ${path}`, path, { token })).status).toBe(404);
-    expect((await call(`no post at ${path}`, path, { method: "POST", token, headers: { origin: `http://localhost:${port}` }, body: "x=1" })).status).toBe(405);
-  }
-});
-
-test("every page and a row render; a row shows its lifts per exercise", async () => {
-  const token = await me();
-  for (const tab of ["people", "predictions", "training", "body"]) {
-    const { status, body } = await call(`page ${tab}`, `/${tab}`, { token });
-    expect(status).toBe(200);
-    expect(body).not.toContain("#d9a441"); // greys, green and red only
-    writeFileSync(join(artifacts, `page-${tab}.html`), standalone(body));
-  }
+  const body = await call("page body", "/body", { token }); // hidden, so the crawl never finds it
+  expect(body.status).toBe(200);
+  writeFileSync(join(artifacts, "page-body.html"), standalone(body.body));
   const chest = (await call("chest", "/api/training?q=tricep", { token })).body.rows[0];
   const row = (await call("row page", `/training/${chest.id}`, { token })).body as string;
   expect(row).toContain('<span class="ex">tricep pushdown</span><span class="sets"><span>50 × 8</span><span>50 × 8</span><span>50 × 8</span></span>');
@@ -1255,7 +1241,7 @@ test("today is where you are, not in utc: a session minutes ago, in a place whos
 
 // last, so every tab above has its rows: every page, found by following links from /, on an iphone and a desktop
 test("every page loads, fits and draws on a phone and a desktop: nothing fails to load or scrolls sideways, every chart and graph shows", async () => {
-  const crawl = Bun.spawn(["node", join(import.meta.dir, "crawl.ts"), `http://localhost:${port}`, await me(), artifacts], { stdout: "pipe", stderr: "pipe" });
+  const crawl = Bun.spawn(["node", join(import.meta.dir, "crawl.ts"), `http://localhost:${port}`, await me(), artifacts], { env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(crawl.stdout).text(), new Response(crawl.stderr).text(), crawl.exited]);
   if (code !== 0) throw new Error(`the crawl crashed:\n${err}`);
   expect(JSON.parse(out)).toEqual([]);

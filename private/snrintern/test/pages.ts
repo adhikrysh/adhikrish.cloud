@@ -23,8 +23,9 @@ const map = (page: Page) => page.evaluate(() => {
 const named = async (page: Page, label: string) => { const n = (await map(page)).names.find((x) => x.label === label); assert.ok(n, `${label} is on the map`); return n; };
 const settle = (page: Page) => page.waitForTimeout(400); // moving takes a quarter of a second
 
-for (const [name, engine, context] of [["desktop", chromium, { viewport: { width: 1280, height: 900 } }], ["phone", webkit, devices["iPhone 13"]]] as const) {
-  const browser = await engine.launch(), ctx = await browser.newContext({ ...context, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } });
+// the desktop and the phone at once: neither writes anything the other reads. both in the zone the e2e test pins (TZ)
+await Promise.all(([["desktop", chromium, { viewport: { width: 1280, height: 900 } }], ["phone", webkit, devices["iPhone 13"]]] as const).map(async ([name, engine, context]) => {
+  const browser = await engine.launch(), ctx = await browser.newContext({ ...context, timezoneId: process.env.TZ, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } });
   await ctx.route("**/*", (r) => (r.request().url().startsWith(origin) ? r.fallback() : r.abort()));
   const page = await ctx.newPage(), errors: string[] = [], search = page.locator(".search input");
   page.on("pageerror", (e) => errors.push(e.message));
@@ -165,4 +166,4 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   await page.keyboard.press("Escape"); assert.equal(await page.locator(".pop").count(), 0);
   assert.deepEqual(errors, [], name);
   await browser.close();
-}
+}));
