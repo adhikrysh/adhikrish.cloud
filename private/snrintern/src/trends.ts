@@ -19,9 +19,9 @@ function number(tab: Tab, m: Metric, rare: boolean): NumberOf[] {
   const field = tab.fields.find((f) => f.name === m.field);
   if (!field) return [];
   return [{ table: tab.slug, field: m.field, unit: { type: field.type, ...(field.unit && { unit: field.unit }) }, name: m.name ?? metricName(m.field), better: m.better, rare: rare || m.change, unfinished: m.finished,
-    parts: m.parts?.flatMap((p) => number(tab, p, rare)), word: m.label?.field, scale: m.scale?.map(({ upTo, word }) => ({ upTo, word })), goal: m.goal, per: m.per, limit: m.limit, times: m.times }];
+    parts: m.parts?.flatMap((p) => number(tab, p, rare)), word: m.label?.field, scale: m.scale?.map(({ upTo, word }) => ({ upTo, word })), times: m.times }];
 }
-const fieldsOf = (n: NumberOf): string[] => [n.field, n.word, n.goal, ...(n.times ?? []), ...(n.parts ?? []).flatMap(fieldsOf)].filter((f): f is string => !!f);
+const fieldsOf = (n: NumberOf): string[] => [n.field, n.word, ...(n.times ?? []), ...(n.parts ?? []).flatMap(fieldsOf)].filter((f): f is string => !!f);
 
 const unit = ({ type, unit }: { type?: string; unit?: string }) => ({ type, ...(unit && { unit }) });
 /** A tab of sessions, as the page draws them: its days, its sports and their numbers. Nothing when its views don't say how. */

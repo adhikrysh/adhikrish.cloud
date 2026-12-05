@@ -13,7 +13,7 @@ rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true 
 const ago = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
 /** The list as it reads: each number's name, what it is, how it moved, and the colour of that. */
-const list = (page: Page) => page.$$eval(".trends .row", (rows) => rows.map((r) => { const c = r.querySelector("small span"); return [r.querySelector("span")!.textContent, r.querySelector("b")!.textContent, c?.textContent ?? "", c?.className ?? ""]; }));
+const list = (page: Page) => page.$$eval(".trends .row", (rows) => rows.map((r) => { const c = r.querySelector("small span"); return [r.querySelector("span")!.textContent, r.querySelector("b")!.textContent, c?.textContent ?? "", c?.className.replace(/^pill /, "") ?? ""]; }));
 /** A graph's line: for each share of its width, whether anything bright is drawn there. */
 const drawnAt = (page: Page, graph: number, shares: number[]) => page.evaluate(([graph, shares]) => {
   const box = document.querySelectorAll(".graph")[graph as number], canvases = [...box.querySelectorAll("canvas")].filter((c) => c.getBoundingClientRect().width > box.getBoundingClientRect().width / 2 && c.getBoundingClientRect().height > 60);
@@ -39,10 +39,10 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   // distance. now is the last days' average, and is no part of its usual.
   assert.deepEqual(await list(page), [
     ["pulse", "75 bpm", "up 25%", "bad"], //     50 and 70, so usually 60 ± 10. 15 above it, and lower is better
-    ["calm", "45 ms", "down 10%", "flat"], //    40 and 60, so usually 50 ± 10. 5 under it is no more than it normally moves
+    ["calm", "45 ms", "down 10%", "outline"], //    40 and 60, so usually 50 ± 10. 5 under it is no more than it normally moves
     ["rest", "92", "up 15%", "good"], //         70 and 90, so usually 80 ± 10
     ["walks", "13,000", "up 30%", "good"], //    8,000 and 12,000, so usually 10,000 ± 2,000. today's 100 so far isn't a day yet
-    ["lungs", "44", "up 10%", "flat"], //        40 once and 44 now: too few readings to say what's normal
+    ["lungs", "44", "up 10%", "outline"], //        40 once and 44 now: too few readings to say what's normal
     ["height", "180 cm", "", ""], //             one reading has nothing to be compared with
   ], `${name}: the list`);
 
@@ -58,13 +58,16 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   const on = await drawnAt(page, 0, [50, 45, 36, 33, 22, 16, 8].map(share));
   assert.deepEqual(on, [true, true, false, false, true, true, false], `${name}: form's line, and its two gaps`);
 
-  // picking a number draws it and says what else there is to know, and the address remembers it
+  // a health graph has nothing written under it: no goal, no best week, no usual hours
+  for (const row of await page.locator(".trends .row > span").allInnerTexts()) {
+    await page.locator(".trends .row", { hasText: row }).click(); await page.waitForTimeout(100);
+    assert.equal(await page.locator(".shown .facts").count(), 0, `${name}: lines under ${row}`);
+  }
+  // picking a number draws it, and the address remembers it
   await page.locator(".trends .row", { hasText: "walks" }).click();
   await page.waitForTimeout(300);
   assert.match(page.url(), /#walks$/);
   assert.match(await page.locator(".shown .chart h2").first().innerText(), /^walks\s*13,000 up 30%\s*usually 10,000$/);
-  const facts = await page.locator(".facts span").allInnerTexts();
-  assert.ok(facts.some((f) => f.includes("13,000, past your goal of 10,000")), `${name}: ${facts}`);
   await page.reload(); await page.waitForSelector(".graph canvas"); await page.waitForTimeout(400);
   assert.equal(await page.locator('.trends .row[aria-pressed="true"] > span').innerText(), "walks", `${name}: still picked after coming back`);
 
@@ -96,6 +99,7 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   assert.deepEqual(await list(page), [
     ["press", "60 × 6", "up 14%", "good"], //              50 and 55, so usually 52.5. the heaviest set of a day counts, not 40 × 12
     ["fly", "18 × 10", "down 10%", "bad"], //              done only twice: 20, now 18
+    ["chin up", "bodyweight × 8", "down 27%", "bad"], //  12 and 10, so usually 11. now 8: 8 / 11 = 0.727, down 27.3%
     ["pull up", "25 added × 6", "up 20%", "good"], //      10 reps, now 25 added to 150 for 6: 30 × (175/150 × (1 + 6/30) - 1) = 12. that beats 11 without
     ["squat", "210 × 5", "", ""], //                       the time before was 2 months ago, so nothing to compare it with
     ["lunge", "40 × 8", "", ""], //                        not done in the last month at all
@@ -105,11 +109,20 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
     ["time", "50 min", "", ""], //                         yoga has nothing else to measure
   ], `${name}: the sessions' list`);
   const groups = await page.$$eval(".trends .list header", (hs) => hs.map((h) => [h.querySelector(".pill")!.textContent, h.querySelector("small span")?.textContent ?? ""]));
-  assert.deepEqual(groups, [["chest", "up 2%"], ["back", "up 20%"], ["legs", ""], ["other lifts", ""], ["running", ""], ["yoga", ""]], `${name}: chest is the average of up 14.3% and down 10%`);
+  assert.deepEqual(groups, [["chest", "up 2%"], ["back", "down 4%"], ["legs", ""], ["other lifts", ""], ["running", ""], ["yoga", ""]], `${name}: chest is the average of up 14.3% and down 10%, back of up 20% and down 27.3%`);
   await page.locator(".trends .row", { hasText: "pull up" }).click();
   await page.waitForTimeout(300);
   assert.match(await page.locator(".shown .chart h2").innerText(), /^pull up\s*12 reps up 20%\s*usually 10 reps$/);
-  assert.match((await page.locator(".facts span").allInnerTexts()).join("; "), /25 added × 6, bodyweight × 11; best 25 added × 6, /);
+  const lifted = async () => (await page.locator(".facts span").allInnerTexts()).join("; ");
+  const dated = (n: number) => { const d = ago(n); return `${["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}`; };
+  // each fact in reps, the number it's judged by, with the sets as they were beside it
+  assert.equal(await lifted(), `${dated(3)}, 12 reps: 25 added × 6, bodyweight × 11; usually 10 reps: 10 on ${dated(10)}; best 12 reps: 25 added × 6, ${dated(3)}`, name);
+  // only his own weight: the heaviest set is the most reps. 8 against the 12 and 10 before it
+  await page.locator(".trends .row", { hasText: "chin up" }).click();
+  await page.waitForTimeout(300);
+  assert.match(await page.locator(".shown .chart h2").innerText(), /^chin up\s*8 reps down 27%\s*usually 11 reps$/);
+  assert.equal(await lifted(), `${dated(3)}, 8 reps: bodyweight × 6, 8, 8, 6; usually 11 reps: 12 on ${dated(20)}, 10 on ${dated(10)}; best 12 reps: bodyweight × 12, ${dated(20)}`, name);
+  assert.equal(await page.locator(".shown .chart h2 .pill.bad").innerText(), "down 27%", `${name}: the change is a red outlined pill`);
 
   // a button for each sport, and none for a watch started by accident
   assert.deepEqual(await page.locator(".sports button").allInnerTexts(), ["all", "gym", "running", "yoga"]);

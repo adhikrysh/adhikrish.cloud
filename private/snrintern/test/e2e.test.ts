@@ -721,7 +721,7 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   const level = (n: number) => (n >= 41 && n <= 60 ? { pulse: 50, calm: 40, rest: 70, walks: 8000 } : n >= 11 && n <= 30 ? { pulse: 70, calm: 60, rest: 90, walks: 12000 } : n <= 4 ? { pulse: 75, calm: 45, rest: 92, walks: n ? 13000 : 100 } : null);
   for (let n = 60; n >= 0; n--) if (level(n)) await send(agent, "/api/vitals", { date: iso(n), ...level(n), walk_goal: 10000, ...(n === 50 ? { lungs: 40, height: 180 } : n === 2 ? { lungs: 44 } : {}) });
 
-  // and what training works out. a lift done only twice, a pull up with weight added (he weighs 150), one done once this month, one
+  // and what training works out. a lift done only twice, a pull up with weight added (he weighs 150), a chin up with only his own weight, one done once this month, one
   // not done this month, and one nobody has said the part of; two runs and two in one day
   const moves = { label: "moves", about: "parts", title: "move", aside: [], line: [], sort: "id", hidden: true, fields: [{ name: "move", type: "text", required: true }, { name: "part", type: "enum", options: ["chest", "back", "legs"] }] };
   const scale = { label: "scale", about: "weight", title: "date", aside: [], line: [], sort: "date", hidden: true, fields: [{ name: "date", type: "date", required: true }, { name: "weight", type: "number", unit: "lb" }] };
@@ -732,10 +732,10 @@ test("garmin fills health: full backfill under the request cap, merged days, int
         numbers: [{ field: "distance_km", better: "higher" }, { field: "moving_min", over: "distance_km", label: "pace", better: "lower", only: ["run"] }] }] };
   for (const [slug, tab] of Object.entries({ moves, scale, drills })) expect((await send(agent, `/api/_tabs/${slug}`, tab, "PUT")).status).toBe(201);
   expect((await send(agent, "/api/_tabs/drills", { ...drills, views: [{ ...drills.views[1], weight: { field: "weight" } }] }, "PUT")).body.error).toContain('"weight" names another tab and its field');
-  for (const [move, part] of [["press", "chest"], ["fly", "chest"], ["pull up", "back"], ["squat", "legs"], ["lunge", "legs"]]) await send(agent, "/api/moves", { move, part });
+  for (const [move, part] of [["press", "chest"], ["fly", "chest"], ["pull up", "back"], ["chin up", "back"], ["squat", "legs"], ["lunge", "legs"]]) await send(agent, "/api/moves", { move, part });
   await send(agent, "/api/scale", { date: iso(90), weight: 150 });
-  const did: [number, string, Record<string, unknown>][] = [[60, "gym", { lifts: "squat: 200x5; lunge: 40x8" }], [20, "gym", { lifts: "press: 50x8; fly: 20x10" }], [13, "gym", { lifts: "press: 55x6, 55x8" }], [10, "gym", { lifts: "pull up: bwx10, bwx8" }],
-    [3, "gym", { name: "everything", lifts: "press: 40x12, 60x6; pull up: +25x6, bwx11; fly: 18x10; squat: 210x5; sled: 90x10", easy_min: 30, hard_min: 10, said: "felt strong" }],
+  const did: [number, string, Record<string, unknown>][] = [[60, "gym", { lifts: "squat: 200x5; lunge: 40x8" }], [20, "gym", { lifts: "press: 50x8; fly: 20x10; chin up: bwx12" }], [13, "gym", { lifts: "press: 55x6, 55x8" }], [10, "gym", { lifts: "pull up: bwx10, bwx8; chin up: bwx6, bwx10" }],
+    [3, "gym", { name: "everything", lifts: "press: 40x12, 60x6; pull up: +25x6, bwx11; chin up: bwx6, bwx8, bwx8, bwx6; fly: 18x10; squat: 210x5; sled: 90x10", easy_min: 30, hard_min: 10, said: "felt strong" }],
     [8, "run", { distance_km: 5, moving_min: 30 }], [8, "run", { distance_km: 2, moving_min: 14 }], [2, "run", { distance_km: 4, moving_min: 20 }], [5, "yoga", { name: "stretching", moving_min: 50 }], [900, "stroll", { moving_min: 0 }]]; // the last: a watch started by accident
   for (const [n, kind, row] of did) expect((await send(agent, "/api/drills", { at: `${iso(n)}T08:00`, kind, ...row })).status).toBe(201);
   await inBrowser("trends.ts", artifacts, iso(0));

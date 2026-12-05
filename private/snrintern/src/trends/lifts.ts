@@ -1,6 +1,6 @@
 // What was lifted: how it reads, and each lift as a line to draw, listed by the part of the body it's for.
 import type { Lift, LiftSet } from "../lifts.ts";
-import type { Series } from "./series.ts";
+import { before, standing, type Series } from "./series.ts";
 import { short } from "../shared/dates.ts";
 import type { SessionsOf } from "./model.ts";
 import type { Group } from "./trends.tsx";
@@ -11,6 +11,8 @@ export const say = (sets: LiftSet[]) => sets.map((s, i) => (i && load(s) === loa
 
 /** The reps with nothing added that would be as hard (epley's formula, 1985): weighing 150, 25 added for 6 is 12 without. */
 const plain = (s: LiftSet, weighs: number) => 30 * ((1 + (s.load ?? 0) / weighs) * (1 + s.reps / 30) - 1);
+
+const round = (v: number) => Math.round(v * 10) / 10;
 
 /** for an exercise nobody has said the part of yet */
 const OTHER = "other lifts";
@@ -31,12 +33,19 @@ export function gym(sessions: { day: string; lifts: Lift[] }[], of: SessionsOf, 
     const top = ({ day, sets }: Day) => sets.reduce((a, b) => ((number(b, day) - number(a, day) || b.reps - a.reps) > 0 ? b : a));
     const tops = days.map((d) => ({ day: d.day, set: top(d), value: number(top(d), d.day) })), last = days.at(-1)!;
     const best = tops.reduce((a, b) => ((b.value - a.value || b.set.reps - a.set.reps) > 0 ? b : a));
-    return {
-      name, id: name, months: 1, better: "higher", latest: say([tops.at(-1)!.set]),
-      show: (v) => `${Math.round(v * 10) / 10} ${reps ? "reps" : of.lifts!.unit}`,
+    const show = (v: number) => `${round(v)} ${reps ? "reps" : of.lifts!.unit}`;
+    const s: Series = {
+      name, id: name, months: 1, better: "higher", latest: say([tops.at(-1)!.set]), show,
       points: days.map((d, i) => ({ day: d.day, value: tops[i].value, says: say(d.sets) })),
-      facts: [`${short(last.day)} ${say(last.sets)}`, `best ${say([best.set])}, ${short(best.day)}`],
     };
+    // each fact in the number it's judged by, the sets as they were beside it, and the days its usual is the average of
+    const at = standing(s);
+    s.facts = [
+      `${short(last.day)}, ${show(tops.at(-1)!.value)}: ${say(last.sets)}`,
+      ...(at ? [`usually ${show(at.usual)}: ${before(s).map((p) => `${round(p.value)} on ${short(p.day)}`).join(", ")}`] : []),
+      `best ${show(best.value)}: ${say([best.set])}, ${short(best.day)}`,
+    ];
+    return s;
   };
   const partOf = (name: string) => of.parts.of[name] ?? OTHER;
   return [...of.parts.order, OTHER].map((part) => ({ name: part, together: true, series: lifts.filter((l) => partOf(l.name) === part).map(series) }));

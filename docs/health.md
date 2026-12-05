@@ -57,11 +57,11 @@ hrv          50 ms  ↓5%  deep      rem      light
 
 **how a number is judged.** now is the average of the 7 days to the last one (it needs 4 of them). usual is the average of the same weekly line over the 3 months before that week. the week is never part of its own usual, or it would be compared with itself. the percentage is now over usual.
 
-- **colour means it moved more than it normally does**: green or red only when now is further from usual than one **standard deviation** (how far that number typically sits from its own average over those 3 months), and only when there are at least 10 readings to know that from. otherwise it's grey.
+- **colour means it moved more than it normally does**: green or red only when now is further from usual than one **standard deviation** (how far that number typically sits from its own average over those 3 months), and only when there are at least 10 readings to know that from. otherwise it's white. either way it's an outlined pill.
 - **a number that isn't measured every day** (vo2max, weight, heart rate recovery) has its last reading as now and its readings as they are, not averaged.
 - **a week or more without a daily number is a gap**, not a line across: nobody measured what was in between.
 - **a number still being counted** (steps, hard minutes) leaves today out.
-- under the graph: garmin's word for the last day, how far it was from garmin's goal, the best week there was, and for sleep, when he slept and how much that varies.
+- nothing is written under the graph. garmin's word for a day, and for sleep when he slept, are on that day's card. the agents still get the newest day judged against garmin's goals (`/api/health/_views`).
 
 **form** is the line on top. code: [`src/trends/form.ts`](../private/snrintern/src/trends/form.ts). each number in it becomes a score where 50 is usual and 10 points is one standard deviation, turned over where lower is better. half of form is the heart (hrv and resting heart rate, averaged first, because they mostly say the same thing and apart would count twice) and half is sleep (garmin's sleep score).
 

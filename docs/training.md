@@ -70,7 +70,7 @@ the browser draws it from every session at once, the same code as the health pag
 
 - **the days.** a pill for each day of the last year, or as many as fit, lit when he trained. a sport's button leaves only that sport's days and numbers.
 - **the list.** every exercise under the part of the body it's for, the last trained on top, then every sport with its numbers. the part comes from the `exercises` tab, a row per exercise that the agent adds with a new one, so it's data and not code. an exercise without a row is under "other lifts".
-- **the graph** of the one he picks, with the last time's sets and the best ever under it.
+- **the graph** of the one he picks. under it, each in the number it's judged by (reps, or the weight), with the sets as they were beside it: the last time, the usual and the days it's the average of, and the best ever. the pill beside a part of the body is the average change of its lifts, so it can differ from any one lift's.
 
 **how it's judged.** now is the last time he did it. usual is the average of the other times in the last month. with no other time in that month there is nothing to compare, so no percentage. a heading's percentage is the average of its lifts'. a month and not health's three, because a lift changes in weeks.
 
