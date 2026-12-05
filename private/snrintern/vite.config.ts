@@ -9,7 +9,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 // The worker imports ../../services.json and ../../design/*, so the dev server may read the repo root.
 const repoRoot = here("../..");
 
-// What only browsers run (the day page's react, the people map, the graphs) is written here and served by cloudflare as files,
+// What only browsers run (the day page's react, the people map, the bets, the graphs) is written here and served by cloudflare as files,
 // from the data center nearest you. Inside the worker they were three quarters of it, and every fresh start had to read them all.
 const files = here(".cloudflare/static");
 function headers() {
@@ -19,7 +19,7 @@ function headers() {
 }
 
 /** The browser code in src, one file each: `import { path } from "virtual:day"` is where it's served, the same in dev. */
-const BUNDLES = { day: "src/day/main.tsx", map: "src/map/main.ts", trends: "src/trends/main.tsx" };
+const BUNDLES = { day: "src/day/main.tsx", map: "src/map/main.ts", bets: "src/bets/main.tsx", trends: "src/trends/main.tsx" };
 type Bundle = keyof typeof BUNDLES;
 /** Bundles one into a file named after its contents: its path, and the sources it came from. */
 async function bundle(name: Bundle) {

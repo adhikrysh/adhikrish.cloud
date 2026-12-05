@@ -1,0 +1,41 @@
+/* predictions: how the settled ones went, and every bet on a line you move along */
+#lead { flex: none; display: flex; flex-wrap: wrap; gap: 16px 56px; margin-right: auto; }
+#lead b { display: block; font-weight: 330; font-size: var(--fs-figure); line-height: 1.1; letter-spacing: -.035em; color: var(--bright); }
+#lead div > span { display: block; margin-top: 6px; font-size: var(--fs-small); color: var(--muted); } #lead .bad { color: var(--bad); }
+#bets { display: flex; flex-direction: column; height: 100%; }
+#bets button { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: inherit; cursor: pointer; }
+.undated { display: grid; gap: 8px; margin-bottom: 24px; font-size: var(--fs-small); } .undated b { font-weight: 450; color: var(--bright); } .undated button { text-align: left; } .undated small { color: var(--faint); }
+
+.timeline { flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 20px; background: var(--surface); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.timeline:active { cursor: grabbing; }
+.axis { position: absolute; left: 0; right: 0; height: 1px; background: var(--ghost); }
+.stem { position: absolute; width: 1px; background: var(--line); }
+.tick { position: absolute; padding: 9px 0 0 7px; font-size: var(--fs-tiny); line-height: 14px; color: var(--faint); border-left: 1px solid var(--line); }
+.tick.jan { color: var(--text); }
+.timeline .today { position: absolute; height: 30px; margin-left: -1px; padding-left: 7px; border-left: 2px solid var(--bright); font-size: var(--fs-tiny); line-height: 8px; color: var(--bright); }
+#bets .dot { position: absolute; width: 11px; height: 11px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--bright); }
+#bets .dot.good { background: var(--good); } #bets .dot.bad { background: var(--bad); }
+.dot.tap::after { content: ""; position: absolute; inset: -9px; } .dot.tap:hover { transform: scale(1.35); }
+#bets .many { position: absolute; transform: translate(-50%, -50%); min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; background: var(--text); color: var(--bg); font-size: var(--fs-tiny); line-height: 26px; text-align: center; }
+#bets .many:hover { background: var(--bright); }
+#bets .bet { position: absolute; }
+.bet b { display: block; font-weight: 330; font-size: var(--fs-title); line-height: 1.25; letter-spacing: -.03em; color: var(--bright); }
+.bet .what { margin-top: 5px; font-size: var(--fs-small); line-height: 1.45; color: var(--text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bet.roomy .what { -webkit-line-clamp: 4; } .bet:hover .what { color: var(--bright); }
+.bet small { display: block; margin-top: 5px; font-size: var(--fs-tiny); color: var(--faint); } .bet small.good { color: var(--good); } .bet small.bad { color: var(--bad); }
+
+/* a bet, whole */
+.slip header { display: flex; justify-content: space-between; align-items: flex-start; } .slip header > span { display: flex; gap: 6px; }
+.slip header b { font-weight: 330; font-size: var(--fs-figure); line-height: 1; letter-spacing: -.045em; color: var(--bright); } .slip header i { margin-left: 3px; font-style: normal; font-size: var(--fs-title); letter-spacing: 0; color: var(--muted); }
+.slip h2 { margin-top: 18px; text-wrap: pretty; overflow-wrap: anywhere; }
+.along { margin: 24px 0 26px; }
+.track { position: relative; height: 2px; border-radius: 1px; background: var(--ghost); }
+.track i { position: absolute; inset: 0 auto 0 0; background: var(--text); } .track i.good { background: var(--good); } .track i.bad { background: var(--bad); }
+.track em { position: absolute; top: -4px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--bright); box-shadow: 0 0 0 4px var(--raised); }
+.ends { display: flex; justify-content: space-between; gap: 12px; padding-top: 12px; font-size: var(--fs-tiny); color: var(--muted); } .ends .now { color: var(--bright); } .ends .bad { color: var(--bad); }
+.slip section { margin-top: 18px; font-size: var(--fs-small); line-height: 1.55; overflow-wrap: anywhere; } .slip h3 { margin-bottom: 5px; font-size: var(--fs-tiny); font-weight: 400; color: var(--faint); }
+.slip section p { color: var(--muted); white-space: pre-wrap; } .slip ul { list-style: none; display: grid; gap: 8px; }
+.slip li { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 12px; color: var(--bright); }
+.slip li::before { content: ""; width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--muted); } .slip li.good::before { background: var(--good); box-shadow: none; }
+
+@media (max-width: 720px) { #lead { flex: 1 0 100%; justify-content: space-between; gap: 12px 20px; } #lead b { font-size: var(--fs-title); } #lead div > span { margin-top: 2px; } }

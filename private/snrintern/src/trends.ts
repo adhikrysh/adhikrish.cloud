@@ -1,5 +1,6 @@
 // A page of numbers (health, training): the numbers its tab's views name, each with every value it ever had, for src/trends to draw. Averages,
 // percentages and form are worked out in the browser; here sqlite writes the values straight to json, so years of days cost nothing.
+import { drawnBy } from "./browser.ts";
 import * as db from "./db.ts";
 import { dateField, isoDay } from "./measure.ts";
 import type { Metric, Tab, View } from "./schema.ts";
@@ -57,5 +58,5 @@ export async function trends(database: D1Database, tab: Tab, tabs: Tab[], today:
   const form = views.find((v) => v.kind === "form")?.of;
   const data: Omit<Data, "tables"> = { slug: tab.slug, hint: tab.search ?? "search", today: isoDay(today), groups, ...(form && { form }), ...(train && { sessions: train }) };
   const json = `${JSON.stringify(data).slice(0, -1)},"tables":{${tables.map((t) => `${JSON.stringify(t.slug)}:${t.json}`).join(",")}}}`;
-  return `<div id="trends"></div><script type="application/json" id="trends-data">${json.replaceAll("<", "\\u003c")}</script><script src="${path}"></script>`;
+  return drawnBy(path, "trends", json);
 }

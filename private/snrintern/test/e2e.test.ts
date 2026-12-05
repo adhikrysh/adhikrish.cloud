@@ -20,9 +20,9 @@ const TEAM = "adhikrish";
 const AUD = "e58f31f732ff5d00f7561ff36e3a9a23161176cdb806319370d50e6e2c0f387c"; // the real app's tag, as configured
 const report: { scenario: string; status: number; detail?: unknown }[] = [];
 /** What a page of graphs gives the browser to draw. */
-const drawnOf = (html: string) => JSON.parse(html.split('id="trends-data">')[1].split("</script>")[0]);
+const drawnOf = (html: string) => JSON.parse(html.split('id="page-data">')[1].split("</script>")[0]);
 /** A page that opens from disk: its browser code inlined instead of fetched from the worker, so the artifact draws. */
-const standalone = (html: string) => html.replace(/<script src="(\/_(?:map|trends)-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8").replaceAll("</script", "<\\/script")}</script>`);
+const standalone = (html: string) => html.replace(/<script src="(\/_(?:map|trends|bets)-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8").replaceAll("</script", "<\\/script")}</script>`);
 /** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at its right. */
 const links = (html: string, part: number) => [...html.split("<nav")[1].split("</nav>")[0].split("<div")[part].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
 const bar = (html: string) => links(html, 1), side = (html: string) => links(html, 2);
@@ -485,38 +485,39 @@ test("ten years of rows: pages of 50, search over all of them, the api and the c
   expect((await call("drop notes", "/api/_tabs/journal", { method: "DELETE", token: agent })).status).toBe(200);
 }, 120_000);
 
-test("predictions are cards: what's due next, soonest first, then what's settled; the score waits for ten; scoring one (by the agent) moves it", async () => {
+test("predictions: the page has every bet for its timeline, whole; scoring one (by the agent) moves the agents' numbers, which wait for ten to say more", async () => {
   const token = await me(), agent = await dots();
-  const get = async () => (await call("predictions page", "/predictions", { token })).body as string;
-  const page = await get();
-  expect(cardsOf(page)).toEqual([["due next", ["Overdue bet", "Due soon bet", "Far away bet"]], ["settled", ["Scored bet"]]]);
-  // a card: how sure, the bet, when it's due (past and still open in red), and how it went once settled
-  expect(cardOf(page, "Due soon bet")).toContain('<p class="lead">80%</p><h3>Due soon bet</h3><footer><small>in 5 days</small></footer>');
-  expect(cardOf(page, "Overdue bet")).toContain('<small><span class="bad">overdue 10 days</span></small>');
-  expect(cardOf(page, "Scored bet")).toMatch(/class="card over".*<small>[a-z]{3} \d+<\/small><span class="pill good">right<\/span>/s);
-  expect(cardOf(page, "Due soon bet")).toContain("it happens"); // the search looks through the whole row, not only what the card shows
-  expect(page).not.toContain('<div class="rows">'); // no list
-  expect(page).not.toContain("came true"); // one settled bet is no score
-  // the agents' numbers don't wait
+  const get = async () => drawnOf((await call("predictions page", "/predictions", { token })).body), bet = async (what: string) => (await get()).bets.find((b: any) => b.what === what);
+  const { bets, today } = await get();
+  expect(bets.map((b: any) => b.what).sort()).toEqual(["Due soon bet", "Far away bet", "Overdue bet", "Scored bet"]);
+  expect(today).toBe(day(0));
+  expect(await bet("Due soon bet")).toEqual({ id: expect.any(Number), what: "Due soon bet", sure: 80, made: day(-200), due: day(5), must: "it happens", right: false, over: false });
+  expect(await bet("Scored bet")).toMatchObject({ verdict: "right", right: true, tone: "good", over: true });
+  // the agents' numbers
   const views = async () => (await call("predictions views", "/api/predictions/_views", { token: agent })).body.views;
   const before = await views();
   expect(before.find((v: any) => v.kind === "calibration")).toMatchObject({ "avg confidence": "80%", "came true": "1 of 1" });
   expect(before.find((v: any) => v.kind === "upcoming").rows[0]).toMatchObject({ title: "Overdue bet", overdue: true, confidence: 60 });
 
-  const overdue = (await call("forecast rows", "/api/predictions?q=Overdue", { token })).body.rows[0];
-  expect((await call("an overdue bet's own page", `/predictions/${overdue.id}`, { token })).body).toContain('<span class="bad">review overdue by 10 days</span>');
-  await send(agent, `/api/predictions/${overdue.id}`, { verdict: "wrong", status: "closed" }, "PATCH");
-  const after = await get();
-  expect(cardsOf(after)).toEqual([["due next", ["Due soon bet", "Far away bet"]], ["settled", ["Overdue bet", "Scored bet"]]]); // newest settled first
-  expect(cardOf(after, "Overdue bet")).toContain('<span class="pill bad">wrong</span>');
+  const { id } = await bet("Overdue bet");
+  expect((await call("an overdue bet's own page", `/predictions/${id}`, { token })).body).toContain('<span class="bad">review overdue by 10 days</span>');
+  await send(agent, `/api/predictions/${id}`, { verdict: "wrong", status: "closed" }, "PATCH");
+  expect(await bet("Overdue bet")).toMatchObject({ verdict: "wrong", right: false, tone: "bad", over: true });
 
-  // eight more make ten: 1 right of 2, then 5 of 8, said 70% on average, then 90%
+  // eight more make ten: 1 right of 2, then 5 of 8. one called off without a verdict is over and isn't scored
   const ids: number[] = [];
   for (let i = 0; i < 8; i++) ids.push((await send(agent, "/api/predictions", { date: day(-30), decision: `Bet ${i}`, confidence: 90, review_date: day(-20 - i), status: "closed", verdict: i < 5 ? "right" : "wrong" })).body.row.id);
-  expect(await get()).toContain('<p class="score"><span><b>60%</b> came true</span><span><b>86%</b> you said, on average</span></p>');
+  ids.push((await send(agent, "/api/predictions", { decision: "Called off", confidence: 50, status: "closed" })).body.row.id);
+  expect(await bet("Called off")).toMatchObject({ over: true, right: false });
   expect((await views()).find((v: any) => v.kind === "calibration")).toMatchObject({ "came true": "6 of 10", "said 90%": "5 of 8 came true" });
   for (const id of ids) await call("remove a bet", `/api/predictions/${id}`, { method: "DELETE", token: agent });
-  writeFileSync(join(artifacts, "page-predictions.html"), after);
+
+  // a bets view checks its definition like every view
+  const bad = async (view: object) => (await send(token, "/api/_tabs/bets-bad", { label: "x", about: "x", title: "title", fields: [{ name: "title", type: "text" }, { name: "on", type: "date" }, { name: "went", type: "enum", options: ["yes", "no"] }], views: [{ kind: "bets", due: "on", verdict: "went", right: "yes", ...view }] }, "PUT")).body.error;
+  expect(await bad({ due: "title" })).toContain('"due" must name a date field');
+  expect(await bad({ right: "maybe" })).toContain('"right" value');
+  expect(await bad({ size: "on" })).toContain('unknown key "size"');
+  writeFileSync(join(artifacts, "page-predictions.html"), standalone((await call("predictions page", "/predictions", { token })).body as string));
 });
 
 test("recommendations are cards, a heading per status: on it, next, then finished and dropped; a status or kind nobody planned for shows up by itself", async () => {
@@ -1218,7 +1219,7 @@ test("every page and a row render; a row shows its lifts per exercise", async ()
   writeFileSync(join(artifacts, "page-training-row.html"), row);
 });
 
-test("people, predictions and recommendations in a browser, on a desktop and an iphone: the map's groups, its search, zoom and details, and the cards' search", async () => {
+test("people, recommendations and predictions in a browser, on a desktop and an iphone: the map's groups, its search, zoom and details, the cards' search, and the bets on their timeline", async () => {
   await inBrowser("pages.ts", artifacts);
 }, 120_000);
 

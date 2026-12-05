@@ -1,5 +1,5 @@
 // A number over time, and how it stands against your usual.
-import { add, ago, at, DAY } from "./dates.ts";
+import { add, ago, at, DAY } from "../shared/dates.ts";
 
 /** `says` is what a day reads as when hovered, if the number alone doesn't say it. */
 export type Point = { day: string; value: number; says?: string };

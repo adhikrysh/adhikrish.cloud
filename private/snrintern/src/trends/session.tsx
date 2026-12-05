@@ -1,5 +1,5 @@
 // A session, as its day's card tells it. Its own page has the rest.
-import { short, weekday } from "./dates.ts";
+import { short, weekday } from "../shared/dates.ts";
 import { say } from "./lifts.ts";
 import type { SessionsOf } from "./model.ts";
 import { PAGE } from "./page.ts";

@@ -43,7 +43,10 @@ type ViewKind =
   | { kind: "sports"; by: string; time: string; lifts?: string; numbers: SportNumber[]; names?: Record<string, string>; parts?: { tab: string; by: string }; weight?: { tab: string; field: string } } // each value of `by` under its own heading (or what `names` calls it) with its numbers; one with none shows `time`. `lifts`: every exercise in that field, under the part of the body that `parts` says: a tab with a row per exercise, and its enum. `weight`: where he weighs himself, which a lift with his own weight counts
   | { kind: "upcoming"; field: string; where?: Record<string, string>; limit?: number; lead?: string } // the next rows by a date, overdue first, each with a bar for how near it is; `lead` (a number field, like confidence) before the title
   | { kind: "list"; label: string; where: Record<string, string>; sort?: string; aside?: string } // the rows matching `where`, by `sort` or in the tab's order
-  | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // how many came true next to how sure you said you were; on the page once `min` (10) are settled
+  | { kind: "calibration"; confidence: string; verdict: string; right: string; min?: number } // for the agents: how many came true next to how sure you said you were; and once `min` (10) are settled, for each confidence level
+  // the whole page: every row a bet on a timeline, at `due`, the day it's settled. `made` is the day it was placed, `sure` how sure, `must` what has to be true, `why` and `outcome` in words, the
+  // enum `verdict` how it went (`right` is the value that came true), and `over` the rows that are finished even without one
+  | { kind: "bets"; due: string; made?: string; sure?: string; must?: string; why?: string; outcome?: string; verdict: string; right: string; over?: Record<string, string> }
   | { kind: "metrics"; label: string; metrics?: Metric[]; tab?: string } // numbers under a heading, each with how it stands against its usual and all of it as a graph; with `tab`, that tab's own metrics instead (weight, from body)
   | { kind: "form"; of: [Half, Half] } // one line on top: how far this week is from his usual, half one group of the page's numbers and half another (src/trends/form.ts)
   | { kind: "overall" } // for the agents only: health as one score out of 100, from six of garmin's numbers over 90 days, and where the missing points are (src/overall.ts)
@@ -278,6 +281,16 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (v.lead !== undefined && !isField(v.lead, ["int", "number"])) return `${where}: "lead" must name a number field, like "confidence"`;
         break;
       case "calibration": if (!isField(v.confidence, ["int", "number"]) || !isField(v.verdict, ["enum"]) || typeof v.right !== "string") return `${where}: needs a number "confidence", an enum "verdict" and the "right" value`; break;
+      case "bets": {
+        for (const k of ["due", "made"]) if ((k === "due" || v[k] !== undefined) && !isField(v[k], ["date", "datetime"])) return `${where}: "${k}" must name a date field`;
+        if (v.sure !== undefined && !isField(v.sure, ["int", "number"])) return `${where}: "sure" must name a number field, like "confidence"`;
+        for (const k of ["must", "why", "outcome"]) if (v[k] !== undefined && !isField(v[k], ["text"])) return `${where}: "${k}" must name a text field`;
+        if (!isField(v.verdict, ["enum"]) || !fields.find((f) => f.name === v.verdict)!.options!.includes(v.right)) return `${where}: needs an enum "verdict" and the "right" value of it`;
+        if (v.over !== undefined && !whereOk(v.over)) return `${where}: "over" must map fields to values, like { "status": "closed" }`;
+        const bad = Object.keys(v).find((k) => !["kind", "page", "due", "made", "sure", "must", "why", "outcome", "verdict", "right", "over"].includes(k));
+        if (bad) return `${where}: unknown key "${bad}"`;
+        break;
+      }
       case "list":
         if (typeof v.label !== "string" || !v.label.trim()) return `${where}: "label" must be a heading like "reading"`;
         if (typeof v.where !== "object" || v.where === null || Array.isArray(v.where) || !Object.keys(v.where).length
@@ -370,7 +383,7 @@ function checkViews(input: unknown, types: Map<string, FieldType>, fields: Field
         if (!["life", "week", "day"].every((l) => levels.includes(l))) return `${where}: "level" must be an enum with life, week and day`;
         break;
       }
-      default: return `views[${i}]: kind must be one of year, sports, overall, upcoming, calibration, list, metrics, form, load, limit, weeks, records, graph, cards, horizons`;
+      default: return `views[${i}]: kind must be one of year, sports, overall, upcoming, calibration, list, metrics, form, load, limit, weeks, records, graph, cards, bets, horizons`;
     }
     views.push(v as View);
   }

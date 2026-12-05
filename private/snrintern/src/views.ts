@@ -22,8 +22,6 @@ export const VIEW_CSS = `
   .view .big { font-size: var(--fs-title); color: var(--bright); letter-spacing: -0.02em; line-height: 1.2; }
   .view .sub { color: var(--muted); font-size: var(--fs-small); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .view a { color: inherit; }
-  .score { display: flex; flex-wrap: wrap; gap: 4px 24px; color: var(--muted); font-size: var(--fs-small); }
-  .score b { font-weight: 450; color: var(--bright); font-size: var(--fs-title); letter-spacing: -0.02em; }
   .countdown { list-style: none; display: grid; gap: 14px; }
   .countdown li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 6px; align-items: baseline; }
   .countdown.led li { grid-template-columns: 3.2em minmax(0, 1fr) auto; }
@@ -187,21 +185,20 @@ async function metrics(v: Extract<View, { kind: "metrics" }>, { tab: own, recent
   return data.length ? { kind: "metrics", label: v.label, data: { metrics: data }, html: "" } : null;
 }
 
-/** How many came true next to how sure you said you were, and for the agents the same for each confidence level. On the page once
- * `min` (10) are settled: a share of fewer says little. Nothing until one is. */
+/** How many came true next to how sure you said you were, and once `min` (10) are settled, the same for each confidence level: a share
+ * of fewer says little. For the agents; his page counts them itself (src/bets). Nothing until one is settled. */
 function calibration(v: Extract<View, { kind: "calibration" }>, { rows }: Ctx): ViewResult | null {
   const scored = rows.filter((row) => row[v.verdict] !== undefined && Number.isFinite(Number(row[v.confidence])));
   if (!scored.length) return null;
   const right = (rs: db.Row[]) => rs.filter((row) => row[v.verdict] === v.right).length;
-  const said = Math.round(mean(scored.map((row) => Number(row[v.confidence])))), enough = scored.length >= (v.min ?? 10);
+  const said = Math.round(mean(scored.map((row) => Number(row[v.confidence]))));
   const data: Record<string, string> = { "avg confidence": `${said}%`, "came true": `${right(scored)} of ${scored.length}` };
-  if (enough) {
+  if (scored.length >= (v.min ?? 10)) {
     const buckets = new Map<number, db.Row[]>();
     for (const row of scored) { const b = Math.round(Number(row[v.confidence]) / 10) * 10; buckets.set(b, [...(buckets.get(b) ?? []), row]); }
     for (const [b, rs] of [...buckets].sort((a, z) => a[0] - z[0])) data[`said ${b}%`] = `${right(rs)} of ${rs.length} came true`;
   }
-  const share = Math.round((right(scored) / scored.length) * 100);
-  return { ...result("calibration", "calibration", data, ""), html: enough ? `<section class="view"><p class="score"><span><b>${share}%</b> came true</span><span><b>${said}%</b> you said, on average</span></p></section>` : "" };
+  return { kind: "calibration", label: "calibration", data, html: "" };
 }
 
 // ---- sessions: load, the run limit, weeks, records (training) ----
@@ -398,6 +395,7 @@ export async function computeViews(all: Tab, database: D1Database, only: (v: Vie
       case "records": return records(v, ctx);
       case "graph": return graphView(v, ctx);
       case "cards": return cards(v, ctx);
+      case "bets": return null; // every bet as it is, which the agents read as rows (src/bets.ts)
       case "form": return null; // the page's own sum of numbers the agents already have (src/trends)
       case "horizons": return { kind: "horizons" as const, label: "daily", data: dailyData(tab, rows, isoDay(today)), html: "" };
     }

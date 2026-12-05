@@ -1348,29 +1348,26 @@
   "sort": "date",
   "views": [
    {
+    "kind": "bets",
+    "due": "review_date",
+    "made": "date",
+    "sure": "confidence",
+    "must": "expected",
+    "why": "rationale",
+    "outcome": "outcome",
+    "verdict": "verdict",
+    "right": "right",
+    "over": {
+     "status": "closed"
+    }
+   },
+   {
     "kind": "calibration",
     "confidence": "confidence",
     "verdict": "verdict",
     "right": "right",
-    "min": 10
-   },
-   {
-    "kind": "cards",
-    "field": "status",
-    "first": [
-     "open"
-    ],
-    "last": [
-     "closed"
-    ],
-    "names": {
-     "open": "due next",
-     "closed": "settled"
-    },
-    "sort": "review_date",
-    "lead": "confidence",
-    "foot": "review_date",
-    "mark": "verdict"
+    "min": 10,
+    "page": false
    },
    {
     "kind": "upcoming",
@@ -1383,7 +1380,7 @@
     "page": false
    }
   ],
-  "search": "a word in a bet, wrong, due next",
+  "search": "a word in a bet, wrong, overdue",
   "list": false,
   "fields": [
    {

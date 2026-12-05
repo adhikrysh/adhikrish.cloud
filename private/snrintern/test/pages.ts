@@ -155,8 +155,35 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   // the bar goes anywhere from anywhere
   await page.locator("nav a", { hasText: "predictions" }).click();
   await page.waitForURL(/\/predictions$/);
+  // predictions: two are settled, one of them right, at 60% and 80% sure; two are open, the first due in 5 days
+  await page.waitForSelector(".timeline .bet");
+  const bet = (what: string) => page.locator(".timeline .bet", { hasText: what }), told = async (what: string) => (await bet(what).innerText()).split("\n").filter(Boolean);
+  assert.deepEqual((await page.locator("#lead > div").allInnerTexts()).map((t) => t.split("\n").filter(Boolean)), [["1 of 2", "came true"], ["70%", "how sure you were"], ["2", "open, next in 5 days"]]);
+  assert.ok((await page.evaluate(() => document.documentElement.scrollHeight)) <= page.viewportSize()!.height, `${name}: the timeline fits the window`);
+  await shot("predictions");
+  // later is further right, and scrolling zooms in on where the pointer is
+  const line = (await page.locator(".timeline").boundingBox())!, dots = () => page.$$eval(".timeline .dot", (ds) => ds.map((d) => d.getBoundingClientRect().x).sort((a, b) => a - b));
+  const now = page.locator(".timeline .today"), before = await dots();
+  if (name === "desktop") {
+    assert.deepEqual(await told("Due soon bet"), ["80%", "Due soon bet", "in 5 days"]);
+    assert.ok((await bet("Scored bet").boundingBox())!.x < (await now.boundingBox())!.x && (await now.boundingBox())!.x < (await bet("Far away bet").boundingBox())!.x, "settled, today, far away");
+    const at = (await now.boundingBox())!.x;
+    await page.mouse.move(at, line.y + 20); await page.mouse.wheel(0, -400); await settle(page);
+    const after = await dots();
+    assert.ok(after.length < before.length || after.at(-1)! - after[0] > before.at(-1)! - before[0], "the wheel spreads them out");
+    assert.ok(Math.abs((await now.boundingBox())!.x - at) < 3, "and what's under the pointer stays there");
+    await page.mouse.dblclick(line.x + 60, line.y + line.height - 20); await page.waitForTimeout(600);
+    assert.deepEqual((await dots()).map(Math.round), before.map(Math.round), "a double click is back where it opened");
+  }
+  // the search finds a bet by anything in it, and it opens whole
   await search.fill("wrong");
-  assert.deepEqual(await cards(), ["Overdue bet"]);
+  assert.deepEqual(await page.locator(".found button span").allInnerTexts(), ["Overdue bet"]);
+  await search.fill("it happens"); await page.keyboard.press("Enter");
+  assert.match(await page.locator(".slip").innerText(), /^80%\s+Due soon bet\s[^]*in 5 days[^]*right if\s+it happens$/);
+  const card = (await page.locator(".pop").boundingBox())!, wide = page.viewportSize()!;
+  assert.ok(card.x >= 0 && card.y >= 0 && card.x + card.width <= wide.width && card.y + card.height <= wide.height, `${name}: the card is on the screen`);
+  await shot("a-bet");
+  await page.keyboard.press("Escape"); assert.equal(await page.locator(".pop").count(), 0);
   assert.deepEqual(errors, [], name);
   await browser.close();
 }

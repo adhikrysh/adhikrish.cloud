@@ -1,10 +1,4 @@
 /* health and training: a main thing at full width, then a list on the left and the graph of the one you picked on the right */
-.finder { position: relative; }
-.finder .found { position: absolute; z-index: 10; top: calc(100% + 8px); left: 0; right: 0; padding: 8px; border-radius: 12px; background: var(--raised); }
-.finder :is(button, p) { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: var(--fs-small); line-height: 1.4; text-align: left; color: var(--text); cursor: pointer; }
-.finder button.on { background: var(--line); }
-.finder small { display: block; font-size: var(--fs-tiny); color: var(--faint); }
-
 /* a graph and its name */
 .chart h2 { min-height: 36px; font-size: var(--fs-title); font-weight: 380; line-height: 1.4; letter-spacing: -.03em; color: var(--bright); }
 .chart h2 b { font-weight: inherit; }
@@ -53,20 +47,11 @@
 .notes :is(th, td) { padding: 1px 0 1px 12px; white-space: nowrap; text-align: right; }
 .notes :is(th, td):first-child { padding-left: 0; text-align: left; white-space: normal; }
 
-/* a day, opened where it was clicked */
-.pop { position: fixed; z-index: 20; width: min(380px, calc(100vw - 24px)); max-height: calc(100svh - 24px); overflow: auto; scrollbar-width: none; padding: 22px; border-radius: 16px; background: var(--raised); animation: pop 180ms cubic-bezier(.2, .8, .2, 1); }
-@keyframes pop { from { opacity: 0; transform: scale(.96); } }
-.pop h2 { font-size: var(--fs-heading); font-weight: 420; line-height: 1.3; letter-spacing: -.022em; color: var(--bright); }
-.pop dl { margin-top: 16px; } .pop dl:empty { display: none; }
-.pop dl div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 16px; padding: 5px 0; font-size: var(--fs-small); line-height: 1.6; }
-.pop dt { color: var(--muted); } .pop dd { color: var(--bright); font-variant-numeric: tabular-nums; }
-.pop .of { padding: 1px 0; } .pop .of > * { color: var(--faint); } .pop .of dt { padding-left: 16px; }
-.pop .whole { margin-top: 16px; font-size: var(--fs-small); }
+/* a session, in a card */
 .session + .session { margin-top: 32px; } .session section { margin-top: 16px; }
 .session .about, .session .key { font-size: var(--fs-tiny); color: var(--muted); } .session .said { margin-top: 16px; font-size: var(--fs-small); line-height: 1.6; white-space: pre-wrap; }
 .zones { display: flex; gap: 2px; height: 8px; margin-top: 8px; } .zones i { min-width: 2px; border-radius: 2px; background: var(--bright); }
 .session .key { display: flex; justify-content: space-between; margin-top: 8px; } .session .key b { margin-left: 4px; font-weight: 400; color: var(--text); }
-@media (prefers-reduced-motion: reduce) { .pop { animation: none; } }
 
 /* a phone: the graph on top, and it stays there while the list goes by */
 @media (max-width: 1000px) {

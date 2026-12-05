@@ -51,6 +51,7 @@ function inspect(): string[] {
   for (const el of document.querySelectorAll<HTMLElement>("[data-graph]")) if (!painted(el)) found.push("the graph drew nothing");
   if (document.querySelector("#trends") && !document.querySelector("#trends .graph, #trends .empty")) found.push("the numbers drew nothing");
   for (const el of document.querySelectorAll<HTMLElement>("#trends .graph")) if (!painted(el)) found.push(`a graph drew nothing: ${name(el.closest("section") ?? el)}`);
+  if (document.querySelector("#bets") && !document.querySelector("#bets .timeline .axis, #bets .empty")) found.push("the timeline drew nothing");
   return found;
 }
 

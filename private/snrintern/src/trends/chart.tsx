@@ -1,7 +1,7 @@
 // A graph with its name and how it stands against your usual. Hovering turns that into the day under the pointer.
 import { useState } from "react";
 import { Change } from "./change.tsx";
-import { short, weekday } from "./dates.ts";
+import { short, weekday } from "../shared/dates.ts";
 import { Graph, type View } from "./graph.tsx";
 import { Mark } from "./notes.tsx";
 import { standing, type Point, type Series } from "./series.ts";

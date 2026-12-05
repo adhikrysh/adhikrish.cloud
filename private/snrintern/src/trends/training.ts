@@ -2,7 +2,7 @@
 // they are what the sessions and the tab's definition say.
 import { parseLifts, type Lift } from "../lifts.ts";
 import { amount } from "../units.ts";
-import { ago, short } from "./dates.ts";
+import { ago, short } from "../shared/dates.ts";
 import { gym } from "./lifts.ts";
 import type { Fact, SessionsOf, SportNumberOf } from "./model.ts";
 import { PAGE } from "./page.ts";

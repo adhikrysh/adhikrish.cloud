@@ -3,7 +3,7 @@
 // It says which days are in view, which is under the pointer, and which was clicked.
 import { useEffect, useRef } from "react";
 import { ColorType, createChart, LineSeries, type Coordinate, type IChartApi, type ISeriesApi, type MouseEventParams, type Time } from "lightweight-charts";
-import { add, at, DAY } from "./dates.ts";
+import { add, at, DAY } from "../shared/dates.ts";
 import { everyDay, within, type Point } from "./series.ts";
 
 export type View = { from: string; to: string };

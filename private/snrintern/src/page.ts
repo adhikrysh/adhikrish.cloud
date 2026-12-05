@@ -4,6 +4,8 @@
 // Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { TRAINING } from "./activities.ts";
+import { bets, BETS_CSS, betsOf } from "./bets.ts";
+import { BROWSER_CSS, FILLS_CSS } from "./browser.ts";
 import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
 import * as db from "./db.ts";
 import type { Meeting } from "./day/model.ts";
@@ -41,7 +43,7 @@ function page(site: Site, { title, body, css = "", at, back, schema, search, wid
 
 const CSS = `
   /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
-  :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --edge: clamp(20px, 3.4vw, 56px); }
+  :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
   body { padding: 0 var(--edge) 64px; }
   .reading { max-width: none; }
   /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
@@ -311,6 +313,11 @@ export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, r
 const PAGE = 50;
 
 export async function tabPage(site: Site, database: D1Database, tab: Tab, q: string, at: number, birthday?: string): Promise<string> {
+  const bet = betsOf(tab);
+  if (bet) { // every bet is on its timeline, and the page is that
+    const [rows, today] = await Promise.all([db.list(database, tab), todayHere(database)]);
+    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: BROWSER_CSS + FILLS_CSS + BETS_CSS, body: bets(tab, bet, rows, today), search: '<div id="lead"></div><div id="finder" class="finder"></div>' });
+  }
   const groupBy = tab.group ? field(tab, tab.group) : undefined;
   const byDay = groupBy && (groupBy.type === "date" || groupBy.type === "datetime") ? groupBy : undefined;
   const drawn = !!tab.views?.some(isTrend) && ((!q && at === 1) || tab.list === false); // graphs, from src/trends
@@ -359,7 +366,7 @@ export async function tabPage(site: Site, database: D1Database, tab: Tab, q: str
   const graphs = drawn ? await trends(database, tab, site.tabs, today) : "";
   if (drawn && tab.list === false) { // the graphs list every day, so their own search finds them
     const life = tab.live === "weeks_left" && isBirthday(birthday) ? weeksLived(birthday, today) : null;
-    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: VIEW_CSS + TRENDS_CSS, body: `${graphs}\n${views}`,
+    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: VIEW_CSS + BROWSER_CSS + TRENDS_CSS, body: `${graphs}\n${views}`,
       search: `${life ? `<p class="life"><b>${grouped(life.lived)}</b> / ${grouped(life.of)} weeks</p>` : ""}<div id="finder" class="finder"></div>` });
   }
   const body = `${graphs}${tab.list === false ? views.replace('class="views"', 'class="views found"') : views}
@@ -369,7 +376,7 @@ ${pager(tab, q, at, Math.ceil(total / PAGE))}
       </div>
       ${LIVE_SEARCH}`;
   const has = (...kinds: string[]) => tab.views?.some((v) => kinds.includes(v.kind));
-  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards") || drawn, body, css: VIEW_CSS + (drawn ? TRENDS_CSS : "") });
+  return page(site, { title: tab.label, at: tab.slug, schema: tab, search, wide: has("cards") || drawn, body, css: VIEW_CSS + (drawn ? BROWSER_CSS + TRENDS_CSS : "") });
 }
 
 /** The pages under a paged list, newest first: every page when there are few, else 1 2 3, the pages beside the one you're on and

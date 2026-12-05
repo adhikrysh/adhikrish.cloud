@@ -1,7 +1,7 @@
 // Every number of the page as a line to draw, with what else there is to know about it: garmin's word, how far from its goal, its best
 // week, and when he sleeps.
 import { amount, hhmm } from "../units.ts";
-import { add, at, when, short, TODAY } from "./dates.ts";
+import { add, at, when, short, TODAY } from "../shared/dates.ts";
 import { form, type Form } from "./form.ts";
 import type { NumberOf, Table } from "./model.ts";
 import { PAGE } from "./page.ts";

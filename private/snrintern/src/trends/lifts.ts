@@ -1,7 +1,7 @@
 // What was lifted: how it reads, and each lift as a line to draw, listed by the part of the body it's for.
 import type { Lift, LiftSet } from "../lifts.ts";
 import type { Series } from "./series.ts";
-import { short } from "./dates.ts";
+import { short } from "../shared/dates.ts";
 import type { SessionsOf } from "./model.ts";
 import type { Group } from "./trends.tsx";
 

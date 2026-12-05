@@ -5,7 +5,7 @@ import { Change } from "./change.tsx";
 import { Chart } from "./chart.tsx";
 import type { View } from "./graph.tsx";
 import { Mark } from "./notes.tsx";
-import type { Thing } from "./search.tsx";
+import type { Thing } from "../shared/search.tsx";
 import { average, standing, type Series } from "./series.ts";
 
 /** `together`: its pill also says how its rows did on average. */

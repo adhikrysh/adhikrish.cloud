@@ -1,6 +1,6 @@
 // How often: a pill for each day, lit if he trained. As many days as fit, up to a year. A sport's button leaves only that sport.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { add, at, DAY, MONTHS, short, TODAY, weekday } from "./dates.ts";
+import { add, at, DAY, MONTHS, short, TODAY, weekday } from "../shared/dates.ts";
 import type { SessionsOf } from "./model.ts";
 import { lengthOf, type Session } from "./training.ts";
 
