@@ -1,5 +1,5 @@
 // Every page of the running worker, opened in real browsers the way a person opens them: an iphone (webkit, safari's
-// engine, touch, 3x screen, 390px) and a desktop (chromium, 1280px). Runs in node (test/crawl.ts), not bun. It starts at / and follows every link, so a new page is
+// engine, touch, 3x screen, 390px), the smallest iphone (320px) and a desktop (chromium, 1280px). Runs in node (test/crawl.ts), not bun. It starts at / and follows every link, so a new page is
 // checked without anyone listing it. On each page it checks what can break on one screen and not the other:
 //   - the page answers 200, loads every script and image it asks for, and throws nothing
 //   - nothing scrolls sideways, sits past the edge, or spills out of its box (a word wider than its column)
@@ -12,6 +12,7 @@ import { chromium, devices, webkit, type Browser, type Page } from "playwright";
 
 const SCREENS = [
   { name: "phone", engine: webkit, context: devices["iPhone 13"] },
+  { name: "small-phone", engine: webkit, context: devices["iPhone SE"] }, // 320px, the narrowest there is
   { name: "desktop", engine: chromium, context: { viewport: { width: 1280, height: 900 } } },
 ];
 
@@ -51,6 +52,7 @@ function inspect(): string[] {
   if (document.querySelector("#people") && !document.querySelector("#people .content button, #people .empty")) found.push("the map drew nothing");
   if (document.querySelector("#trends") && !document.querySelector("#trends .graph, #trends .empty")) found.push("the numbers drew nothing");
   for (const el of document.querySelectorAll<HTMLElement>("#trends .graph")) if (!painted(el)) found.push(`a graph drew nothing: ${name(el.closest("section") ?? el)}`);
+  for (const el of document.querySelectorAll("#bets .bet")) { const b = el.getBoundingClientRect(), t = el.closest(".timeline")!.getBoundingClientRect(); if (b.top < t.top || b.bottom > t.bottom) found.push(`cut off by the timeline: ${name(el)}`); }
   if (document.querySelector("#bets") && !document.querySelector("#bets .timeline .axis, #bets .empty")) found.push("the timeline drew nothing");
   return found;
 }
@@ -92,6 +94,7 @@ export async function checkSite(origin: string, headers: Record<string, string>,
           const graph = page.locator("#trends .graph").first();
           if (await graph.count()) {
             stage.now = "opening a day";
+            await graph.scrollIntoViewIfNeeded();
             const box = (await graph.boundingBox())!;
             await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
             await page.waitForSelector(".pop", { timeout: 3_000 }).catch(() => found.push("pressing a graph opened no day"));

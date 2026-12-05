@@ -8,6 +8,7 @@ import { clockOf, dateOf, dayMonth, monday, MONTH, monthOf, reach, shift, weekda
 import { clock, lanes, lengthOf, startOf, type Part, type Span } from "./time.ts";
 
 export const PX = 1; // a minute is a pixel
+const HOURS = 42; // how wide the hours are, which stay at the left
 const TWO = 45; // from this long there is room for the times under the title
 const size = (minutes: number) => (minutes < 28 ? " tiny" : "");
 const drawn = (t: Task | Part) => "meeting" in t || statusOf(t) !== "dropped";
@@ -49,7 +50,7 @@ function Hours({ date, from, stretch }: { date: string; from: number; stretch: S
 export type Stretch = { id: number; length: number } | null;
 export function Grid({ days, stretch }: { days: string[]; stretch: Stretch }) {
   const { tasks, meetings } = useUi(), from = firstMinute([...tasks, ...meetings], days), hours = Array.from({ length: (1440 - from) / 60 }, (_, i) => from + i * 60);
-  return <div className="calbody" data-from={from} style={{ height: (1440 - from) * PX, gridTemplateColumns: `42px repeat(${days.length}, minmax(0, 1fr))`, "--hour": `${60 * PX}px` } as React.CSSProperties}>
+  return <div className="calbody" data-from={from} style={{ height: (1440 - from) * PX, gridTemplateColumns: `${HOURS}px repeat(${days.length}, minmax(0, 1fr))`, "--hour": `${60 * PX}px` } as React.CSSProperties}>
     <div className="hours">{hours.map((h) => <span key={h} style={{ top: (h - from) * PX }}>{clock(h)}</span>)}</div>
     {days.map((d) => <Hours key={d} date={d} from={from} stretch={stretch} />)}
   </div>;
@@ -68,7 +69,7 @@ export function Calendar({ stretch }: { stretch: Stretch }) {
     box.current!.scrollTop = ((date === today ? d.getHours() * 60 + d.getMinutes() : 540) - 60 - first) * PX;
   }, []);
   return <div className="cal2">
-    <header style={{ gridTemplateColumns: `42px repeat(${count}, minmax(0, 1fr))` }}>
+    <header style={{ gridTemplateColumns: `${HOURS}px repeat(${count}, minmax(0, 1fr))` }}>
       <span />{days.map((d) => <a key={d} className={`pill${d === date ? "" : " off"}`} href={day(d)}>{weekday(d)} {Number(d.slice(8))}</a>)}
       <nav><button type="button" className="plus" aria-label="a day earlier" onClick={() => go(-1)}>‹</button><button type="button" className="plus" aria-label="a day later" onClick={() => go(1)}>›</button></nav>
       <span />{days.map((d) => <Cell key={d} date={d} untimed board={d === date} />)}
@@ -98,7 +99,7 @@ export function Full({ model, stretch }: { model: DayModel; stretch: Stretch }) 
   useEffect(() => {
     document.body.classList.add("isfull");
     const b = body.current!, now = b.querySelector<HTMLElement>(".now"), hour = new Date().getHours();
-    if (now) b.scrollLeft = now.offsetLeft - 60; // a phone shows part of the week: start on today
+    if (now) b.scrollLeft += now.getBoundingClientRect().left - b.getBoundingClientRect().left - (week ? HOURS : 0); // a phone shows part of the week: start on today
     if (week) b.scrollTop = Math.max(0, (now ? hour - 2 : 8) * 60 - 360) * PX;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".pop")) location.href = day(from); };
     addEventListener("keydown", key);

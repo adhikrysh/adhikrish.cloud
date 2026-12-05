@@ -321,6 +321,13 @@ async function open(browser: import("playwright").Browser, context: object) {
 {
   const browser = await webkit.launch(), id = await plan({ title: "stretch the hips", start: today, block: "evening" }), { page, errors } = await open(browser, devices["iPhone 13"]);
   await page.screenshot({ path: join(out, "phone-day.png"), fullPage: true });
+  // it opens on now, beside the board, and stays there however far down the board you are
+  const hours = page.locator(".hoursbox"), seen = async () => { const b = (await hours.boundingBox())!; return b.y >= 0 && b.y < page.viewportSize()!.height / 2; };
+  const now = await page.evaluate(() => { const l = document.querySelector(".nowline")?.getBoundingClientRect(), b = document.querySelector(".hoursbox")!.getBoundingClientRect(); return l ? l.top >= b.top && l.top < b.bottom : true; });
+  assert.ok(now, "now isn't in the hours it opens on");
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(200);
+  assert.ok(await seen(), "the day scrolled away from the board"); await page.screenshot({ path: join(out, "phone-bottom.png") });
+  await page.evaluate(() => scrollTo(0, 0)); await hours.evaluate((b) => { b.scrollTop = 0; });
   // playwright has no finger drag, so the same touch events a finger makes are sent: press, hold, move, let go
   const touch = (type: string, at: { x: number; y: number }) => page.evaluate(([kind, x, y]) => {
     const w = window as any, target: Element = kind === "touchstart" ? (w.finger = document.elementFromPoint(Number(x), Number(y))!) : w.finger;
@@ -357,7 +364,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.locator(".pop").getByRole("button", { name: "done", exact: true }).tap();
   await stored("tapped done", () => row(id), { status: "done" });
   await page.screenshot({ path: join(out, "phone-sheet.png") });
-  await page.locator(".life").tap({ position: { x: 5, y: 5 } }); // text, never a link: a fixed spot lands on one when the fonts differ
+  await page.locator(".away").tap({ position: { x: 5, y: 5 } }); // anywhere beside the card
   await page.locator(".pop").waitFor({ state: "detached" });
   await page.getByRole("link", { name: "calendar", exact: true }).tap();
   await page.locator(".full1").waitFor(); await page.waitForTimeout(200);
@@ -381,7 +388,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.goto(`${origin}/daily/visions`);
   await page.locator(".vbar").first().tap(); await page.locator(".pop").waitFor();
   await page.screenshot({ path: join(out, "phone-vision.png") });
-  await page.locator(".life").tap({ position: { x: 5, y: 5 } });
+  await page.locator(".away").tap({ position: { x: 5, y: 5 } });
   await page.screenshot({ path: join(out, "phone-visions.png"), fullPage: true });
   assert.deepEqual(errors, []);
   await browser.close();

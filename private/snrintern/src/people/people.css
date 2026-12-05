@@ -31,7 +31,8 @@
 /* a phone: the search and whoever is open stay on top, and the groups go by under them. a line shows once someone is picked */
 @media (max-width: 1000px) {
   .reading { height: auto; } #people { display: flex; flex-direction: column-reverse; height: auto; gap: 12px; }
-  .side { position: sticky; top: 0; z-index: 1; max-height: 50svh; padding: 8px 0; background: var(--bg); }
+  .side { position: sticky; top: 0; z-index: 1; max-height: 50svh; margin-top: -8px; padding: 8px 0; background: var(--bg); }
+  .side:has(.open) { box-shadow: 0 8px 12px var(--bg); } .side:has(.open)::after { content: ""; position: sticky; bottom: -8px; display: block; height: 32px; margin-top: -32px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; } /* neither side's words are cut in half where they meet */
   #people .map { cursor: auto; } .shelf { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 36px; } #people .shelf section { flex: none !important; } .shelf.above { align-items: stretch; }
   .content path:not(.lit) { opacity: 0; } .shared { flex: none; gap: 20px; padding: 36px 12px; min-height: 0; }
 }

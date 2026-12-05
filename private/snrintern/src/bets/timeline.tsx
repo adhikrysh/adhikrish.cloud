@@ -73,7 +73,16 @@ function useView(box: React.RefObject<HTMLDivElement | null>, bets: Dated[]) {
     const first = () => opening(bets, el.clientWidth, levelsIn(el.clientHeight));
     go.current = (view) => line.transition().duration(320).call(behavior.transform, transform(view));
 
-    line.call(behavior);
+    line.call(behavior).style("touch-action", "pan-y"); // the zoom would keep every touch for itself
+    // one finger going up or down is moving the page, not the timeline
+    let start: Touch | null = null, page = false;
+    const touch = (e: TouchEvent) => {
+      const [one, two] = e.touches;
+      if (e.type === "touchstart") { start = two ? null : one; page = false; return; }
+      if (start && !two) { page = Math.abs(one.clientY - start.clientY) > Math.abs(one.clientX - start.clientX); start = null; }
+      if (page) e.stopPropagation();
+    };
+    for (const type of ["touchstart", "touchmove"] as const) el.addEventListener(type, touch, { capture: true, passive: true });
     const wheel = line.on("wheel.zoom")!;
     line.on("wheel.zoom", function (this: HTMLDivElement, e: WheelEvent, d: unknown) {
       if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return wheel.call(this, e, d);
@@ -88,7 +97,7 @@ function useView(box: React.RefObject<HTMLDivElement | null>, bets: Dated[]) {
       line.call(behavior.transform, transform(first()));
     });
     observer.observe(el);
-    return () => { observer.disconnect(); line.interrupt().on(".zoom", null); };
+    return () => { observer.disconnect(); line.interrupt().on(".zoom", null); for (const type of ["touchstart", "touchmove"] as const) el.removeEventListener(type, touch, { capture: true }); };
   }, [bets, all]);
 
   return { ...state, go: (view: View) => go.current(view) };

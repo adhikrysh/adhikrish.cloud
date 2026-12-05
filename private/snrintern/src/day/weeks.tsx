@@ -45,7 +45,7 @@ export function Weeks() {
   const { store } = useUi(), { weeks } = store.state.model, [lit, light] = useState<number | null>(null), box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const b = box.current!, today = b.querySelector<HTMLElement>(".wd .now"), goal = location.hash.slice(1), week = b.querySelector(".wk4.now");
-    if (today) b.scrollLeft = today.offsetLeft + today.offsetWidth / 2 - b.clientWidth / 2; // a phone shows part of a week: start on today
+    if (today) b.scrollLeft = today.offsetLeft - today.offsetWidth; // a phone shows four days of a week: start on yesterday
     const line = goal ? [...b.querySelectorAll(`[data-goal="${CSS.escape(goal)}"]`)].at(-1) : undefined;
     if (line) line.scrollIntoView({ block: "center" });
     else if (week && week.getBoundingClientRect().top > innerHeight * 0.7) week.scrollIntoView(); // full weeks above pushed this one out of sight

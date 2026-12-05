@@ -13,6 +13,7 @@ export const Sports = ({ of, kinds, picked, pick }: SportsProps) => (
 
 type Props = { of: SessionsOf; sessions: Session[]; open: (day: string, where: DOMRect) => void };
 const PILL = 3.6; // px a day needs
+const MONTH = 28; // px a month's name needs
 
 export function Days({ of, sessions, open }: Props) {
   const line = useRef<HTMLDivElement>(null);
@@ -52,7 +53,7 @@ export function Days({ of, sessions, open }: Props) {
       <div className="under">
         {hot
           ? <span className="now" style={place(hot) > 0.5 ? { right: `${(1 - place(hot)) * 100}%` } : { left: `${place(hot) * 100}%` }}>{weekday(hot)} {short(hot)}, {did(hot)}</span>
-          : days.map((d) => d.endsWith("-01") && place(d) < 0.97 && <span key={d} style={{ left: `${place(d) * 100}%` }}>{MONTHS[+d.slice(5, 7) - 1]}</span>)}
+          : days.map((d) => d.endsWith("-01") && <span key={d} style={(1 - place(d)) * width < MONTH ? { right: 0 } : { left: `${place(d) * 100}%` }}>{MONTHS[+d.slice(5, 7) - 1]}</span>)}
       </div>
     </div>
   );

@@ -33,10 +33,10 @@ const valueOf = (n: Fact & { over?: string }, s: Session) => {
 };
 const numbersFor = (of: SessionsOf, kind: string) => of.numbers.filter((n) => !n.only || n.only.includes(kind));
 
-/** The sports, the one done most in the last year first. */
-export function kindsOf(sessions: Session[]): string[] {
+/** The sports, the one done most in the last year first. A watch started by accident and stopped at once (no minutes) is not a sport. */
+export function kindsOf(of: SessionsOf, sessions: Session[]): string[] {
   const year = (kind: string) => sessions.filter((s) => s.kind === kind && ago(s.day) < 365).length;
-  return [...new Set(sessions.map((s) => s.kind).filter(Boolean))].sort((a, b) => year(b) - year(a));
+  return [...new Set(sessions.filter((s) => s.value(of.time.field) !== 0).map((s) => s.kind).filter(Boolean))].sort((a, b) => year(b) - year(a));
 }
 
 /** Every lift by the part of the body it's for, then every sport with its numbers. One with nothing to measure shows how long it took. */
@@ -50,7 +50,7 @@ export function groupsOf(of: SessionsOf, sessions: Session[]): Group[] {
     const points = [...days].map(([day, value]) => ({ day, value })), best = points.length > 1 && n.better ? points.reduce((a, p) => (p.value !== a.value && better(p.value, a.value) === p.value ? p : a)) : null;
     return { name: n.name, id: `${of.names[kind] ?? kind} ${n.name}`, months: 1, better: n.better, show, points, facts: points.length ? [`${short(points.at(-1)!.day)} ${show(points.at(-1)!.value)}`, ...(best ? [`best ${show(best.value)}, ${short(best.day)}`] : [])] : [] };
   };
-  const sports = kindsOf(sessions).map((kind) => {
+  const sports = kindsOf(of, sessions).map((kind) => {
     const lifted = sessions.some((s) => s.kind === kind && s.lifts.length), numbers = numbersFor(of, kind).map((n) => series(kind, n)).filter((s) => s.points.length);
     return { name: of.names[kind] ?? kind, series: numbers.length || lifted ? numbers : [series(kind, { ...of.time, better: "higher" })].filter((s) => s.points.length) };
   });

@@ -1,4 +1,5 @@
-// A small card beside whatever was clicked. Escape or a click anywhere else closes it.
+// A small card beside whatever was clicked. Escape or a click anywhere else closes it. A finger's tap elsewhere only closes it: it lands on
+// a sheet of nothing over the page, since a link it happened to be on would be followed too.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 const GAP = 10, EDGE = 12;
@@ -27,7 +28,7 @@ export function Pop({ at, close, children }: { at: DOMRect; close: () => void; c
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") latest.current(); };
-    const press = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) latest.current(); };
+    const press = (e: PointerEvent) => { if (e.pointerType !== "touch" && !box.current?.contains(e.target as Node)) latest.current(); };
     addEventListener("keydown", key);
     addEventListener("pointerdown", press, true);
     return () => {
@@ -37,5 +38,5 @@ export function Pop({ at, close, children }: { at: DOMRect; close: () => void; c
     };
   }, []);
 
-  return <div className="pop" role="dialog" ref={box} style={place}>{children}</div>;
+  return <><div className="away" onClick={() => latest.current()} /><div className="pop" role="dialog" ref={box} style={place}>{children}</div></>;
 }

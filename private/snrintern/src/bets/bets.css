@@ -6,7 +6,7 @@
 #bets button { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: inherit; cursor: pointer; }
 .undated { display: grid; gap: 8px; margin-bottom: 24px; font-size: var(--fs-small); } .undated b { font-weight: 450; color: var(--bright); } .undated button { text-align: left; } .undated small { color: var(--faint); }
 
-.timeline { flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 20px; background: var(--surface); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.timeline { flex: 1 0 auto; min-height: 400px; position: relative; overflow: hidden; border-radius: 20px; background: var(--surface); cursor: grab; user-select: none; -webkit-user-select: none; }
 .timeline:active { cursor: grabbing; }
 .axis { position: absolute; left: 0; right: 0; height: 1px; background: var(--ghost); }
 .stem { position: absolute; width: 1px; background: var(--line); }
@@ -38,4 +38,5 @@
 .slip li { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 12px; color: var(--bright); }
 .slip li::before { content: ""; width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--muted); } .slip li.good::before { background: var(--good); box-shadow: none; }
 
-@media (max-width: 720px) { #lead { flex: 1 0 100%; justify-content: space-between; gap: 12px 20px; } #lead b { font-size: var(--fs-title); } #lead div > span { margin-top: 2px; } }
+/* a phone: a bet above the line and one below need 400px between them, so the page scrolls when the window is shorter */
+@media (max-width: 720px) { .reading { height: auto; min-height: 100svh; } .wide { display: flex; flex-direction: column; } #bets { flex: 1; } #lead { flex: 1 0 100%; display: grid; grid-auto-flow: column; justify-content: space-between; gap: 12px; } #lead b { font-size: var(--fs-title); } #lead div > span { margin-top: 2px; font-size: var(--fs-tiny); } }

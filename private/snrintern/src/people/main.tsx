@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { around, byId, graph, search } from "./network.ts";
-import { PeopleMap, type Go } from "./map.tsx";
+import { PeopleMap, STACKED, type Go } from "./map.tsx";
 import { Side } from "./side.tsx";
 
 const SEEN = "people seen"; // kept until the browser tab closes
@@ -12,6 +12,7 @@ function People() {
   const [seen, setSeen] = useState<string[]>(() => [...new Set([named, ...(JSON.parse(sessionStorage.getItem(SEEN) ?? "[]") as string[])])].filter((id) => byId.has(id)));
   const [open, setOpen] = useState(named), [typed, setTyped] = useState(named ? "" : asked), [over, setOver] = useState("");
   const go = useRef<Go>(() => {});
+  useEffect(() => { if (open && matchMedia(STACKED).matches) uncover(open); }, [open]);
   useEffect(() => sessionStorage.setItem(SEEN, JSON.stringify(seen)), [seen]);
 
   const type = (text: string) => { setTyped(text); history.replaceState(null, "", text.trim() ? `?q=${encodeURIComponent(text.trim())}` : location.pathname); };
@@ -26,6 +27,15 @@ function People() {
     <PeopleMap lit={lit} open={open} pick={pick} over={setOver} go={go} />
     <Side typed={typed} found={found} seen={seen} open={open} type={type} pick={find} remove={remove} />
   </>;
+}
+
+/** On a phone what's open stands over the map: its own top comes into sight, and the one on the map out from under it. */
+function uncover(id: string) {
+  const side = document.querySelector<HTMLElement>(".side")!, row = side.querySelector<HTMLElement>("article.open"), who = document.querySelector(`.content [data-id="${CSS.escape(id)}"]`);
+  if (row) side.scrollTop = row.offsetTop - side.querySelector<HTMLElement>(".search")!.offsetHeight - 16;
+  if (!who) return;
+  const at = who.getBoundingClientRect(), top = side.getBoundingClientRect().bottom + 24;
+  if (at.top < top || at.bottom > innerHeight) scrollBy({ top: at.top - top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 createRoot(document.getElementById("people")!).render(<People />);

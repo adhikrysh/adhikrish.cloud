@@ -111,6 +111,9 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   assert.match(await page.locator(".shown .chart h2").innerText(), /^pull up\s*12 reps up 20% usually 10 reps$/);
   assert.match((await page.locator(".facts span").allInnerTexts()).join("; "), /25 added × 6, bodyweight × 11; best 25 added × 6, /);
 
+  // a button for each sport, and none for a watch started by accident
+  assert.deepEqual(await page.locator(".sports button").allInnerTexts(), ["all", "gym", "running", "yoga"]);
+
   // the days: a pill for each, lit when he trained, and pressing one says what he did
   const days = page.locator(".pills .did"), lit = await days.count();
   assert.equal(lit, name === "phone" ? lit : 8); // 9 sessions, two in one day; a phone has room for fewer days
@@ -121,6 +124,12 @@ for (const [name, engine, context] of [["desktop", chromium, { viewport: { width
   const said = await page.locator(".pop").innerText();
   for (const words of ["everything", "40 × 12, 60 × 6", "25 added × 6, bodyweight × 11", "minutes by heart rate zone", "felt strong", "the whole session"]) assert.ok(said.includes(words), `${name}: the card says ${words}: ${said}`);
   await shot("session");
+  if (name === "phone") { // a tap away from a card only closes it, even on a link
+    const tab = (await page.locator("nav a", { hasText: "people" }).boundingBox())!, card = (await page.locator(".pop").boundingBox())!, from = page.url(), there = { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 };
+    assert.ok(card.height <= page.viewportSize()!.height * 0.85 && there.y < card.y, `the card leaves page to tap: ${JSON.stringify(card)}`);
+    await page.touchscreen.tap(there.x, there.y); await page.waitForTimeout(700);
+    assert.equal(page.url(), from, "the tap that closed the card followed the link under it"); assert.equal(await page.locator(".pop").count(), 0);
+  }
   await page.keyboard.press("Escape");
 
   // a sport's button leaves only that sport's days and numbers

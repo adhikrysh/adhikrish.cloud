@@ -19,6 +19,7 @@ type Props = {
   click: (point: Point, where: DOMRect) => void;
 };
 const OPENS = 3; // months
+const LONG = 30; // days. with more than this a day is narrower than its dot, so the line ends a day early to leave the last one whole
 const CROWDED = 60; // more dots than this are a smear
 const PAUSE = 200; // ms without a scroll, after which the next one is a new one
 
@@ -75,7 +76,8 @@ export function Graph({ points, broken, show, see, follow, hover, click }: Props
     // a point's colour is the colour of the line that leaves it
     const values = new Map(points.map((p, i) => [p.day, { value: p.value, ...(broken && points[i + 1] && at(points[i + 1].day) - at(p.day) >= 7 * DAY && { color: "transparent" }) }]));
     line.current!.applyOptions({ priceFormat: { type: "custom", formatter: show, minMove: 0.01 } });
-    line.current!.setData(points.length ? everyDay(points).map((day) => (values.has(day) ? { time: day, ...values.get(day)! } : { time: day })) : []);
+    const days = points.length ? everyDay(points) : [];
+    line.current!.setData((days.length > LONG ? [...days, add(days.at(-1)!, 1)] : days).map((day) => (values.has(day) ? { time: day, ...values.get(day)! } : { time: day })));
   }, [points, show, broken]);
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export function Graph({ points, broken, show, see, follow, hover, click }: Props
     const recent = within(points, OPENS);
     if (follow) chart.current!.timeScale().setVisibleRange(follow);
     else if (recent.length < 2 || recent.length === points.length) chart.current!.timeScale().fitContent(); // something not done lately is shown whole
-    else chart.current!.timeScale().setVisibleRange({ from: recent[0].day, to: points.at(-1)!.day });
+    else chart.current!.timeScale().setVisibleRange({ from: recent[0].day, to: add(points.at(-1)!.day, 1) });
   }, [points, follow]);
 
   // a scroll that began outside the graph is still moving the page, even as the graph passes under the pointer

@@ -56,7 +56,7 @@ const CSS = `
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
   .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
-  .life { flex: 0 1 auto !important; margin-right: auto; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
+  .life { flex: 0 0 auto !important; margin-right: auto; padding-right: 20px; white-space: nowrap; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
   .column { max-width: 640px; margin-inline: auto; }
   .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
   .search { position: relative; }
@@ -130,8 +130,9 @@ const CSS = `
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
   /* a phone gets the same page with its sides under each other, and the search across it */
-  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } .life { line-height: 1.3; } }
-  @media (pointer: coarse) { .search input { font-size: var(--fs-body); } } /* an iphone zooms the whole page into any field smaller than 16px */
+  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } .life { padding: 0; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } nav[aria-label="site"] a.back { flex-basis: 100%; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
+  /* an iphone zooms the whole page into any field smaller than 16px, and it has no key to press */
+  @media (pointer: coarse) { .search input { font-size: var(--fs-body); } .search kbd { display: none; } }
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
 

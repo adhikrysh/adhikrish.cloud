@@ -10,7 +10,7 @@ import { groups, lines, shared, under } from "./network.ts";
 export type Go = (id: string) => void;
 type Props = { lit: Set<string> | null; open: string; pick: (id: string) => void; over: (id: string) => void; go: RefObject<Go> };
 const READABLE = 0.8; // it opens no smaller than this, so every name reads; a map taller than that is dragged, or zoomed out of
-const STACKED = "(max-width: 1000px)"; // a phone: the groups under each other, and the page scrolls
+export const STACKED = "(max-width: 1000px)"; // a phone: the groups under each other, and the page scrolls
 
 export function PeopleMap({ lit, open, pick, over, go }: Props) {
   const box = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);

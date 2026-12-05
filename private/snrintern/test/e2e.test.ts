@@ -736,7 +736,7 @@ test("garmin fills health: full backfill under the request cap, merged days, int
   await send(agent, "/api/scale", { date: iso(90), weight: 150 });
   const did: [number, string, Record<string, unknown>][] = [[60, "gym", { lifts: "squat: 200x5; lunge: 40x8" }], [20, "gym", { lifts: "press: 50x8; fly: 20x10" }], [13, "gym", { lifts: "press: 55x6, 55x8" }], [10, "gym", { lifts: "pull up: bwx10, bwx8" }],
     [3, "gym", { name: "everything", lifts: "press: 40x12, 60x6; pull up: +25x6, bwx11; fly: 18x10; squat: 210x5; sled: 90x10", easy_min: 30, hard_min: 10, said: "felt strong" }],
-    [8, "run", { distance_km: 5, moving_min: 30 }], [8, "run", { distance_km: 2, moving_min: 14 }], [2, "run", { distance_km: 4, moving_min: 20 }], [5, "yoga", { name: "stretching", moving_min: 50 }]];
+    [8, "run", { distance_km: 5, moving_min: 30 }], [8, "run", { distance_km: 2, moving_min: 14 }], [2, "run", { distance_km: 4, moving_min: 20 }], [5, "yoga", { name: "stretching", moving_min: 50 }], [900, "stroll", { moving_min: 0 }]]; // the last: a watch started by accident
   for (const [n, kind, row] of did) expect((await send(agent, "/api/drills", { at: `${iso(n)}T08:00`, kind, ...row })).status).toBe(201);
   await inBrowser("trends.ts", artifacts, iso(0));
 }, 240_000);

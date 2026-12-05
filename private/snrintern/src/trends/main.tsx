@@ -24,7 +24,7 @@ const idOf = (s: Series) => s.id ?? s.name, inAddress = () => decodeURIComponent
 
 function Page() {
   const { form, groups: numbers } = useMemo(everything, []);
-  const sessions = useMemo(() => (of ? sessionsOf(of) : []), []), kinds = useMemo(() => kindsOf(sessions), []);
+  const sessions = useMemo(() => (of ? sessionsOf(of) : []), []), kinds = useMemo(() => (of ? kindsOf(of, sessions) : []), []);
   const [sport, setSport] = useState("");
   const shown = useMemo(() => (sport ? sessions.filter((s) => s.kind === sport) : sessions), [sport]);
   const groups = useMemo(() => [...(sport ? [] : numbers), ...(of ? groupsOf(of, shown) : [])], [shown]);
