@@ -357,7 +357,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.locator(".pop").getByRole("button", { name: "done", exact: true }).tap();
   await stored("tapped done", () => row(id), { status: "done" });
   await page.screenshot({ path: join(out, "phone-sheet.png") });
-  await page.touchscreen.tap(330, 225);
+  await page.locator(".life").tap({ position: { x: 5, y: 5 } }); // text, never a link: a fixed spot lands on one when the fonts differ
   await page.locator(".pop").waitFor({ state: "detached" });
   await page.getByRole("link", { name: "calendar", exact: true }).tap();
   await page.locator(".full1").waitFor(); await page.waitForTimeout(200);
@@ -381,7 +381,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.goto(`${origin}/daily/visions`);
   await page.locator(".vbar").first().tap(); await page.locator(".pop").waitFor();
   await page.screenshot({ path: join(out, "phone-vision.png") });
-  await page.touchscreen.tap(330, 225);
+  await page.locator(".life").tap({ position: { x: 5, y: 5 } });
   await page.screenshot({ path: join(out, "phone-visions.png"), fullPage: true });
   assert.deepEqual(errors, []);
   await browser.close();
