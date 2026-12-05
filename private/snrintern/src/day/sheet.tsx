@@ -1,11 +1,12 @@
-// A task, a goal or a vision, opened: everything written on it, and the ways to change it. What you pick saves as you pick it and a
-// checklist line as you tick it; the words save together.
-import { useEffect, useRef, useState } from "react";
-import { Dot, NAMES, statusClass, statusOf, useUi } from "./bits.tsx";
-import { clockOf, dateOf, dayMonth, feeds, inWeek, isLate, latelyFed, spanOf, visionOf, weekEnd, yearsOf, type Task } from "./model.ts";
-import { canLeave, limit, move, takeAlong } from "./moves.ts";
+// A task, a goal, a vision or a meeting, opened beside what was clicked: everything written on it, and the ways to change it. What
+// you pick saves as you pick it and a checklist line as you tick it; the words save together, also when you leave by clicking away.
+import { useRef, useState } from "react";
+import { Pop } from "../shared/pop.tsx";
+import { NAMES, statusClass, statusOf, useUi, type Opened } from "./bits.tsx";
+import { clockOf, dateOf, dayMonth, feeds, inWeek, isBacklog, isLate, latelyFed, nice, spanOf, visionOf, weekEnd, yearsOf, type Meeting, type Task } from "./model.ts";
+import { canLeave, limit, move, takeAlong, toColumn } from "./moves.ts";
 import type { Change } from "./store.ts";
-import { lengthOf, startOf } from "./time.ts";
+import { clock, lengthOf, partsOf, startOf } from "./time.ts";
 
 const CHECK = /^\s*\[( |x|X)\]\s*(.*)$/;
 function Words({ t }: { t: Task }) {
@@ -28,7 +29,7 @@ function useChoices(t: Task): string[] | null {
   const named = t.level === "day" ? goals : [...goals.filter((g) => g.bottleneck === "yes"), ...items.filter((v) => v.level === "life" && statusOf(v) !== "dropped")];
   return [...new Set([...(t.serves ? [t.serves] : []), ...named.map((g) => g.title)])];
 }
-function Edit({ t, close }: { t: Task; close: () => void }) {
+function Edit({ t, form, close }: { t: Task; form: React.RefObject<HTMLFormElement | null>; close: () => void }) {
   const { store } = useUi(), choices = useChoices(t), areas = AREAS.filter(([f]) => t.level !== "life" || f === "description" || f === "why");
   const save = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -41,7 +42,7 @@ function Edit({ t, close }: { t: Task; close: () => void }) {
     if (Object.keys(change).length) store.edit(t.id, change);
     close();
   };
-  return <form className="words" onSubmit={save}>
+  return <form ref={form} className="words" onSubmit={save}>
     <label>title<input name="title" defaultValue={t.title} required /></label>
     {choices && <label>feeds<select name="serves" defaultValue={t.serves ?? ""}><option value="">nothing</option>{choices.map((g) => <option key={g}>{g}</option>)}</select></label>}
     {areas.map(([f, label]) => <label key={f}>{label}<textarea name={f} rows={f === "description" ? 4 : 1} defaultValue={t[f] ?? ""} /></label>)}
@@ -53,10 +54,11 @@ const Pick = ({ names, on, pick }: { names: Record<string, string>; on: string; 
 
 /** A task's status, day, time and length. */
 function TaskFields({ t, show }: { t: Task; show: (id: number) => void }) {
-  const { store, today, live } = useUi(), day = dateOf(t), fixed = !canLeave(t, today), time = clockOf(t.start);
+  const { store, date, today, board } = useUi(), day = dateOf(t), fixed = !canLeave(t, today), time = clockOf(t.start);
   const go = (m: Parameters<typeof move>[2]) => show(move(store, t.id, m));
   return <>
-    <Pick names={NAMES} on={statusOf(t)} pick={(status) => go({ status, ...(status !== "dropped" && day < today && live && !fixed ? { date: today, start: null } : {}) })} />
+    {board ? <Pick names={{ backlog: "backlog", ...NAMES }} on={isBacklog(t, today) ? "backlog" : statusOf(t)} pick={(column) => show(toColumn(store, t.id, column, date))} />
+      : <Pick names={NAMES} on={statusOf(t)} pick={(status) => go({ status })} />}
     <div className="fields">
       <label>day<input type="date" value={day} disabled={fixed} onChange={(e) => { if (e.target.value) go({ date: e.target.value }); }} /></label>
       <label>time<input type="time" step={900} key={time} defaultValue={time} onBlur={(e) => { const v = e.target.value; if (v !== time) go({ start: v ? Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5)) : null }); }} /></label>
@@ -89,17 +91,31 @@ function VisionFields({ t }: { t: Task }) {
     </div>}
     <div className="more lately">{lately.length ? <><em>lately</em>{lately.map((g) => <p key={g.id}><i className={`dot ${statusClass(g)}`} /><a href={`/${slug}/week/${dateOf(g)}`}>{g.title}</a></p>)}</> : <p className="none">no week has fed this yet</p>}</div></>;
 }
-export function Sheet({ t, show, close }: { t: Task; show: (id: number) => void; close: () => void }) {
-  const { titles } = useUi(), box = useRef<HTMLDialogElement>(null), [editing, edit] = useState(false);
-  useEffect(() => { box.current!.showModal(); }, []);
-  const up = feeds(t, titles), vision = visionOf(t, titles), life = t.level === "life";
-  return <dialog ref={box} onClose={close} onClick={(e) => { if (e.target === box.current && !editing) box.current.close(); }}>
-    {editing ? <Edit t={t} close={() => edit(false)} /> : <>
-      {life ? <h2 className="bt">{t.title}</h2> : <div className="big"><Dot t={t} /><div><h2 className="bt">{t.title}</h2>
-        <span className="feeds">{t.serves ? <>{t.serves}{vision && vision !== up && <><i>›</i>{vision.title}</>}</> : "feeds nothing"}{t.level === "week" && `, ${dayMonth(dateOf(t))} to ${dayMonth(weekEnd(t))}`}</span></div></div>}
-      <Words t={t} />
-      {life ? <VisionFields t={t} /> : t.level === "week" ? <GoalFields t={t} show={show} /> : <TaskFields t={t} show={show} />}
-      <p className="acts"><button type="button" onClick={() => edit(true)}>edit</button><button type="button" onClick={() => box.current!.close()}>close</button></p>
-    </>}
-  </dialog>;
+/** When it is, in words. One waiting in the backlog says from when. */
+function When({ t }: { t: Task }) {
+  const { today } = useUi(), from = startOf(t), day = dateOf(t);
+  if (t.level === "week") return <>{dayMonth(day)} to {dayMonth(weekEnd(t))}</>;
+  if (isBacklog(t, today)) return day ? <>from {nice(day)}</> : null;
+  return <>{nice(day)}{from !== null && `, ${clock(from)} to ${clock(from + lengthOf(t))}`}{from === null && t.block && `, ${t.block}`}</>;
+}
+export function AboutMeeting({ m }: { m: Meeting }) {
+  const parts = partsOf(m), [first, last] = [parts[0], parts.at(-1)!], day = nice(dateOf(first)), end = nice(dateOf(last)), url = /https?:\/\/\S+/.exec(m.place ?? "")?.[0], place = (m.place ?? "").replace(url ?? "", "").trim();
+  return <><h2>{m.title}</h2>
+    <p className="when">{first.end ? `${day}, ${clockOf(first.start)} to ${day === end ? "" : `${end}, `}${clockOf(last.end)}` : day === end ? day : `${day} to ${end}`}</p>
+    {place && <p className="more">{place}</p>}{url && <a className="join" href={url} target="_blank" rel="noopener noreferrer">join</a>}</>;
+}
+function AboutItem({ t, show, form }: { t: Task; show: (id: number) => void; form: React.RefObject<HTMLFormElement | null> }) {
+  const { titles } = useUi(), [editing, edit] = useState(false), up = feeds(t, titles), vision = visionOf(t, titles), life = t.level === "life";
+  if (editing) return <Edit t={t} form={form} close={() => edit(false)} />;
+  return <><h2>{t.title}</h2>
+    {!life && <><p className="when"><When t={t} /></p><p className="feeds">{t.serves ? <>{t.serves}{vision && vision !== up && <><i>›</i>{vision.title}</>}</> : "feeds nothing"}</p></>}
+    {life ? <VisionFields t={t} /> : t.level === "week" ? <GoalFields t={t} show={show} /> : <TaskFields t={t} show={show} />}
+    <Words t={t} />
+    <p className="acts"><button type="button" onClick={() => edit(true)}>edit</button></p></>;
+}
+export function Sheet({ what, at, show, close }: { what: Opened; at: DOMRect; show: (id: number) => void; close: () => void }) {
+  const { store } = useUi(), form = useRef<HTMLFormElement>(null), t = "id" in what ? store.find(what.id) : undefined;
+  if (!t && !("meeting" in what)) return null; // deleted meanwhile
+  const leave = () => { if (form.current && !form.current.reportValidity()) return; form.current?.requestSubmit(); close(); };
+  return <Pop at={at} close={leave}><div className="sheet">{"meeting" in what ? <AboutMeeting m={what.meeting} /> : <AboutItem key={t!.id} t={t!} show={show} form={form} />}</div></Pop>;
 }

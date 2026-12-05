@@ -1,5 +1,5 @@
 // The daily tab: one item shape at three levels (life, week, day), shown as three pages behind one switch (daily, weekly, visions).
-//   /daily                  today: the bottleneck under the date, then the board (with what was carried) beside the day by the hour
+//   /daily                  today: the bottleneck, then the board (with the backlog) beside three days by the hour
 //   /daily/<yyyy-mm-dd>     any day, the same
 //   ...?calendar=week|month the calendar on its own, around that day; &from=<date> is the day it goes back to
 //   /daily/week[/<date>]    four weeks, the last one around today or a date: each week's goals, with their tasks under the days
@@ -8,12 +8,13 @@
 // through the same api the agents use. A tab opts in with the `horizons` view, which needs the fields below. What the agent decides,
 // this file only shows:
 //   week       a week is seven days from the first day of its goals, or fewer when the next one starts sooner (weekAround)
-//   bottleneck the week item marked bottleneck: yes; under the date on the day page, first among its week's goals
-//   carried    an item still open, or in progress, after its day (or its week's end): shown on today and this week until it's closed
+//   bottleneck the week item marked bottleneck: yes; beside the switch on the day page, first among its week's goals
+//   carried    an item still open, or in progress, after its day (or its week's end): shown in the backlog and on this week until it's closed
 import { escape } from "../../../design/html.ts";
 import * as db from "./db.ts";
-import { lifeYears, liveLabel } from "./live.ts";
-import { anchor, at, chain, dateOf, DAY, dayMonth, fedBy, isCarried, isLate, latelyFed, monday, monthOf, nice, shift, taskOf, titlesOf, weekEnd, type DayModel, type Meeting, type Task, type Titles, type Week } from "./day/model.ts";
+import { drawnBy } from "./browser.ts";
+import { felt, lifeYears, liveLabel } from "./live.ts";
+import { anchor, at, chain, dateOf, DAY, dayMonth, fedBy, isCarried, isLate, isOpen, latelyFed, monday, reach, shift, taskOf, titlesOf, weekEnd, type DayModel, type Meeting, type Task, type Titles, type Week } from "./day/model.ts";
 import dayCss from "./day/day.css?raw";
 import type { Tab } from "./schema.ts";
 import { path } from "virtual:day"; // the page's browser code (src/day), a file named after its contents
@@ -42,52 +43,50 @@ const bare = ({ start, end }: Week): Week => ({ start, end });
 const bottleneckOf = (items: Task[]) => items.filter((w) => w.bottleneck === "yes").at(-1);
 const weekHref = (c: Ctx, date: string) => (weekAround(c, date).start === weekAround(c, c.today).start ? `/${c.tab.slug}/week` : `/${c.tab.slug}/week/${date}`);
 
-/** the switch between the three pages */
-const switcher = (c: Ctx, on: Route["kind"]) => `<nav class="horizons">${([["daily", "day", ""], ["weekly", "week", "/week"], ["visions", "visions", "/visions"]] as const)
-  .map(([label, k, href]) => `<a class="${k === on ? "on" : ""}" href="/${c.tab.slug}${href}"${k === on ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
-/** the top line every page shares: ‹ and › at the two ends; between them where you are, what's under it and the ways on, centred */
-function topline(label: string, more: string, step?: { prev: string; next: string; links: [string, string][] }): string {
-  const arrow = (href: string, name: string, sign: string) => `<a class="arrow" href="${href}" aria-label="${name}">${sign}</a>`;
-  return `<div class="topline">${step ? arrow(step.prev, "earlier", "‹") : "<span></span>"}<div><div class="at"><b class="here">${escape(label)}</b>${more}</div>`
-    + (step?.links.length ? `<p class="acts">${step.links.map(([name, href]) => `<a href="${href}">${escape(name)}</a>`).join("")}</p>` : "")
-    + `</div>${step ? arrow(step.next, "later", "›") : "<span></span>"}</div>`;
+/** Under the time left, on all three pages: the switch between them, and what the one you're on says and leads to. */
+function ways(c: Ctx, on: Route["kind"], says: string, links: [name: string, href: string][] = []): string {
+  const pages = ([["daily", "day", ""], ["weekly", "week", "/week"], ["visions", "visions", "/visions"]] as const)
+    .map(([label, k, href]) => `<a class="${k === on ? "on" : ""}" href="/${c.tab.slug}${href}"${k === on ? ' aria-current="page"' : ""}>${label}</a>`).join("");
+  return `<div class="ways"><nav class="horizons">${pages}</nav>${says}${links.length ? `<p class="acts">${links.map(([name, href]) => `<a href="${href}">${escape(name)}</a>`).join("")}</p>` : ""}</div>`;
 }
+/** On top, beside the search: the time left, which the page counts down. */
+export const timeLeft = (birthday: string, today: number) => { const f = felt(birthday, today); return `<p class="life"><b data-felt='${JSON.stringify(f)}'>${f.left.toFixed(2)}%</b> of perceptive time left</p>`; };
 
 /** a page's data: the items it draws, and everything those feed, so every link on it can be followed there */
 function model(c: Ctx, page: DayModel["page"], date: string, weeks: Week[], drawn: Task[], more: Partial<DayModel> = {}): DayModel {
   const items = new Set([...drawn, ...drawn.flatMap((t) => chain(t, c.titles))]);
   return { slug: c.tab.slug, hint: c.tab.search ?? "search", page, date, today: c.today, now: bare(weekAround(c, c.today)), weeks: weeks.map(bare), items: [...items].map(taskOf), ...more };
 }
-const drawnBy = (m: DayModel) => `<div id="day"></div><script type="application/json" id="day-data">${JSON.stringify(m).replaceAll("<", "\\u003c")}</script><script src="${path}"></script>`; // a "</script>" written in a task can't end this one
+const drawn = (m: DayModel) => drawnBy(path, "day", JSON.stringify(m));
 
-/** The days a day's page can draw. Asked before the database has said where he is, so today is utc's and a week is left on each side. */
+/** The days a day's page can draw. Asked before the database has said where he is, so today is utc's and a day is left on each side. */
 export function drawnDays(route: { date?: string }): [first: string, last: string] {
-  const { first, last } = monthOf(route.date ?? new Date().toISOString().slice(0, 10));
-  return [shift(first, -7), shift(last, 7)];
+  const { first, last } = reach(route.date ?? new Date().toISOString().slice(0, 10));
+  return [shift(first, -1), shift(last, 1)];
 }
-/** the day: the items of every week its month touches, whatever is carried, and its week's goals to feed */
+/** the day: every day it can show, what's carried or never had a day, and its week's goals to feed */
 function dayBody(c: Ctx, route: Extract<Route, { kind: "day" }>, meetings: Meeting[]): string {
-  const base = `/${c.tab.slug}`, date = route.date ?? c.today, isToday = date === c.today, week = weekAround(c, date), bn = bottleneckOf(week.items), { first, last } = monthOf(date);
-  const drawn = [...level(c, "day").filter((r) => (dateOf(r) >= first && dateOf(r) <= last) || isCarried(r, c.today)), ...week.items];
-  const top = topline(isToday ? "today" : nice(date), bn ? `<a class="bottleneck" href="${weekHref(c, date)}#${anchor(bn.title)}"><span>bottleneck</span> ${escape(bn.title)}</a>` : "",
-    { prev: `${base}/${shift(date, -1)}`, next: `${base}/${shift(date, 1)}`, links: [["calendar", `${base}/${date}?calendar=week&amp;from=${date}`], ...(isToday ? [] : [["today", base] as [string, string]])] });
-  return (route.calendar ? "" : `${switcher(c, "day")}${top}`) + drawnBy(model(c, "day", date, [week], drawn, { calendar: route.calendar, from: route.from, meetings }));
+  const base = `/${c.tab.slug}`, date = route.date ?? c.today, week = weekAround(c, date), bn = bottleneckOf(week.items), { first, last } = reach(date);
+  const items = [...level(c, "day").filter((r) => (dateOf(r) >= first && dateOf(r) <= last) || (isOpen(r) && dateOf(r) < c.today)), ...week.items], data = drawn(model(c, "day", date, [week], items, { calendar: route.calendar, from: route.from, meetings }));
+  if (route.calendar) return data;
+  return ways(c, "day", bn ? `<a class="bottleneck" href="${weekHref(c, date)}#${anchor(bn.title)}"><span>bottleneck</span> ${escape(bn.title)}</a>` : "",
+    [...(date === c.today ? [] : [["today", base] as [string, string]]), ["calendar", `${base}/${date}?calendar=week&amp;from=${date}`]]) + data;
 }
 /** four weeks, the last one around the date: their goals and tasks, and on this week's the goals still open from before */
 function weekBody(c: Ctx, date: string): string {
   const base = `/${c.tab.slug}`, now = weekAround(c, c.today), weeks = [weekAround(c, date)];
   while (weeks.length < 4) weeks.unshift(weekAround(c, shift(weeks[0].start, -1)));
   const [first, last] = [weeks[0], weeks[3]], shows = (t: Task) => dateOf(t) >= first.start && dateOf(t) <= last.end;
-  const drawn = [...level(c, "day").filter(shows), ...level(c, "week").filter((t) => shows(t) || (weeks.some((w) => w.start === now.start) && isLate(t, now))), ...level(c, "life")];
-  return `${switcher(c, "week")}${topline(`${dayMonth(first.start)} to ${dayMonth(last.end)}`, "", { prev: `${base}/week/${shift(last.start, -1)}`, next: weekHref(c, shift(last.end, 1)),
-    links: [["a month back", `${base}/week/${shift(first.start, -1)}`], ...(last.start === now.start ? [] : [["this week", `${base}/week`] as [string, string]]), ["a month on", weekHref(c, shift(last.start, 28))]] })}`
-    + drawnBy(model(c, "week", date, weeks, drawn));
+  const items = [...level(c, "day").filter(shows), ...level(c, "week").filter((t) => shows(t) || (weeks.some((w) => w.start === now.start) && isLate(t, now))), ...level(c, "life")];
+  const arrow = (href: string, name: string, sign: string) => `<a class="arrow" href="${href}" aria-label="${name}">${sign}</a>`;
+  return ways(c, "week", `<p class="when4">${arrow(`${base}/week/${shift(last.start, -1)}`, "earlier", "‹")}<b>${escape(`${dayMonth(first.start)} to ${dayMonth(last.end)}`)}</b>${arrow(weekHref(c, shift(last.end, 1)), "later", "›")}</p>`,
+    [["a month back", `${base}/week/${shift(first.start, -1)}`], ...(last.start === now.start ? [] : [["this week", `${base}/week`] as [string, string]]), ["a month on", weekHref(c, shift(last.start, 28))]])
+    + drawn(model(c, "week", date, weeks, items));
 }
 /** a life: the visions, and the last goals that fed each */
 function visionsBody(c: Ctx, birthday: string | undefined): string {
-  const life = level(c, "life"), drawn = [...life, ...life.flatMap((v) => latelyFed(v, c.items, c.titles))], day = at(c.today);
-  const left = birthday ? `<p class="left">${escape(liveLabel("weeks_left", birthday, day))} left, ${escape(liveLabel("felt_time_left", birthday, day))}</p>` : "";
-  return `${switcher(c, "visions")}${topline("a life", left)}${drawnBy(model(c, "visions", c.today, [], drawn, birthday ? lifeYears(birthday) : {}))}`;
+  const life = level(c, "life"), items = [...life, ...life.flatMap((v) => latelyFed(v, c.items, c.titles))];
+  return ways(c, "visions", birthday ? `<p class="left">${escape(liveLabel("weeks_left", birthday, at(c.today)))} left</p>` : "") + drawn(model(c, "visions", c.today, [], items, birthday ? lifeYears(birthday) : {}));
 }
 
 export function dailyBody(tab: Tab, rows: db.Row[], today: string, route: Route, birthday?: string, meetings: Meeting[] = []): string {
@@ -128,22 +127,16 @@ export function dailyRoute(id: string | undefined, name: string | undefined, que
 }
 
 export const DAILY_CSS = `
+  .ways { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 24px; font-size: var(--fs-small); }
   .horizons { display: flex; gap: 6px; }
   .horizons a { text-decoration: none; padding: 2px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-small); }
   .horizons a.on { background: var(--text); color: var(--bg); box-shadow: none; }
-  /* one layout at every width: ‹ and › at the ends, and where you are beside the bottleneck, on one line. a title too long for it wraps instead of
-     pushing the arrows off the screen */
-  .topline { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: start; gap: 4px 8px; margin-top: 22px; text-align: center; }
-  .topline .arrow { text-decoration: none; color: var(--muted); font-size: var(--fs-title); line-height: 1.3; }
-  .topline .here { display: block; font-weight: 450; font-size: var(--fs-title); color: var(--bright); line-height: 1.3; }
-  .topline .at:has(.bottleneck) { display: flex; justify-content: center; align-items: baseline; gap: 10px; text-align: left; } .topline .here { flex: none; }
-  .bottleneck { text-decoration: none; color: var(--text); font-size: var(--fs-small); line-height: 1.35; }
-  .bottleneck span { font-size: var(--fs-tiny); color: var(--faint); }
-  .topline .acts { display: flex; justify-content: center; gap: 16px; margin-top: 6px; font-size: var(--fs-small); color: var(--muted); }
+  .bottleneck { text-decoration: none; color: var(--text); line-height: 1.35; } .bottleneck span { margin-right: 4px; font-size: var(--fs-tiny); color: var(--faint); }
+  .when4 { display: flex; align-items: center; gap: 8px; } .when4 b { font-weight: 450; color: var(--bright); } .when4 .arrow { padding: 0 8px; text-decoration: none; color: var(--muted); font-size: var(--fs-heading); line-height: 1.2; }
+  .ways .left { color: var(--faint); } .ways .acts { margin: 0 0 0 auto; }
   .dot { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted); }
   .dot.done { background: var(--good); box-shadow: none; }
   .dot.in-progress { background: linear-gradient(90deg, var(--bright) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--bright); }
   .dot.partly { background: linear-gradient(90deg, var(--muted) 50%, transparent 50%); }
   .dot.dropped { box-shadow: inset 0 0 0 1.5px var(--bad); }
-  .topline .left { color: var(--faint); font-size: var(--fs-small); }
 ${dayCss}`;

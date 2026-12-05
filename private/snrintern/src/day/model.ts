@@ -38,6 +38,8 @@ export function monthOf(d: string): { first: string; last: string } {
   const [y, m] = d.split("-").map(Number), end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   return { first: monday(`${d.slice(0, 7)}-01`), last: shift(monday(end), 6) };
 }
+/** The days a day's page holds: its whole month, and two months on to plan into. */
+export const reach = (d: string) => ({ first: shift(d, -38), last: shift(d, 62) });
 export const nice = (d: string) => `${weekday(d)} ${dayMonth(d)}`;
 
 type Dated = { id?: number; start?: unknown; end?: unknown; status?: unknown };
@@ -49,6 +51,14 @@ export const clockOf = (v: unknown) => (String(v ?? "").includes("T") ? String(v
 export const isOpen = (t: Dated) => !t.status || t.status === "open" || t.status === "in progress";
 /** Still open after its day: today's page brings it along. */
 export const isCarried = (t: Dated, today: string) => isOpen(t) && dateOf(t) !== "" && dateOf(t) < today;
+/** Waiting for a day: still to do, and either its day is over or it never had one. */
+export const isBacklog = (t: Dated, today: string) => (t.status ?? "open") === "open" && dateOf(t) < today;
+/** The backlog as it's shown. A task that came back on a later day under the same title is that one now, so only the last one waits. */
+export function backlogOf(tasks: Task[], today: string): Task[] {
+  const last = new Map<string, string>();
+  for (const t of tasks) if (dateOf(t) > (last.get(t.title) ?? "")) last.set(t.title, dateOf(t));
+  return tasks.filter((t) => isBacklog(t, today) && (!dateOf(t) || dateOf(t) === last.get(t.title)));
+}
 export const inWeek = (t: Dated, w: Week) => dateOf(t) >= w.start && dateOf(t) <= w.end;
 /** A goal's last day, as written, or a week from its first. */
 export const weekEnd = (t: Dated) => String(t.end ?? "").slice(0, 10) || shift(dateOf(t), 6);

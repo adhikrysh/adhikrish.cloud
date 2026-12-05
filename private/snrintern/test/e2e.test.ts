@@ -992,7 +992,7 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   for (const path of ["/people", "/coaches/forecaster", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
   // / is daily itself, not a list of links and not a redirect
   expect(home).toContain('<a class="on" href="/daily" aria-current="page">daily</a>');
-  expect(home).toContain('id="day-data"');
+  expect(home).toContain('id="page-data"');
   for (const old of ["/forecasts", "/reccos", "/obsessions"]) expect((await call(`old path ${old}`, old, { token })).status).toBe(404); // renamed, no alias
   // the agents read the live ones in GET /api; the definition keeps what was written and says it's live
   const tabs = Object.fromEntries((await call("api names", "/api", { token: await instinct() })).body.tabs.map((t: any) => [t.slug, t]));
@@ -1034,13 +1034,14 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
   // a horizons view needs its fields
   expect((await send(token, "/api/_tabs/scratch3", { label: "x", about: "", fields: [{ name: "title", type: "text" }], views: [{ kind: "horizons" }] }, "PUT")).body.error).toContain("needs the fields level, start, end, block, status, serves, result, bottleneck");
 
-  const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="day-data">')[1].split("</script>")[0]);
+  const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="page-data">')[1].split("</script>")[0]);
 
-  // today: the switch, then the arrows at both ends with the bottleneck and the calendar between them; the rest is the page's data,
+  // today: the switch, the bottleneck and the calendar, under the time left; the rest is the page's data,
   // drawn by its own code (what it does with them is the next test)
   const today = (await call("daily today", "/daily", { token })).body as string;
   expect(today).toContain('<a class="on" href="/daily" aria-current="page">daily</a><a class="" href="/daily/week">weekly</a><a class="" href="/daily/visions">visions</a>');
-  expect(today).toContain(`<div class="topline"><a class="arrow" href="/daily/${day(-1)}" aria-label="earlier">‹</a><div><div class="at"><b class="here">today</b><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a></div><p class="acts"><a href="/daily/${day(0)}?calendar=week&amp;from=${day(0)}">calendar</a></p></div><a class="arrow" href="/daily/${day(1)}" aria-label="later">›</a></div>`);
+  expect(today).toContain(`</nav><a class="bottleneck" href="/daily/week#no-protected-deep-work-time"><span>bottleneck</span> no protected deep work time</a><p class="acts"><a href="/daily/${day(0)}?calendar=week&amp;from=${day(0)}">calendar</a></p></div>`);
+  expect(today).toMatch(new RegExp(`<b data-felt='[^']+'>${feltLeft().replace(" of", "</b> of")} left</p>`));
   const of = (m: any, level: string) => m.items.filter((t: any) => t.level === level).map((t: any) => t.title);
   expect(model(today)).toMatchObject({ slug: "daily", page: "day", date: day(0), today: day(0), now: { start: day(-4), end: day(2) } });
   expect(model(today).items.filter((t: any) => t.level === "day" && t.start.slice(0, 10) === day(0)).map((t: any) => t.title).sort()).toEqual(["chapter 3, exercises", "groceries", "prototype: auth flow", "zone 2 run"]);
@@ -1084,7 +1085,7 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
   const visions = (await call("daily visions", "/daily/visions", { token })).body as string;
   expect(model(visions)).toMatchObject({ page: "visions", born: 1990, last: 2066 });
   expect(visions).not.toContain("1990-01-01"); // the year is enough
-  expect(visions).toContain(`<p class="left">${weeksLeft()} left, ${feltLeft()}</p>`);
+  expect(visions).toContain(`<p class="left">${weeksLeft()} left</p>`);
   expect(of(model(visions), "life").sort()).toEqual(["founding a decacorn", "ironmans", "triathlons"]);
   expect(of(model(visions), "week")).toEqual(expect.arrayContaining(["learn flip turns", "4 zone 2 runs", "two 3-hour mornings on the prototype"]));
   expect(of(model(visions), "week")).not.toContain("finish chapter 3"); // fed nothing
@@ -1127,7 +1128,7 @@ test("his meetings come straight from his calendars: repeats, zones, all day, on
   expect(all.calendars.map((c: any) => [c.name, c.problem, typeof c.read_at])).toEqual([["google", null, "string"], ["icloud", null, "string"], ["nus", null, "string"]]);
   expect(JSON.stringify(all)).not.toContain(".ics"); // a link is a password
   // the day's page starts with what's stored and the same instants; a month ahead works too
-  const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="day-data">')[1].split("</script>")[0]);
+  const model = (html: string) => JSON.parse(html.split('<script type="application/json" id="page-data">')[1].split("</script>")[0]);
   expect(model((await call("a day with meetings", "/daily", { token })).body).meetings).toContainEqual(all.meetings.find((m: any) => m.title === "standup"));
   expect((await ask(`?from=${day(60)}&to=${day(60)}`)).meetings.map((m: any) => m.title)).toEqual(["stretch call"]);
   for (const n of [30, 90, 150]) expect((await ask(`?from=${day(n)}&to=${day(n)}`)).meetings.map((m: any) => m.start)).toEqual([`${day(n)}T${seven(n)}:00-08:00`]); // whichever side of daylight saving

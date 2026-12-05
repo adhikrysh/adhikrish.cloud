@@ -2,7 +2,7 @@
 // is saved the server's row replaces it; when it fails it is taken off again, so the page never shows something that isn't stored.
 // Saves go one at a time, in order, and send only the fields that changed (an agent may be editing the same task).
 import { useEffect, useSyncExternalStore } from "react";
-import { dateOf, dayMonth, fedBy, monthOf, taskOf, type CalendarState, type DayModel, type Meeting, type Task } from "./model.ts";
+import { dateOf, dayMonth, fedBy, reach, taskOf, type CalendarState, type DayModel, type Meeting, type Task } from "./model.ts";
 
 export type Change = { [K in keyof Omit<Task, "id">]?: Task[K] | null }; // null removes the field
 type Edit = (tasks: Task[]) => Task[];
@@ -120,7 +120,7 @@ export class Store {
   /** Has his calendars asked, and draws their meetings as they are now. Until it answers, and when it doesn't, the last known ones stay. */
   async meet() {
     if (this.model.page !== "day") return;
-    const { first, last } = monthOf(this.model.date);
+    const { first, last } = reach(this.model.date);
     const r = await fetch(`/api/_meetings?from=${first}&to=${last}`, { redirect: "manual" }).catch(() => null);
     if (!r?.ok) return;
     const { meetings, calendars } = (await r.json()) as Pick<State, "meetings" | "calendars">;
@@ -129,7 +129,7 @@ export class Store {
   }
 }
 
-export const read = (doc: Document): DayModel | null => { const el = doc.querySelector("#day-data"); return el && JSON.parse(el.textContent!); };
+export const read = (doc: Document): DayModel | null => { const el = doc.querySelector("#page-data"); return el && JSON.parse(el.textContent!); };
 
 export function useStore(store: Store): State {
   const state = useSyncExternalStore(store.subscribe, store.snapshot);

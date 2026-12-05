@@ -39,8 +39,8 @@ const block = (page: Page, title: string) => page.locator(".ev", { hasText: titl
 async function middle(of: Locator) { await of.scrollIntoViewIfNeeded().catch(() => of.scrollIntoViewIfNeeded()); const b = (await of.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2, box: b }; }
 /** Where on the screen a time is, on a day's hours. The page is never scrolled for it: that would move what is already held. */
 const hourAt = (page: Page, date: string, minutes: number) => page.evaluate(([d, m]) => {
-  const day = document.querySelector(`[data-date="${d}"]`)!, r = day.getBoundingClientRect(), from = 1440 - (r.height / 54) * 60;
-  return { x: r.left + r.width / 2, y: r.top + ((Number(m) - from) / 60) * 54 };
+  const day = document.querySelector(`[data-date="${d}"]`)!, r = day.getBoundingClientRect(), from = 1440 - r.height; // a minute is a pixel
+  return { x: r.left + r.width / 2, y: r.top + Number(m) - from };
 }, [date, minutes] as const);
 
 /** Opens the page as someone would, signed in, with only this site reachable. Anything it throws fails the test. */
@@ -59,40 +59,72 @@ async function open(browser: import("playwright").Browser, context: object) {
   const browser = await chromium.launch(), { page, errors } = await open(browser, { viewport: { width: 1280, height: 1600 } });
   const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + 8, from.y + 8); await page.mouse.move(to.x, to.y, { steps: 12 }); await page.waitForTimeout(80); await page.mouse.up(); };
 
-  // today's plan is there: each status in its column, what was carried saying from when, a meeting on the hours but not the board
-  assert.doesNotMatch(await column(page, "to do").innerText(), /renew passport/); // carried, so it's folded under today's
-  assert.equal(await card(page, "renew passport").isVisible(), false);
+  // how much time is left, falling
+  const left = page.locator(".life b"), first = await left.innerText();
+  assert.match(first, /^\d\d\.\d{8}%$/);
+  await page.waitForFunction((was) => parseFloat(document.querySelector(".life b")!.textContent!) < parseFloat(was), first);
+  // today's plan is there: each status in its column, what's left from earlier in the backlog, a meeting on the hours but not the board
+  assert.match(await column(page, "backlog").innerText(), /renew passport/);
+  assert.doesNotMatch(await column(page, "to do").innerText(), /renew passport/);
   assert.match(await column(page, "done").innerText(), /zone 2 run/);
   assert.equal(await page.locator(".card", { hasText: "standup" }).count(), 0);
-  assert.match(await page.locator("#day-data").textContent() ?? "", /T09:30-08:00","end":"[^"]*T10:00-08:00"/); // what the page came with
+  assert.match(await page.locator("#page-data").textContent() ?? "", /T09:30-08:00","end":"[^"]*T10:00-08:00"/); // what the page came with
   await page.locator(".ev.theirs", { hasText: "09:15 to 10:00" }).waitFor(); // and what his calendar says now, with no reload
   assert.equal(await page.locator(".ev", { hasText: "standup" }).count(), 1);
-  assert.deepEqual(await page.locator(".allday p").allInnerTexts(), ["trip"]); // what lasts all day is above the hours
+  assert.deepEqual(await page.locator(`[data-cell="${today}"]`).allInnerTexts(), ["trip"]); // what lasts all day is above the hours
   await page.getByText("partly and dropped").click();
   await card(page, "prototype: auth flow").waitFor();
   await page.screenshot({ path: join(out, "desktop-day.png"), fullPage: true });
 
+  // three days, and the arrows move them without moving the board
+  const shown = () => page.locator(".calday").evaluateAll((ns) => ns.map((n) => (n as HTMLElement).dataset.date));
+  assert.deepEqual(await shown(), [0, 1, 2].map(shift));
+  await page.getByRole("button", { name: "a day later" }).click();
+  assert.deepEqual(await shown(), [1, 2, 3].map(shift));
+  assert.match(await column(page, "done").innerText(), /zone 2 run/);
+  await page.getByRole("button", { name: "a day earlier" }).click();
+  // a meeting opens beside itself, and a press anywhere else shuts it
+  const sheet = page.locator(".pop");
+  await page.locator(".ev.theirs", { hasText: "standup" }).click();
+  assert.match(await sheet.innerText(), /^standup\s+\w{3} \d+ \w{3}, 09:15 to 10:00\s+the long table by the window/);
+  await page.mouse.click(4, 4);
+  await sheet.waitFor({ state: "detached" });
+
   // add one, then drag it from the board onto two in the afternoon, then stretch it by an hour
-  await page.getByPlaceholder("add a task").fill("call the bank");
+  await page.getByRole("button", { name: "add to to do" }).click();
+  await page.getByLabel("a new task").fill("call the bank");
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
   await stored("added from the box", async () => (await named("call the bank"))[0], { start: today, status: "open", level: "day" });
   const bank = (await named("call the bank"))[0].id;
   const held = await middle(card(page, "call the bank")), two = await hourAt(page, today, 14 * 60);
-  await drag({ x: held.x, y: held.box.y + 4 }, { x: two.x, y: two.y + 6 });
+  await drag(held, { x: two.x, y: two.y + 15 });
   await stored("dragged onto 14:00", () => row(bank), { start: `${today}T14:00-08:00`, end: `${today}T14:30-08:00`, block: "afternoon" });
   const b = await middle(block(page, "call the bank"));
-  await drag({ x: b.x, y: b.box.y + b.box.height - 3 }, { x: b.x, y: b.box.y + b.box.height - 3 + 54 });
+  await drag({ x: b.x, y: b.box.y + b.box.height - 3 }, { x: b.x, y: b.box.y + b.box.height - 3 + 60 });
   await stored("its edge dragged an hour down", () => row(bank), { start: `${today}T14:00-08:00`, end: `${today}T15:30-08:00` });
   await page.screenshot({ path: join(out, "desktop-placed.png"), fullPage: true });
 
+  // one with no day yet: written into the backlog, put on tomorrow's hours, put back
+  await page.getByRole("button", { name: "add to backlog" }).click();
+  await page.getByLabel("a new task").fill("learn to weld");
+  await page.mouse.click(4, 4); // leaving keeps what was typed
+  const weld = await stored("added to the backlog", async () => (await named("learn to weld"))[0], { status: "open", level: "day", start: undefined });
+  const eleven = await hourAt(page, shift(1), 11 * 60);
+  await drag(await middle(card(page, "learn to weld")), { x: eleven.x, y: eleven.y + 15 });
+  await stored("from the backlog onto tomorrow", () => row(weld.id), { status: "open", start: `${shift(1)}T11:00-08:00`, end: `${shift(1)}T11:30-08:00`, block: "morning" });
+  assert.equal((await named("learn to weld")).length, 1, "it had no day to leave a record in");
+  await drag(await middle(block(page, "learn to weld")), await middle(column(page, "backlog").locator("header")));
+  await stored("and back", () => row(weld.id), { status: "open", start: undefined, end: undefined, block: undefined });
+  // one missed on two days waits once, as the later one
+  await plan({ title: "water the plants", start: shift(-5) }); await plan({ title: "water the plants", start: shift(-2) });
+  await page.reload();
+  assert.equal(await column(page, "backlog").locator(".card", { hasText: "water the plants" }).count(), 1);
+
   // a task still open from a day that's over: working on it plans it again today, and that day keeps its record
-  await page.getByRole("searchbox").fill("renew pass"); // a search opens the fold that has it, and shuts it after
-  await card(page, "renew passport").waitFor();
-  await page.getByRole("searchbox").fill("");
-  await card(page, "renew passport").waitFor({ state: "hidden" });
-  await page.getByText("from earlier days").click();
-  assert.match(await card(page, "renew passport").innerText(), /from /);
-  await page.screenshot({ path: join(out, "desktop-earlier.png"), fullPage: true });
+  await card(page, "renew passport").click();
+  assert.match(await sheet.innerText(), /^renew passport\s+from \w{3} \d/);
+  await page.keyboard.press("Escape");
   const [passport] = await named("renew passport"), was = passport.start;
   await drag(await middle(card(page, "renew passport")), await middle(column(page, "in progress")));
   await stored("the old day's record", () => row(passport.id), { status: "dropped", start: was });
@@ -102,7 +134,6 @@ async function open(browser: import("playwright").Browser, context: object) {
   // an old one let go on to do is planned for today as it is
   const lamp = await plan({ title: "fix the lamp", start: shift(-3) });
   await page.reload();
-  await page.getByText("from earlier days").click();
   await drag(await middle(card(page, "fix the lamp")), await middle(column(page, "to do")));
   await stored("the lamp's old day", () => row(lamp), { status: "dropped", start: shift(-3) });
   await stored("the lamp planned for today", async () => (await named("fix the lamp")).find((r) => r.id !== lamp)!, { status: "open", start: today });
@@ -111,8 +142,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   // opened: tick a line, change the words and what it feeds, push it to tomorrow
   const ticket = await plan({ title: "plan the launch", start: today, description: "two parts.\n[ ] write it\n[ ] send it", serves: "finish chapter 3" });
   await page.reload();
-  await page.getByRole("button", { name: "plan the launch", exact: true }).first().click();
-  const sheet = page.locator("dialog");
+  await card(page, "plan the launch").click();
   await sheet.getByLabel("write it").click();
   await stored("ticked", () => row(ticket), { description: "two parts.\n[x] write it\n[ ] send it" });
   await page.screenshot({ path: join(out, "desktop-sheet.png") });
@@ -120,11 +150,12 @@ async function open(browser: import("playwright").Browser, context: object) {
   await sheet.getByLabel("title").fill("plan the launch post");
   await sheet.getByLabel("feeds").selectOption("4 zone 2 runs");
   await sheet.getByLabel("done when").fill("it's scheduled </script><b>");
-  await sheet.getByRole("button", { name: "save" }).click();
+  await page.mouse.click(4, 4); // clicking away keeps the words, like save
   await stored("reworded", () => row(ticket), { title: "plan the launch post", serves: "4 zone 2 runs", done_when: "it's scheduled </script><b>", description: "two parts.\n[x] write it\n[ ] send it" });
+  await card(page, "plan the launch post").click();
   await sheet.getByLabel("day").fill(shift(1));
   await stored("pushed to tomorrow", () => row(ticket), { start: shift(1), status: "open" });
-  await sheet.getByRole("button", { name: "close" }).click();
+  await page.keyboard.press("Escape");
   assert.equal(await card(page, "plan the launch post").count(), 0);
   await page.goto(`${origin}/daily/${shift(1)}`); // what was written into it can't break the page it's stored in
   await card(page, "plan the launch post").waitFor();
@@ -132,13 +163,14 @@ async function open(browser: import("playwright").Browser, context: object) {
 
   // you and the planner change the same task at the same moment: both changes are kept
   await page.route("**/api/daily/*", async (r) => { if (r.request().method() === "PATCH") await api("PATCH", `/${bank}`, { why: "the planner's own words" }); await r.fallback(); });
-  await card(page, "call the bank").getByRole("button", { name: /make it in progress/ }).click();
+  await card(page, "call the bank").click();
+  await sheet.getByRole("button", { name: "in progress" }).click();
   await stored("both writers' changes", () => row(bank), { status: "in progress", why: "the planner's own words", start: `${today}T14:00-08:00` });
   await page.unroute("**/api/daily/*");
 
   // a save that fails: the task goes back and the page says so
   await page.route("**/api/daily/*", (r) => r.abort());
-  await card(page, "call the bank").getByRole("button", { name: /make it done/ }).click();
+  await sheet.getByRole("button", { name: "done", exact: true }).click();
   await page.getByRole("alert").waitFor();
   assert.match(await page.getByRole("alert").innerText(), /not saved: no connection/);
   assert.equal(await column(page, "in progress").locator(".card", { hasText: "call the bank" }).count(), 1);
@@ -146,6 +178,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   did.push("a failed save put the task back and said so");
   await page.screenshot({ path: join(out, "desktop-failed-save.png"), fullPage: true });
   await page.unroute("**/api/daily/*");
+  await page.keyboard.press("Escape");
 
   // the planner changes the day while it's open: coming back to the page shows it
   await api("PATCH", `/${bank}`, { title: "call the bank about the card" });
@@ -229,7 +262,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   const [limit] = await named("no protected deep work time");
   await stored("the old one isn't any more", () => row(limit.id), { bottleneck: undefined });
   await page.screenshot({ path: join(out, "desktop-goal.png") });
-  await sheet.getByRole("button", { name: "close" }).click();
+  await page.keyboard.press("Escape");
   assert.equal(await line("ship billing").locator(".wt").count(), 4); // nothing was left behind: the stub, the run, the sketch and its record
   // a tap on a vision leaves its lines lit; add a goal; finish one from its circle; take a carried one along
   await line("ship billing").getByRole("button", { name: /triathlons/ }).click();
@@ -245,7 +278,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await sheet.getByRole("button", { name: "take it into this week" }).click();
   await stored("the carried goal's own week", () => row(flips.id), { status: "dropped", start: flips.start });
   await stored("taken into this week", async () => (await named("learn flip turns")).find((r) => r.id !== flips.id)!, { status: "open", start: shift(-4), end: shift(2), serves: "triathlons" });
-  await sheet.getByRole("button", { name: "close" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("searchbox").fill("billing");
   assert.ok(await task("zone 2 run").evaluate((n) => n.classList.contains("nomatch")));
   await page.getByRole("searchbox").fill("");
@@ -270,14 +303,14 @@ async function open(browser: import("playwright").Browser, context: object) {
   await sheet.getByRole("button", { name: "save" }).click();
   await stored("reworded", () => row(tri.id), { title: "long triathlons", why: "the long ones" });
   await stored("its goals followed", async () => (await named("4 zone 2 runs"))[0], { serves: "long triathlons" });
-  await sheet.getByRole("button", { name: "close" }).click();
+  await page.keyboard.press("Escape");
   await page.getByPlaceholder("add a vision").fill("live by the sea");
   await page.keyboard.press("Enter");
   const sea = await stored("a vision added", async () => (await named("live by the sea"))[0], { level: "life", status: "open" });
   await page.locator(".vchip", { hasText: "live by the sea" }).click();
   await sheet.getByRole("button", { name: "dropped" }).click();
   await stored("and dropped", () => row(sea.id), { status: "dropped" });
-  await sheet.getByRole("button", { name: "close" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("region", { name: "dropped", exact: true }).getByText("live by the sea").waitFor();
   await page.screenshot({ path: join(out, "desktop-visions.png"), fullPage: true });
   assert.deepEqual(errors, []);
@@ -310,21 +343,22 @@ async function open(browser: import("playwright").Browser, context: object) {
   // the board is beside the day here too, so a finger can carry a card straight onto an hour
   const [side, day] = [(await page.locator(".side").boundingBox())!, (await page.locator(".cal2").boundingBox())!];
   assert.ok(side.x + side.width <= day.x && Math.abs(side.y - day.y) < 2, "the board isn't beside the day on a phone");
-  const again = await middle(card(page, "stretch the hips")), hold = { x: again.x, y: again.box.y + 6 }, nine = await hourAt(page, today, 9 * 60);
+  const again = await middle(card(page, "stretch the hips")), hold = { x: again.x, y: again.box.y + 6 }, seven = await hourAt(page, today, 7 * 60);
+  assert.ok(seven.y > 140 && seven.y < 520, `seven is where holding something scrolls the page: ${seven.y}`);
   await touch("touchstart", hold); await page.waitForTimeout(300); await touch("touchmove", { x: hold.x, y: hold.y + 10 });
   await page.locator(".lifted").first().waitFor();
-  for (const part of [0.5, 1]) await touch("touchmove", { x: hold.x + (nine.x - hold.x) * part, y: hold.y + (nine.y + 6 - hold.y) * part });
+  for (const part of [0.5, 1]) await touch("touchmove", { x: hold.x + (seven.x - hold.x) * part, y: hold.y + (seven.y + 6 - hold.y) * part });
   await page.locator(".landing").waitFor(); await page.waitForTimeout(80);
   await page.screenshot({ path: join(out, "phone-dragging.png") });
-  await touch("touchend", nine);
-  await stored("carried onto 09:00 with a finger", () => row(id), { status: "in progress", start: `${today}T09:00-08:00`, end: `${today}T09:30-08:00`, block: "morning" });
+  await touch("touchend", seven);
+  await stored("carried onto 07:00 with a finger", () => row(id), { status: "in progress", start: `${today}T07:00-08:00`, end: `${today}T07:30-08:00`, block: "morning" });
   await page.screenshot({ path: join(out, "phone-placed.png"), fullPage: true });
-  await card(page, "stretch the hips").getByRole("button", { name: /make it done/ }).tap();
+  await card(page, "stretch the hips").tap();
+  await page.locator(".pop").getByRole("button", { name: "done", exact: true }).tap();
   await stored("tapped done", () => row(id), { status: "done" });
-  await card(page, "stretch the hips").getByRole("button", { name: "stretch the hips", exact: true }).tap();
-  await page.locator("dialog").waitFor();
   await page.screenshot({ path: join(out, "phone-sheet.png") });
-  await page.locator("dialog").getByRole("button", { name: "close" }).tap();
+  await page.touchscreen.tap(330, 225);
+  await page.locator(".pop").waitFor({ state: "detached" });
   await page.getByRole("link", { name: "calendar", exact: true }).tap();
   await page.locator(".full1").waitFor(); await page.waitForTimeout(200);
   await page.screenshot({ path: join(out, "phone-week.png") });
@@ -345,9 +379,9 @@ async function open(browser: import("playwright").Browser, context: object) {
   await stored("moved a day with a finger", () => row(flex), { start: shift(1), serves: "4 zone 2 runs" });
   await page.screenshot({ path: join(out, "phone-weeks.png"), fullPage: true });
   await page.goto(`${origin}/daily/visions`);
-  await page.locator(".vbar").first().tap(); await page.locator("dialog").waitFor();
+  await page.locator(".vbar").first().tap(); await page.locator(".pop").waitFor();
   await page.screenshot({ path: join(out, "phone-vision.png") });
-  await page.locator("dialog").getByRole("button", { name: "close" }).tap();
+  await page.touchscreen.tap(330, 225);
   await page.screenshot({ path: join(out, "phone-visions.png"), fullPage: true });
   assert.deepEqual(errors, []);
   await browser.close();

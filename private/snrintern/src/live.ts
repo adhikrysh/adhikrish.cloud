@@ -21,9 +21,12 @@ const daysLived = (birthday: string, today: number) => Math.round((today - Date.
 export function liveLabel(live: Live, birthday: string, today: number): string {
   const days = daysLived(birthday, today);
   if (live === "weeks_left") return `${(Math.max(0, LIFE - days) / 7).toFixed(2)} weeks`;
-  const age = days / YEAR, end = LIFE / YEAR;
-  const left = age <= FROM ? 1 : Math.max(0, 1 - Math.log(age / FROM) / Math.log(end / FROM));
-  return `${(left * 100).toFixed(2)}% of perceptive time`;
+  return `${felt(birthday, today).left.toFixed(2)}% of perceptive time`;
+}
+/** The felt time left as today starts, in percent, and how much of it today takes: what the daily page counts down with. */
+export function felt(birthday: string, today: number): { left: number; day: number } {
+  const days = daysLived(birthday, today), at = (d: number) => (d / YEAR <= FROM ? 1 : Math.max(0, 1 - Math.log(d / YEAR / FROM) / Math.log(LIFE / YEAR / FROM))) * 100;
+  return { left: at(days), day: at(days) - at(days + 1) };
 }
 
 /** Weeks lived, of the 4,000: the line at the top of the page of a tab that counts them. */

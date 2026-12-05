@@ -10,12 +10,18 @@ export function Pop({ at, close, children }: { at: DOMRect; close: () => void; c
   const [place, setPlace] = useState<CSSProperties>({ visibility: "hidden" });
 
   useLayoutEffect(() => {
-    const { offsetWidth: w, offsetHeight: h } = box.current!;
-    const right = at.right + GAP, left = at.left - GAP - w;
-    const fitsRight = right + w < innerWidth - EDGE;
-    const x = fitsRight ? right : left > EDGE ? left : Math.max(EDGE, innerWidth - w - EDGE);
-    const y = Math.max(EDGE, Math.min(innerHeight - h - EDGE, at.top - 8));
-    setPlace({ left: x, top: y, transformOrigin: `${fitsRight ? "left" : "right"} ${at.top - y + 12}px` });
+    const put = () => {
+      const { offsetWidth: w, offsetHeight: h } = box.current!;
+      const right = at.right + GAP, left = at.left - GAP - w;
+      const fitsRight = right + w < innerWidth - EDGE;
+      const x = fitsRight ? right : left > EDGE ? left : Math.max(EDGE, innerWidth - w - EDGE);
+      const y = Math.max(EDGE, Math.min(innerHeight - h - EDGE, at.top - 8));
+      setPlace({ left: x, top: y, transformOrigin: `${fitsRight ? "left" : "right"} ${at.top - y + 12}px` });
+    };
+    put();
+    const grown = new ResizeObserver(put); // what's in it can change
+    grown.observe(box.current!);
+    return () => grown.disconnect();
   }, [at]);
 
   useEffect(() => {

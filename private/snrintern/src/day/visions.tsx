@@ -15,7 +15,7 @@ export function landsOn(v: Task, year: number, { born, last }: DayModel): { from
 }
 function usePickVision(v: Task, where: string) {
   const { open, q } = useUi(), { setNodeRef, listeners, isDragging } = useDraggable({ id: `${where}:${v.id}`, data: { kind: "vision", task: v } });
-  return { props: { ref: setNodeRef, ...listeners, type: "button" as const, onClick: () => open(v.id), title: v.title }, more: `${isDragging ? " lifted" : ""}${q && !matches(v, q) ? " nomatch" : ""}` };
+  return { props: { ref: setNodeRef, ...listeners, type: "button" as const, onClick: (e: React.MouseEvent) => open({ id: v.id }, e.currentTarget), title: v.title }, more: `${isDragging ? " lifted" : ""}${q && !matches(v, q) ? " nomatch" : ""}` };
 }
 function Chip({ v }: { v: Task }) { const { props, more } = usePickVision(v, "chip"); return <button {...props} className={`vchip${more}`}>{v.title}</button>; }
 function Bar({ v, decade, top, thisYear }: { v: Task; decade: number; top: number; thisYear: number }) {
@@ -42,7 +42,7 @@ export function Visions() {
   const decades: number[] = []; for (let d = born!; d <= last!; d += 10) decades.push(d);
   return <>
     <Tray label="no time yet" visions={kept.filter((v) => !yearsOf(v))} />
-    <div className="life">{decades.map((d) => {
+    <div className="decades">{decades.map((d) => {
       const here = placed.filter((v) => yearsOf(v)!.from <= d + 9 && yearsOf(v)!.to >= d), lanes = [...new Set(here.map((v) => lane.get(v.id)!))].sort((a, b) => a - b);
       return <div className="dec" key={d}><small>{d}</small><div className="yrs" style={{ height: 26 + lanes.length * 27 }}>
         {Array.from({ length: 10 }, (_, i) => d + i).map((y) => (y > last! ? <div key={y} className="yr end" /> : <Year key={y} year={y} age={y - born!}

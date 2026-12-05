@@ -6,7 +6,7 @@ import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { TRAINING } from "./activities.ts";
 import { bets, BETS_CSS, betsOf } from "./bets.ts";
 import { BROWSER_CSS, FILLS_CSS } from "./browser.ts";
-import { DAILY_CSS, dailyBody, type Route } from "./daily.ts";
+import { DAILY_CSS, dailyBody, timeLeft, type Route } from "./daily.ts";
 import * as db from "./db.ts";
 import type { Meeting } from "./day/model.ts";
 import { todayHere } from "./here.ts";
@@ -44,7 +44,7 @@ function page(site: Site, { title, body, css = "", at, back, schema, search, wid
 
 const CSS = `
   /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
-  :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
+  :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --block: #262624; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
   body { padding: 0 var(--edge) 64px; }
   .reading { max-width: none; }
   /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
@@ -56,7 +56,7 @@ const CSS = `
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
   .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
-  .life { flex: none !important; margin-right: auto; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
+  .life { flex: 0 1 auto !important; margin-right: auto; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
   .column { max-width: 640px; margin-inline: auto; }
   .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
   .search { position: relative; }
@@ -130,7 +130,7 @@ const CSS = `
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
   /* a phone gets the same page with its sides under each other, and the search across it */
-  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } }
+  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } .life { line-height: 1.3; } }
   @media (pointer: coarse) { .search input { font-size: var(--fs-body); } } /* an iphone zooms the whole page into any field smaller than 16px */
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
 `;
@@ -306,7 +306,8 @@ const NOTES_CSS = `
 
 /** A tab with the horizons view (daily): its day, week or visions page instead of the list. */
 export function dailyPage(site: Site, tab: Tab, rows: db.Row[], today: number, route: Route, birthday?: string, meetings: Meeting[] = []): string {
-  return page(site, { title: tab.label, at: tab.slug, search: route.kind === "day" && route.calendar ? undefined : '<div id="day-search"></div>', body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday, meetings), css: DAILY_CSS });
+  const day = route.kind === "day" && !route.calendar, search = route.kind === "day" && route.calendar ? undefined : `${isBirthday(birthday) ? timeLeft(birthday, today) : ""}<div id="day-search"></div>`;
+  return page(site, { title: tab.label, at: tab.slug, wide: true, search, body: dailyBody(tab, rows, new Date(today).toISOString().slice(0, 10), route, birthday, meetings), css: BROWSER_CSS + (day ? FILLS_CSS : "") + DAILY_CSS });
 }
 
 /** Rows a page shows. A tab grouped by a value is one page: its groups are collapsed, and pages would split one. */
