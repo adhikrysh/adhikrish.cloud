@@ -324,7 +324,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   // it opens on now, beside the board, and stays there however far down the board you are
   const hours = page.locator(".hoursbox"), seen = async () => { const b = (await hours.boundingBox())!; return b.y >= 0 && b.y < page.viewportSize()!.height / 2; };
   for (const clock of ["09:30", "18:00", "23:30"]) {
-    const late = await page.context().newPage(); await late.clock.setFixedTime(new Date(`${today}T${clock}:00`)); await late.goto(`${origin}/daily`); await late.locator(".nowline").waitFor();
+    const late = await page.context().newPage(); await late.clock.setFixedTime(new Date(`${today}T${clock}:00-08:00`)); await late.goto(`${origin}/daily`); await late.locator(".nowline").waitFor();
     const line = (await late.locator(".nowline").boundingBox())!, box = (await late.locator(".hoursbox").boundingBox())!;
     assert.ok(line.y >= box.y && line.y < late.viewportSize()!.height, `at ${clock} now is at ${line.y}, off the screen`); await late.close();
   }
