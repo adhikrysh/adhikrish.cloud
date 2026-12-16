@@ -3,14 +3,16 @@
 //     apps to this worker's own fetch handler through SELF. Placement pins that handler near singapore, next to the
 //     thinkpad, but never moves the timer. Drop rows older than 30 days once a day.
 //     A `heartbeat` service isn't probed: its row is up while its last report is recent.
+//     Once every row is stored, email the owner what went down or came back (src/alerts.ts).
 //   fetch /_probe (only with the timer's key): probe the self-hosted apps from singapore and store the results.
 //   fetch POST /_heartbeat/<name> (only with HEARTBEAT_KEY): a job on the thinkpad says it finished.
 //   fetch: read only what the timer stored. A visit never probes, so reloading the page can't push traffic
 //   through the tunnel to the thinkpad, and the page is at most 5 minutes old.
+import { alert } from "./alerts.ts";
 import { privateSites, probe, publicSites, type ProbeResult, type Service } from "./probe.ts";
 import { render, type Uptime } from "./page.ts";
 
-type Env = { DB: D1Database; SELF: Fetcher; ACCESS_CLIENT_ID: string; ACCESS_CLIENT_SECRET: string; HEARTBEAT_KEY: string };
+type Env = { DB: D1Database; SELF: Fetcher; EMAIL: SendEmail; ACCESS_CLIENT_ID: string; ACCESS_CLIENT_SECRET: string; HEARTBEAT_KEY: string };
 
 const HOUR = 3_600_000;
 const KEEP = 30 * 24 * HOUR;
@@ -95,6 +97,8 @@ export default {
     if (!singapore.ok) console.log(`self-hosted probe run failed: ${singapore.status}`);
     const t = new Date(at);
     if (t.getUTCHours() === 0 && t.getUTCMinutes() < 5) await env.DB.prepare("DELETE FROM probes WHERE at < ?").bind(at - KEEP).run();
+    // Last, so an email that won't send can't hold up anything else. It throws, and the next run tries again.
+    await alert(env, [...publicSites, ...privateSites], at);
   },
 
   async fetch(request, env) {

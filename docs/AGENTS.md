@@ -28,7 +28,7 @@ Plain words, short sentences, lowercase prose like the rest of the private docs,
 
 - [`access.md`](access.md): cloudflare access apps, policies, service tokens, bypasses, the signed pass, and the face id step with 1-hour sessions.
 - [`add-a-service.md`](add-a-service.md): runbook for putting a new self-hosted app behind the tunnel.
-- [`uptime-probes.md`](uptime-probes.md): how the uptime page checks every service: the timer, placement near singapore, the three roads, and who can start a probe.
+- [`uptime-probes.md`](uptime-probes.md): how the uptime page checks every service: the timer, placement near singapore, the three roads, who can start a probe, and the emails when a service goes down or comes back.
 - [`latency.md`](latency.md): measuring each request phase before tuning anything.
 - [`health.md`](health.md): garmin into senior intern: the hourly cron, its request budget and backfill, rows and streams, how the health page judges a number and works out form, and the score and verdicts the agents read.
 - [`people.md`](people.md): links between rows by name (`ref` fields): how a name finds or creates its row, unique titles, renames, deletes, and the graph people opens on.

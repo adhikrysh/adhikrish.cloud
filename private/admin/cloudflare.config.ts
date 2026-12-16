@@ -1,8 +1,10 @@
 // uptime.adhikrish.cloud: the public service dashboard. A timer probes every service every 5 minutes and stores
 // the results in d1; a page load only reads them, so visitors never cause probes. It runs on cloudflare, not on the thinkpad,
-// so it can still say the thinkpad is down. Alerting is cloudflare's "tunnel health alert" email.
+// so it can still say the thinkpad is down. It emails the owner when a service goes down or comes
+// back (src/alerts.ts); cloudflare's own "tunnel health alert" email is a second, independent alarm for the box.
 import { bindings, defineConfig, triggers } from "cf/config";
 
+import { FROM, TO } from "./src/alerts.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
@@ -28,6 +30,8 @@ export default defineConfig({
       // This worker, bound to itself, so the timer can hand its run to the placed fetch handler (see src/index.ts).
       SELF: bindings.worker({ worker: "admin" }),
       DB: bindings.d1({ name: "admin-uptime", id: "4ec47cb9-170e-4c74-a5f0-ddece6429df7" }),
+      // Email sending, which can only write from the alerts address to the owner's.
+      EMAIL: bindings.sendEmail({ destinationAddress: TO, allowedSenderAddresses: [FROM] }),
       // An access service token, so probes get through access to each service.
       ACCESS_CLIENT_ID: bindings.secret(),
       ACCESS_CLIENT_SECRET: bindings.secret(),

@@ -2,7 +2,7 @@
 
 `uptime.adhikrish.cloud` shows, for every service, whether it answered its last check, how fast, its last 24 hours and its 30-day uptime. this doc explains where each check runs, which road it takes to its service, where the results are kept, and why it's built this way.
 
-**the short answer.** a timer fires every 5 minutes. it checks the public site and senior intern itself. it hands the self-hosted apps to a copy of the uptime worker that cloudflare runs near singapore, next to the thinkpad. every check stores one row in a d1 database. the public page only reads those rows, so a visit never sends traffic anywhere.
+**the short answer.** a timer fires every 5 minutes. it checks the public site and senior intern itself. it hands the self-hosted apps to a copy of the uptime worker that cloudflare runs near singapore, next to the thinkpad. every check stores one row in a d1 database. the public page only reads those rows, so a visit never sends traffic anywhere. when a service goes down, the owner gets one email, and another when it's back.
 
 the code is [`private/admin/`](../private/admin/). the list of services is [`services.json`](../services.json).
 
@@ -19,7 +19,7 @@ the code is [`private/admin/`](../private/admin/). the list of services is [`ser
 
 ## where the data lives
 
-the uptime worker's d1 database, `admin-uptime`, has one table, `probes`. every check writes one row:
+the uptime worker's d1 database, `admin-uptime`, keeps the checks in one table, `probes`. every check writes one row:
 
 | column | example | meaning |
 |---|---|---|
@@ -32,7 +32,9 @@ the uptime worker's d1 database, `admin-uptime`, has one table, `probes`. every 
 
 with 8 services and 12 runs an hour, that's about 2,300 rows a day. rows are kept for 30 days, about 69,000 at most. once a day, the run between 00:00 and 00:05 utc deletes anything older.
 
-the page reads three things from it:
+two small tables sit beside it: `heartbeats`, when each job last reported, and `alerts`, which services the owner has been emailed about and haven't recovered since.
+
+the page reads three things from `probes`:
 
 1. the newest row per service, for the dot and the time next to the name;
 2. the last 24 hours grouped by hour, for the strip of ticks. an hour is red if any check in it failed;
@@ -163,6 +165,41 @@ the probe never follows redirects, and it gives up after 5 seconds. so what come
 | nothing within 5 s | too slow, counted as down |
 | `503` from senior intern | its worker runs, but its database didn't answer |
 
+## emails: only when something changes
+
+after a run has stored its rows, the timer compares them with what the owner was last told ([`private/admin/src/alerts.ts`](../private/admin/src/alerts.ts)).
+
+```text
+for each service this run stored a row for:
+    ├─► red now and red last time, not in `alerts`  ─► "down"
+    ├─► green now, in `alerts`                      ─► "recovered"
+    └─► anything else                               ─► nothing to say
+any changes? ─► one email listing all of them ─► then update `alerts`
+```
+
+trace one outage. immich's container dies at 10:02. the 10:05 run stores a red row: one red, so nothing is sent. the 10:10 run stores a second, and immich isn't in `alerts`, so the email "down: immich" goes out and `alerts` gets a row saying immich has been down since 10:05. every later red run finds that row and stays quiet. the container is back at 10:43, the 10:45 run is green, the email says "immich is back, after 40 min", and the row is deleted.
+
+- **why two reds for down.** when this was built, the page's history held 4 red spells, and each lasted exactly one check (`no answer in 5s`). emailing on the first red would have been 4 false alarms and no real ones. the cost is hearing about a real outage 5 minutes later. one green is enough for a recovery.
+- **why one email per run.** when the box loses power, every self-hosted app goes red in the same run. that's one event, so it's one email.
+- **why the send comes before the write.** if the send fails, `alerts` is unchanged, so the next run sees the same change and tries again. if the send works and the write then fails, the email is sent twice. a duplicate is better than silence.
+- **heartbeats need no special case.** a job that stopped reporting is a red row like any other.
+
+### how a worker sends email without touching the domain's mail
+
+**wrong model:** to send email from cloudflare you turn on email routing, which takes over the domain's MX records. **why it fails:** MX records say where *incoming* mail goes, and the apex's point at icloud. routing is cloudflare's incoming product. **replacement model:** sending is a separate product, email sending, set up per domain name. ours is set up for `uptime.adhikrish.cloud` alone.
+
+its six dns records all sit under that name: three MX and an spf record on `cf-bounce.uptime` (where bounces return to), a dkim key (the signature that proves the mail is ours) and a dmarc policy of `reject` (mail claiming to be from this name without that proof is refused). the apex's MX, spf and dmarc records aren't involved.
+
+on the workers free plan, email sending delivers only to *verified destination addresses*, ones whose owner clicked a link from cloudflare. those sends are free and don't count toward any quota. the worker's `EMAIL` binding is narrower still: one sender, one recipient, both in `src/alerts.ts`. to change the recipient, verify the new address first (`cf email-routing addresses create`), then change it there.
+
+### what the emails can't tell you
+
+the uptime worker can't report its own death. if its timer stops, or cloudflare's email is down, nothing arrives. cloudflare's own "tunnel health alert" is a second alarm for the box that doesn't depend on this worker, so a dead box usually means two emails.
+
+### testing it
+
+`npm test` in `private/admin` builds the worker and runs it on a local database with a fake internet and a fake mail server: a blip, a dead box, a recovery and an outage in the same run, an email that won't send, and a job that stops reporting. every email it sent lands in `test/artifacts/alerts.json`.
+
 ## the page never probes
 
 the public page only reads the database.
@@ -192,19 +229,21 @@ the general lesson: check where each feature applies before building on it, and 
 
 ## predicting what happens
 
-1. **the thinkpad loses power.** the next run probes every self-hosted app, cloudflare can't reach the tunnel, and each stores a `530`, shown as "tunnel unreachable". the site and senior intern stay green, because they don't depend on the box.
+1. **the thinkpad loses power.** the next run probes every self-hosted app, cloudflare can't reach the tunnel, and each stores a `530`, shown as "tunnel unreachable". the run after that sends one email naming them all. the site and senior intern stay green, because they don't depend on the box.
 2. **someone reloads the uptime page 10,000 times.** each load is a few database reads. the box sees nothing, and no probe runs.
 3. **someone requests `uptime.adhikrish.cloud/_probe`.** 404. no key, no run.
 4. **senior intern's database has an outage.** `SELECT 1` fails, `/_health` returns 503, and senior intern turns red with "server error 503", even though its worker is fine.
 5. **cloudflare runs the timer in europe.** the self-hosted numbers don't change, because they're probed from singapore. senior intern's number doesn't change either, because it times itself.
-6. **you add a new self-hosted app.** add one entry to `services.json` with its url and, if it has one, a health path. it gets probed from singapore along road 3. see [`add-a-service.md`](add-a-service.md).
-7. **you add a new cloudflare worker.** add it to `services.json` with `"cloudflare": true` and a `health` url. give it a `/health` that checks what it depends on and answers `{ ok, ms }`. if it has a database, place it next to that database's primary.
+6. **a service fails one check and answers the next.** its hour turns red on the page. no email.
+7. **you add a new self-hosted app.** add one entry to `services.json` with its url and, if it has one, a health path. it gets probed from singapore along road 3. see [`add-a-service.md`](add-a-service.md).
+8. **you add a new cloudflare worker.** add it to `services.json` with `"cloudflare": true` and a `health` url. give it a `/health` that checks what it depends on and answers `{ ok, ms }`. if it has a database, place it next to that database's primary.
 
 ## what it costs
 
-each run sends one request per service, 8 every 5 minutes, about 2,300 a day, roughly 2% of the free plan's 100,000. senior intern's check adds one tiny database read per run. each run writes 8 rows, and old rows are deleted once a day after 30 days. a page view is a few database reads.
+each run sends one request per service, 8 every 5 minutes, about 2,300 a day, roughly 2% of the free plan's 100,000. senior intern's check adds one tiny database read per run. each run writes 8 rows, and old rows are deleted once a day after 30 days. deciding whether to email reads the newest two rows per service, every run. a page view is a few database reads.
 
 ## open questions
 
 - whether a service binding to a placed worker is meant to run that worker placed. the docs suggest yes, and our measurement said no. we avoid relying on it.
+- if the run near singapore fails as a whole, the self-hosted apps get no new rows, and no row means no change, so there's no email. the page keeps showing their last rows.
 - the probes measure each service from near where it lives, so they show its health, not what a visitor elsewhere would see. that's on purpose: this page answers "is it up and healthy", not "how fast is it for you".

@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
+    "test": "cf build && node --test test/alerts.test.ts",
     "deploy": "cf d1 migrations apply 4ec47cb9-170e-4c74-a5f0-ddece6429df7 && cf deploy --secrets-file secrets.env"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.1",
     "@cloudflare/workers-types": "5.20261118.1",
     "cf": "1.0.0-rc.1",
+    "miniflare": "5.20261117.0-beta",
     "typescript": "5.9.3",
     "vite": "8.3.8"
   }
