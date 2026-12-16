@@ -374,6 +374,10 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
     expect(links.map((l) => [l.text, l.href, l.on])).toEqual([["skills", "/skills", path.startsWith("/skills")], ["agents", "/agents", false]]);
   }
   expect((await call("forecaster notes", "/skills/forecaster", { token })).body).toContain('<a class="back" href="/skills" aria-label="back to skills">←</a>');
+  // added to the home screen, every page names its own icon, and it's there
+  expect(before).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png">');
+  const icon = await fetch(`http://localhost:${port}/apple-touch-icon.png`, { headers: { "cf-access-jwt-assertion": token } });
+  expect([icon.status, icon.headers.get("content-type")]).toEqual([200, "image/png"]);
   // a coach's page: readable time on the left, the thought on the right, newest first, only that coach
   const page = (await call("fitness coach notes", "/skills/fitness-coach", { token })).body as string;
   expect(page).toContain("<h1>fitness coach</h1>");

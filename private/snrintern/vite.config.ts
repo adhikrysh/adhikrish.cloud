@@ -1,6 +1,6 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createHash } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, defineConfig, type Plugin, type Rolldown } from "vite";
@@ -16,6 +16,7 @@ function headers() {
   mkdirSync(files, { recursive: true });
   // every name changes with what's in the file (a hash), so a browser may keep it forever
   writeFileSync(join(files, "_headers"), "/_*\n  Cache-Control: public, max-age=31536000, immutable\n");
+  copyFileSync(here("apple-touch-icon.png"), join(files, "apple-touch-icon.png")); // the home screen icon, at the path ios asks for
 }
 
 /** The browser code in src, one file each: `import { path } from "virtual:day"` is where it's served, the same in dev. */
