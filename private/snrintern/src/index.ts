@@ -2,7 +2,7 @@
 //   /_health         readiness for the uptime page (underscored like every system path, so no tab slug can shadow it)
 //   /api/...         json api (src/api.ts): dots and scripts
 //   /                the first tab (daily)
-//   /<tab>, /<tab>/<id>, /coaches/<coach>, /coaches/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
+//   /<tab>, /<tab>/<id>, /skills (every coach), /skills/<coach>, /skills/<coach>/skill, /agents (what the agents are told)  read-only pages (src/page.ts). all writes go through the api,
 //   except the hourly garmin sync (src/garmin.ts), which writes the health, training and body tabs directly.
 //   /_map-*.js, /_day-*.js, /_trends-*.js   browser code: files cloudflare serves without running this (vite.config.ts)
 // Every request that gets here, except /_health, must carry the jwt cloudflare access signs for requests it let in.
@@ -17,13 +17,13 @@ import { sync, syncTrack } from "./garmin.ts";
 import { dailyRoute, drawnDays } from "./daily.ts";
 import { meetingsStatement, written } from "./meetings.ts";
 import type { Meeting } from "./day/model.ts";
-import { agentsPage, coachPage, dailyPage, rowPage, skillPage, tabPage, type Site } from "./page.ts";
+import { agentsPage, coachPage, dailyPage, rowPage, skillPage, skillsPage, tabPage, type Site } from "./page.ts";
 
 type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
 const design = { base, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
-const RESERVED = new Set(["api", "agents", "coaches"]); // paths that are never a tab
+const RESERVED = new Set(["api", "agents", "skills"]); // paths that are never a tab
 let caller: ReturnType<typeof verifier> | undefined; // one key cache per isolate
 
 export default {
@@ -74,8 +74,8 @@ export default {
     if (!read) return html("not found", 404);
     const site: Site = { design, tabs: read.tabs, writers: read.writers };
     if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(site, env.DB)); // what every agent is told
-    if (slug === "coaches") {
-      const found = id && !name ? await coachPage(site, env.DB, id) : id && name === "skill" ? await skillPage(site, id) : null;
+    if (slug === "skills") {
+      const found = !id ? skillsPage(site) : !name ? await coachPage(site, env.DB, id) : name === "skill" ? await skillPage(site, id) : null;
       return found ? html(found) : html("not found", 404);
     }
     const tab = read.tabs.find((t) => (slug ? t.slug === slug : !t.hidden));

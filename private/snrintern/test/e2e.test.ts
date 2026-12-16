@@ -339,23 +339,26 @@ test("skills are served by the api and named in the agent's instructions, so it 
   expect((await call("skills are read-only", "/api/_skills/fitness-coach", { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
 });
 
-test("a coach keeps its memory as notes; each coach gets a link at the top right of every page, and a page of its thoughts, newest first", async () => {
+test("a coach keeps its memory as notes; the skills page lists every coach, each with a page of its thoughts, newest first", async () => {
   const token = await me(), agent = await dots();
-  // every coach is at the top right of every page the moment its skill exists, before it has written anything; its page says so
-  const before = (await call("home before notes", "/", { token })).body as string;
+  // every coach is on the skills page the moment its skill exists, before it has written anything; its page says so
+  const coachesOf = (html: string) => [...html.matchAll(/<li><a href="(\/skills\/[^"]+)">([^<]+)<\/a>/g)].map((m) => m[2]);
+  const before = (await call("skills before notes", "/skills", { token })).body as string;
   const skilled = ["daily planner", "fitness coach", "forecaster"];
-  expect(side(before).map((l) => l.text)).toEqual([...skilled, "agents", "uptime"]);
-  const empty = (await call("planner with no notes", "/coaches/daily-planner", { token })).body as string;
+  expect(coachesOf(before)).toEqual(skilled);
+  expect(before).toContain('<p class="snippet">you help adhi get better at predicting');
+  expect(side(before)).toEqual([{ text: "skills", href: "/skills", on: true }, { text: "agents", href: "/agents", on: false }]);
+  const empty = (await call("planner with no notes", "/skills/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
   expect(empty).toContain("nothing remembered yet.");
   // a coach with a skill links to it, and the skill renders as a page: the same file agents read
-  expect(empty).toContain('<p class="links"><a href="/coaches/daily-planner/skill">skill</a></p>');
-  const skill = (await call("planner's skill page", "/coaches/daily-planner/skill", { token })).body as string;
-  expect(skill).toContain('<a class="back" href="/coaches/daily-planner" aria-label="back to daily planner">←</a>');
+  expect(empty).toContain('<p class="links"><a href="/skills/daily-planner/skill">skill</a></p>');
+  const skill = (await call("planner's skill page", "/skills/daily-planner/skill", { token })).body as string;
+  expect(skill).toContain('<a class="back" href="/skills/daily-planner" aria-label="back to daily planner">←</a>');
   expect(skill).toContain("<h1>daily planner</h1>");
   expect(skill).toContain("<h2>the bottleneck</h2>");
   expect(skill).toContain("<strong>bets</strong> are the forecaster&#39;s");
-  expect((await call("no skill page for a coach without one", "/coaches/a-coach-with-no-skill/skill", { token })).status).toBe(404);
+  expect((await call("no skill page for a coach without one", "/skills/a-coach-with-no-skill/skill", { token })).status).toBe(404);
   writeFileSync(join(artifacts, "page-skill.html"), skill);
   const note = (at: string, coach: string, text: string) => send(agent, "/api/notes", { at, coach, note: text });
   await note("2026-11-20T07:05-08:00", "fitness coach", "access: gym and pool, no bike.");
@@ -364,21 +367,21 @@ test("a coach keeps its memory as notes; each coach gets a link at the top right
   await note("2026-11-26T09:30-08:00", "a coach with no skill", "still listed, because it has notes.");
   expect((await note("2026-11-27", "fitness coach", "no time")).body.error).toContain("time"); // a note says when, to the minute
   expect((await send(agent, "/api/notes", { at: "2026-11-27T10:00-08:00", note: "who wrote this?" })).body.error).toStartWith('"coach" is required');
-  // every page: the coaches, what the agents are told, uptime
-  for (const path of ["/", "/people", "/coaches/forecaster"]) {
+  // a coach that only writes notes is listed too; every page has the skills and what the agents are told at its right, nothing else
+  expect(coachesOf((await call("skills after notes", "/skills", { token })).body as string)).toEqual(["a coach with no skill", ...skilled]);
+  for (const path of ["/", "/people", "/skills/forecaster"]) {
     const links = side((await call(`top of ${path}`, path, { token })).body as string);
-    expect(links.map((l) => l.text)).toEqual(["a coach with no skill", ...skilled, "agents", "uptime"]);
-    expect(links.map((l) => l.href)).toEqual(expect.arrayContaining(["/coaches/a-coach-with-no-skill", "/agents", "https://uptime.adhikrish.cloud/"]));
-    expect(links.map((l) => l.href)).not.toContain("/notes"); // the tab itself stays hidden
+    expect(links.map((l) => [l.text, l.href, l.on])).toEqual([["skills", "/skills", path.startsWith("/skills")], ["agents", "/agents", false]]);
   }
+  expect((await call("forecaster notes", "/skills/forecaster", { token })).body).toContain('<a class="back" href="/skills" aria-label="back to skills">←</a>');
   // a coach's page: readable time on the left, the thought on the right, newest first, only that coach
-  const page = (await call("fitness coach notes", "/coaches/fitness-coach", { token })).body as string;
+  const page = (await call("fitness coach notes", "/skills/fitness-coach", { token })).body as string;
   expect(page).toContain("<h1>fitness coach</h1>");
   const times = [...page.matchAll(/<time>([^<]+)<\/time>/g)].map((m) => m[1]);
   expect(times).toEqual(["nov 27, 6:42 pm", "nov 20, 7:05 am"]);
   expect(page).toContain("<p>shins sore after the long run. holding run volume, more calf and tibialis work.\nrecheck in a week.</p>");
   expect(page).not.toContain("this week's constraint");
-  expect((await call("unknown coach", "/coaches/nobody", { token })).status).toBe(404);
+  expect((await call("unknown coach", "/skills/nobody", { token })).status).toBe(404);
   writeFileSync(join(artifacts, "page-coach.html"), page);
 });
 
@@ -992,7 +995,7 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   // every tab that isn't hidden, in this order on every page: your days first, then the body, then everyone else
   const order = ["daily", "training", "health", "people", "predictions", "recommendations"];
   expect(bar(home)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: slug === "daily" })));
-  for (const path of ["/people", "/coaches/forecaster", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
+  for (const path of ["/people", "/skills", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
   // / is daily itself, not a list of links and not a redirect
   expect(home).toContain('<a class="on" href="/daily" aria-current="page">daily</a>');
   expect(home).toContain('id="page-data"');

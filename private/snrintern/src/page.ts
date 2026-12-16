@@ -1,6 +1,6 @@
 // The read-only pages: a tab (the search, its views, then its rows unless the views already show them all), a row (everything about it).
-// Every page has the same frame, as wide as the window: on top the tabs, and at the right the coaches, what the agents are told, and
-// uptime. Under it a tab's search, always at the top right, then the page: the whole width, or a reading column in the middle.
+// Every page has the same frame, as wide as the window: on top the tabs, and at the right the skills and what the agents are told. On a
+// phone they are one line, swiped sideways. Under it a tab's search, always at the top right, then the page: the whole width, or a reading column in the middle.
 // Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { TRAINING } from "./activities.ts";
@@ -28,19 +28,29 @@ import { matches, renderViews, VIEW_CSS } from "./views.ts";
 const AHEAD = `\n<script type="speculationrules">${JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/api/*" } }] }, eagerness: "moderate" }] })}</script>`;
 /** What every page is framed with: the tabs and everyone who has written notes (db.frame), and the shared css. */
 export type Site = { design: Design; tabs: Tab[]; writers: string[] };
-type Page = { title: string; body: string; css?: string; at?: string; back?: { href: string; label: string }; schema?: Tab; search?: string; wide?: boolean };
+type Page = { title: string; body: string; css?: string; at?: string; here?: "skills" | "agents"; back?: { href: string; label: string }; schema?: Tab; search?: string; wide?: boolean };
 
-/** Every page goes through here. `at` is the tab it belongs to, lit in the bar; `back` puts an arrow to its parent before the bar, on
+/** Every page goes through here. `at` is the tab it belongs to, lit in the bar, and `here` the link at its right; `back` puts an arrow to its parent before the bar, on
  * every page below a tab; `schema` links the tab's definition at the bottom; `search` goes to the top right; `wide` is a page that uses
  * the whole window. */
-function page(site: Site, { title, body, css = "", at, back, schema, search, wide }: Page): string {
+function page(site: Site, { title, body, css = "", at, here, back, schema, search, wide }: Page): string {
+  const link = (href: string, name: string, on: boolean) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ""}>${escape(name)}</a>`;
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
-    + site.tabs.filter((t) => !t.hidden).map((t) => `<a href="/${t.slug}"${t.slug === at ? ' class="on" aria-current="page"' : ""}>${escape(t.label)}</a>`).join("");
-  const side = [...coaches(site).map((c) => [`/coaches/${coachSlug(c)}`, c]), ["/agents", "agents"], ["https://uptime.adhikrish.cloud/", "uptime"]];
-  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div>${tabs}</div><div class="elsewhere">${side.map(([href, name]) => `<a href="${href}">${escape(name)}</a>`).join("")}</div>`,
+    + site.tabs.filter((t) => !t.hidden).map((t) => link(`/${t.slug}`, t.label, t.slug === at)).join("");
+  const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
+  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div>${tabs}</div><div class="elsewhere">${side}</div>${LIT}`, head: HEAD, viewport: ", viewport-fit=cover",
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css });
 }
+/** Added to the home screen, it opens as its own app: black to the top of the screen (the bar keeps clear of the notch, see CSS), named
+ * senior intern, with the same photo as the favicon, from the public site, which isn't behind access. */
+const HEAD = `<meta name="apple-mobile-web-app-title" content="senior intern">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000">
+<link rel="apple-touch-icon" href="https://adhikrish.cloud/logo.png">
+`;
+/** On a phone the bar is one line that scrolls sideways: this brings the lit link into it, before the first paint. */
+const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySelector("a.on");if(a&&n.scrollWidth>n.clientWidth)n.scrollLeft=a.offsetLeft-n.clientWidth/3}</script>`;
 
 const CSS = `
   /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
@@ -49,10 +59,10 @@ const CSS = `
   .reading { max-width: none; }
   /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
      its links go without underlines */
-  nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: 16px 0 12px; }
+  nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: calc(16px + env(safe-area-inset-top)) 0 12px; }
   nav[aria-label="site"] > div { display: flex; flex-wrap: wrap; gap: 0 22px; align-items: baseline; }
   nav[aria-label="site"] a { padding-block: 8px; font-size: var(--fs-tiny); text-decoration: none; } nav a.on { color: var(--bright); }
-  nav .elsewhere a { color: var(--faint); } nav a:hover, nav .elsewhere a:hover { color: var(--bright); }
+  nav .elsewhere a { color: var(--faint); } nav a:hover, nav .elsewhere a:hover, nav .elsewhere a.on { color: var(--bright); }
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
   .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
@@ -130,7 +140,7 @@ const CSS = `
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
   /* a phone gets the same page with its sides under each other, and the search across it */
-  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } .life { padding: 0; } nav[aria-label="site"] { padding-top: 8px; } nav[aria-label="site"] > div { column-gap: 8px; } nav[aria-label="site"] a { padding-block: 6px; } nav[aria-label="site"] a.back { flex-basis: 100%; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
+  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } .life { padding: 0; } nav[aria-label="site"] { flex-wrap: nowrap; gap: 0 24px; padding: calc(12px + env(safe-area-inset-top)) 0 8px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } nav[aria-label="site"]::-webkit-scrollbar { display: none; } nav[aria-label="site"] > div { flex-wrap: nowrap; flex: none; column-gap: 18px; } nav .elsewhere { padding-right: 24px; } nav[aria-label="site"] a { padding-block: 8px; white-space: nowrap; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
   /* an iphone zooms the whole page into any field smaller than 16px, and it has no key to press */
   @media (pointer: coarse) { .search input { font-size: var(--fs-body); } .search kbd { display: none; } }
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
@@ -252,10 +262,18 @@ const titleOf = (tab: Tab, row: db.Row, where: "aside" | "detail") => {
   return p ? escape(day(p, where === "detail" ? "long" : "short")) : escape(v);
 };
 
-// ---- coaches: each coach's memory (the hidden notes tab), on its own page. a coach reads many tabs, so it sits outside them ----
+// ---- skills: each coach's procedure and its memory (the hidden notes tab), on their own pages. a coach reads many tabs, so it sits outside them ----
 const coachSlug = (coach: string) => coach.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 /** every coach: each skill's, the moment it exists, and any other that has written notes; alphabetical */
 const coaches = (site: Site) => [...new Set([...SKILL_COACHES, ...site.writers])].sort();
+/** what a skill is for: the first paragraph under its heading */
+const purpose = (coach: string) => SKILL_OF[coach] ? (SKILLS[SKILL_OF[coach]].split(/\n\s*\n/).find((p) => !p.startsWith("#")) ?? "").trim() : "";
+
+/** Every coach, each linking to its page. */
+export function skillsPage(site: Site): string {
+  const items = coaches(site).map((c) => `        <li><a href="/skills/${coachSlug(c)}">${escape(c)}</a>${purpose(c) ? `<p class="snippet">${escape(purpose(c))}</p>` : ""}</li>`);
+  return page(site, { title: "skills", here: "skills", body: `      <ul class="project-list">\n${items.join("\n")}\n      </ul>` });
+}
 
 /** One coach's notes, newest first: when it wrote each, readable and in the time it was written, on the left; the thought on the right. */
 export async function coachPage(site: Site, database: D1Database, slug: string): Promise<string | null> {
@@ -265,9 +283,9 @@ export async function coachPage(site: Site, database: D1Database, slug: string):
   const when = (v: unknown) => { const p = parse(String(v ?? "")); return p ? `${day(p, "short")}${clock(p) ? `, ${clock(p)}` : ""}` : ""; };
   const items = rows.map((r) => `        <li><time>${escape(when(r.at))}</time><p>${escape(String(r.note ?? ""))}</p></li>`);
   // a coach with a skill links to it: the instructions it follows, rendered, so he can read what it was told
-  const body = `      <h1>${escape(coach)}</h1>${SKILL_OF[coach] ? `\n      <p class="links"><a href="/coaches/${slug}/skill">skill</a></p>` : ""}
+  const body = `      <h1>${escape(coach)}</h1>${SKILL_OF[coach] ? `\n      <p class="links"><a href="/skills/${slug}/skill">skill</a></p>` : ""}
 ${rows.length ? `      <ul class="notes">\n${items.join("\n")}\n      </ul>` : `      <p class="empty">nothing remembered yet.</p>`}`;
-  return page(site, { title: coach, body, css: NOTES_CSS });
+  return page(site, { title: coach, here: "skills", back: { href: "/skills", label: "skills" }, body, css: NOTES_CSS });
 }
 
 /** Markdown as html. Loaded when a page needs it: reading the library took half of every fresh start of the worker. */
@@ -276,7 +294,7 @@ const rendered = async (md: string) => (await import("marked")).marked.parse(md,
 /** What every agent is told, exactly as GET /api/_agents returns it (his AGENTS.md, then how to use senior intern), rendered. */
 export async function agentsPage(site: Site, database: D1Database): Promise<string> {
   const body = `      <article class="skill">\n${await rendered(await instructions(database))}      </article>`;
-  return page(site, { title: "what the agents are told", body, css: SKILL_CSS });
+  return page(site, { title: "what the agents are told", here: "agents", body, css: SKILL_CSS });
 }
 
 /** A coach's skill, the markdown file agents read at /api/_skills/<name>, rendered as a page; back goes to the coach. */
@@ -284,7 +302,7 @@ export async function skillPage(site: Site, slug: string): Promise<string | null
   const coach = SKILL_COACHES.find((c) => coachSlug(c) === slug);
   if (!coach) return null;
   const body = `      <article class="skill">\n${await rendered(SKILLS[SKILL_OF[coach]])}      </article>`;
-  return page(site, { title: `${coach}'s skill`, back: { href: `/coaches/${slug}`, label: coach }, body, css: SKILL_CSS });
+  return page(site, { title: `${coach}'s skill`, here: "skills", back: { href: `/skills/${slug}`, label: coach }, body, css: SKILL_CSS });
 }
 const SKILL_CSS = `
   .skill { margin-top: 0; overflow-wrap: anywhere; }

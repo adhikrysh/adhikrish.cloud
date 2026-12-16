@@ -14,18 +14,18 @@ export function escape(value: unknown): string {
     .replaceAll('"', "&quot;");
 }
 
-/** A full html document in the site's reading layout. `css` adds page-specific rules. */
-export function page({ design, title, nav, body, css = "" }: { design: Design; title: string; nav: string; body: string; css?: string }): string {
+/** A full html document in the site's reading layout. `css` adds page-specific rules; `head` adds tags to the head, and `viewport` to its viewport. */
+export function page({ design, title, nav, body, css = "", head = "", viewport = "" }: { design: Design; title: string; nav: string; body: string; css?: string; head?: string; viewport?: string }): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0${viewport}">
 <meta name="robots" content="noindex">
 <title>${escape(title)}</title>
 <link rel="preload" href="${FONT}" as="font" type="font/woff2" crossorigin>
 <link rel="icon" type="image/png" sizes="96x96" href="https://adhikrish.cloud/assets/favicon-d2c62bf5320a.png">
-<style>
+${head}<style>
 ${design.base.replace("url('/assets/inter-latin-c940764593d0.woff2')", `url('${FONT}')`)}${design.list}${css}
 </style>
 </head>
