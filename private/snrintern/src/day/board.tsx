@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { matches, statusClass, statusOf, usePick, useUi } from "./bits.tsx";
-import { backlogOf, BLOCKS, dateOf, isCarried, type Task } from "./model.ts";
+import { backlogOf, BLOCKS, dateOf, feeds, isCarried, type Task } from "./model.ts";
 import { startOf } from "./time.ts";
 
+/** A task, and under it the goal it feeds, when it feeds one. */
 function Card({ t }: { t: Task }) {
-  const { open } = useUi(), { props, more } = usePick(t, "card");
-  return <button type="button" className={`card ${statusClass(t)}${more}`} {...props} onClick={(e) => open({ id: t.id }, e.currentTarget)}>{t.title}</button>;
+  const { open, titles } = useUi(), { props, more } = usePick(t, "card"), goal = feeds(t, titles);
+  return <button type="button" className={`card ${statusClass(t)}${more}`} {...props} onClick={(e) => open({ id: t.id }, e.currentTarget)}>{t.title}{goal?.level === "week" && <small className="feeds">{goal.title}</small>}</button>;
 }
 export const blockFrom = (t: Task) => startOf(t) ?? BLOCKS.find(([n]) => n === t.block)?.[1] ?? 1440;
 /** The day's own first, then what was carried, latest day first. */

@@ -226,29 +226,33 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.locator(".day2").waitFor();
   assert.equal(new URL(page.url()).pathname, "/daily");
 
-  /* the weekly page. a goal of its own week, tasks under their days */
+  /* the weekly page: each week a list of goals, newest first, each with the vision it feeds and the tasks that feed it */
   const goal = await plan({ title: "ship the billing page", level: "week", start: shift(-4), end: shift(2), serves: "founding a decacorn" });
   const stub = await plan({ title: "billing stub", start: today, serves: "ship the billing page" }), other2 = await plan({ title: "long run", start: today, serves: "4 zone 2 runs" });
-  const past = await plan({ title: "billing sketch", start: shift(-2), serves: "ship the billing page" });
-  const line = (name: string) => page.getByRole("region", { name, exact: true }), cell = (name: string, date: string) => line(name).locator(`[data-day="${date}"]`), task = (name: string) => page.locator(".wt", { hasText: name }).first();
+  await plan({ title: "billing sketch", start: shift(-2), serves: "ship the billing page" });
+  await plan({ title: "post the parcel", start: today });
+  const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const line = (name: string) => page.locator(".wk.now").locator(`.goal[data-goal="${slug(name)}"]`), tasksOf = async (name: string) => line(name).locator(".gt li").allInnerTexts();
   await page.goto(`${origin}/daily/week`);
   await line("ship the billing page").waitFor();
-  assert.equal(await page.locator(".wk4").count(), 4);
-  const order = await page.locator(".wk4.now .wl").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")));
-  assert.deepEqual(order.slice(0, 2), ["no protected deep work time", "two 3-hour mornings on the prototype"]); // the bottleneck, then what attacks it
-  assert.ok(order.indexOf("learn flip turns") > order.indexOf("ship the billing page")); // carried, so after this week's own
-  assert.match(await line("no protected deep work time").innerText(), /bottleneck, founding a decacorn/);
-  assert.equal(await cell("ship the billing page", today).locator(".wt").count(), 1);
+  assert.equal(await page.locator(".wk").count(), 4);
+  assert.ok(await page.locator(".wk").first().evaluate((n) => n.classList.contains("now")), "this week isn't first");
+  const order = await page.locator(".wk.now .goal").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-goal")));
+  assert.deepEqual(order.slice(0, 2), ["no-protected-deep-work-time", "two-3-hour-mornings-on-the-prototype"]); // the bottleneck, then what attacks it
+  assert.ok(order.indexOf("learn-flip-turns") > order.indexOf("ship-the-billing-page")); // carried, so after this week's own
+  assert.match(await line("no protected deep work time").locator(".gv").innerText(), /bottleneck, founding a decacorn/);
+  assert.match(await line("two 3-hour mornings on the prototype").locator(".gv").innerText(), /no protected deep work time, founding a decacorn/); // through the bottleneck
+  assert.equal(await line("finish chapter 3").locator(".gv.none").innerText(), "feeds no vision");
+  assert.deepEqual((await tasksOf("ship the billing page")).sort(), ["billing sketch", "billing stub"]);
+  assert.match(await page.locator(".wk.now .loose").innerText(), /tasks that feed no goal[\s\S]*post the parcel/);
   await page.screenshot({ path: join(out, "desktop-weeks.png"), fullPage: true });
-  // to tomorrow on its own line, then onto another goal's line: a new day, then a new goal
-  await drag(await middle(task("billing stub")), await middle(cell("ship the billing page", shift(1))));
-  await stored("dragged to tomorrow, still feeding its goal", () => row(stub), { start: shift(1), serves: "ship the billing page" });
-  await drag(await middle(task("long run")), await middle(cell("ship the billing page", today)));
-  await stored("dragged onto another goal's line", () => row(other2), { start: today, serves: "ship the billing page" });
-  // one still open from a day that's over is planned again, and that day keeps its record
-  await drag(await middle(task("billing sketch")), await middle(cell("ship the billing page", today)));
-  await stored("the sketch's old day", () => row(past), { status: "dropped", start: shift(-2) });
-  await stored("the sketch planned for today", async () => (await named("billing sketch")).find((r) => r.id !== past)!, { status: "open", start: today, serves: "ship the billing page" });
+  // a task opened feeds another goal
+  await page.locator(".wk.now .gt li", { hasText: "long run" }).getByRole("button", { name: "long run", exact: true }).click();
+  await sheet.getByRole("button", { name: "edit" }).click();
+  await sheet.getByLabel("feeds").selectOption("ship the billing page");
+  await sheet.getByRole("button", { name: "save" }).click();
+  await stored("a task given another goal", () => row(other2), { start: today, serves: "ship the billing page" });
+  await page.keyboard.press("Escape");
   // a goal opened: a new title takes its tasks along, and the bottleneck moves
   await line("ship the billing page").getByRole("button", { name: "ship the billing page", exact: true }).click();
   await sheet.getByRole("button", { name: "edit" }).click();
@@ -263,40 +267,42 @@ async function open(browser: import("playwright").Browser, context: object) {
   await stored("the old one isn't any more", () => row(limit.id), { bottleneck: undefined });
   await page.screenshot({ path: join(out, "desktop-goal.png") });
   await page.keyboard.press("Escape");
-  assert.equal(await line("ship billing").locator(".wt").count(), 4); // nothing was left behind: the stub, the run, the sketch and its record
-  // a tap on a vision leaves its lines lit; add a goal; finish one from its circle; take a carried one along
-  await line("ship billing").getByRole("button", { name: /triathlons/ }).click();
-  assert.ok(await line("two 3-hour mornings on the prototype").evaluate((n) => n.classList.contains("dim")));
-  await line("ship billing").getByRole("button", { name: /triathlons/ }).click();
-  await page.getByPlaceholder("add a goal").last().fill("sleep by eleven");
+  assert.deepEqual((await tasksOf("ship billing")).sort(), ["billing sketch", "billing stub", "long run"]); // nothing was left behind
+  // add a goal; finish one from its circle; take a carried one along
+  await page.getByPlaceholder("add a goal").first().fill("sleep by eleven");
   await page.keyboard.press("Enter");
   const added = await stored("a goal added", async () => (await named("sleep by eleven"))[0], { level: "week", start: shift(-4), end: shift(2), status: "open" });
   await line("sleep by eleven").getByRole("button", { name: /make it in progress/ }).click();
   await stored("its circle tapped", () => row(added.id), { status: "in progress", start: shift(-4) });
   const [flips] = await named("learn flip turns");
-  await line("learn flip turns").last().getByRole("button", { name: "learn flip turns", exact: true }).click();
+  await line("learn flip turns").getByRole("button", { name: "learn flip turns", exact: true }).click();
   await sheet.getByRole("button", { name: "take it into this week" }).click();
   await stored("the carried goal's own week", () => row(flips.id), { status: "dropped", start: flips.start });
   await stored("taken into this week", async () => (await named("learn flip turns")).find((r) => r.id !== flips.id)!, { status: "open", start: shift(-4), end: shift(2), serves: "triathlons" });
   await page.keyboard.press("Escape");
   await page.getByRole("searchbox").fill("billing");
-  assert.ok(await task("zone 2 run").evaluate((n) => n.classList.contains("nomatch")));
+  assert.ok(await page.locator(".wk.now .gt li", { hasText: "post the parcel" }).evaluate((n) => n.classList.contains("nomatch")));
   await page.getByRole("searchbox").fill("");
   await api("PATCH", `/${goal}`, { bottleneck: null }); await api("PATCH", `/${limit.id}`, { bottleneck: "yes" });
 
-  /* the visions page: a chip onto a year, the bar along, the sheet, a new one */
-  const year = (y: number) => page.locator(`[data-year="${y}"]`), bar = (name: string) => page.locator(".vbar", { hasText: name }).first(), [tri] = await named("triathlons");
+  /* the visions page: his life in weeks, a vision given ages, its weeks lit, the sheet, a new one */
+  const [tri] = await named("triathlons"), pills = (state: string) => page.locator(`.life-weeks rect.${state}`).count();
   await page.goto(`${origin}/daily/visions`);
-  await drag(await middle(page.locator(".vchip", { hasText: "triathlons" })), await middle(year(2031)));
-  await stored("a vision put on a year gets five whole ones", () => row(tri.id), { start: "2031-01-01", end: "2035-12-31" });
-  await bar("triathlons").waitFor();
-  const held2 = (await bar("triathlons").boundingBox())!, from33 = (await year(2033).boundingBox())!, to36 = (await year(2036).boundingBox())!;
-  await drag({ x: from33.x + from33.width / 2, y: held2.y + 10 }, { x: to36.x + to36.width / 2, y: held2.y + 10 }); // held by its third year
-  await stored("the year it was held by stays under the pointer", () => row(tri.id), { start: "2034-01-01", end: "2038-12-31" });
-  await bar("triathlons").click();
+  await page.locator(".life-weeks").waitFor();
+  const years = await page.evaluate(() => JSON.parse(document.getElementById("page-data")!.textContent!)).then((m: any) => m.last - m.born + 1);
+  assert.equal(await page.locator(".life-weeks rect").count(), years * 52);
+  const lived = Math.floor((Date.parse(today) - Date.parse("1990-01-01")) / (7 * 86_400_000));
+  // a line is a year from a birthday, 52 pills, and a year is a little over 52 weeks: each year lived loses under a pill
+  const white = await pills("lived"), age = Math.floor(lived / 52);
+  assert.ok(white <= lived && white >= lived - age - 1, `${white} white pills for ${lived} weeks lived`);
+  assert.equal(await pills("now"), 1);
+  assert.equal(await pills("plan"), 0); // no vision has years yet
+  await page.locator(".vchip", { hasText: "triathlons" }).click();
+  await sheet.getByLabel("from age").fill("41"); await sheet.getByLabel("from age").blur();
+  await stored("a vision given an age gets five whole years", () => row(tri.id), { start: "2031-01-01", end: "2035-12-31" });
   assert.match(await sheet.innerText(), /lately[\s\S]*4 zone 2 runs/);
   await sheet.getByLabel("to age").fill("52"); await sheet.getByLabel("to age").blur();
-  await stored("its last age, kept as a year", () => row(tri.id), { start: "2034-01-01", end: "2042-12-31" });
+  await stored("its last age, kept as a year", () => row(tri.id), { start: "2031-01-01", end: "2042-12-31" });
   await page.screenshot({ path: join(out, "desktop-vision.png") });
   await sheet.getByRole("button", { name: "edit" }).click();
   await sheet.getByLabel("title").fill("long triathlons"); await sheet.getByLabel("why").fill("the long ones");
@@ -304,6 +310,18 @@ async function open(browser: import("playwright").Browser, context: object) {
   await stored("reworded", () => row(tri.id), { title: "long triathlons", why: "the long ones" });
   await stored("its goals followed", async () => (await named("4 zone 2 runs"))[0], { serves: "long triathlons" });
   await page.keyboard.press("Escape");
+  // its years are green, and in the list; a second vision, then pointing at one leaves only its weeks green
+  const span = await pills("plan");
+  assert.ok(span >= 12 * 51 && span <= 12 * 53, `twelve years of green, not ${span}`);
+  assert.match(await page.locator(".vrow", { hasText: "long triathlons" }).innerText(), /2031 to 2042/);
+  const [deca] = await named("founding a decacorn");
+  await api("PATCH", `/${deca.id}`, { start: "2045-01-01", end: "2047-12-31" });
+  await page.reload(); await page.locator(".life-weeks").waitFor();
+  const both = await pills("plan");
+  await page.locator(".vrow", { hasText: "founding a decacorn" }).hover();
+  const one = await pills("plan");
+  assert.ok(one < both && one >= 3 * 51 && one <= 3 * 53, `pointing lights only its three years: ${one} of ${both}`);
+  await page.mouse.move(0, 0);
   await page.getByPlaceholder("add a vision").fill("live by the sea");
   await page.keyboard.press("Enter");
   const sea = await stored("a vision added", async () => (await named("live by the sea"))[0], { level: "life", status: "open" });
@@ -372,24 +390,20 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.getByRole("link", { name: "calendar", exact: true }).tap();
   await page.locator(".full1").waitFor(); await page.waitForTimeout(200);
   await page.screenshot({ path: join(out, "phone-week.png") });
-  // the four weeks start on today, and a goal's whole title is on screen; a finger moves a task to the next day
-  const flex = await plan({ title: "flex the ankles", start: today, serves: "4 zone 2 runs" });
+  // the weeks fit the phone: a goal, its vision and its tasks, and a finger opens a task
+  await plan({ title: "flex the ankles", start: today, serves: "4 zone 2 runs" });
   await page.goto(`${origin}/daily/week`);
-  const ankles = page.locator(".wt", { hasText: "flex the ankles" }), to = page.getByRole("region", { name: "4 zone 2 runs", exact: true }).locator(`[data-day="${shift(1)}"]`);
+  const ankles = page.locator(".wk.now .gt li", { hasText: "flex the ankles" });
   await ankles.waitFor();
-  const head = (await page.getByRole("region", { name: "4 zone 2 runs", exact: true }).locator(".wg").boundingBox())!;
-  assert.ok(head.x >= 0 && head.x + head.width <= 391, `a goal's line runs off the phone: ${JSON.stringify(head)}`);
-  const lift = await middle(ankles), drop = await middle(to), grip = { x: lift.x, y: lift.box.y + 5 };
-  assert.ok(lift.x > 0 && lift.x < 390, "today isn't in view on a phone");
-  await touch("touchstart", grip); await page.waitForTimeout(300); await touch("touchmove", { x: grip.x + 10, y: grip.y });
-  await page.locator(".lifted").first().waitFor();
-  for (const part of [0.5, 1]) await touch("touchmove", { x: grip.x + (drop.x - grip.x) * part, y: grip.y + (drop.y - grip.y) * part });
-  await page.locator(".wc.over").waitFor(); await page.waitForTimeout(80);
-  await touch("touchend", drop);
-  await stored("moved a day with a finger", () => row(flex), { start: shift(1), serves: "4 zone 2 runs" });
+  for (const n of await page.locator(".wk.now .goal").all()) { const box = (await n.boundingBox())!; assert.ok(box.x >= 0 && box.x + box.width <= 391, `a goal runs off the phone: ${JSON.stringify(box)}`); }
+  await ankles.getByRole("button", { name: "flex the ankles", exact: true }).tap(); await page.locator(".pop").waitFor();
+  await page.locator(".away").tap({ position: { x: 5, y: 5 } });
   await page.screenshot({ path: join(out, "phone-weeks.png"), fullPage: true });
+  // the life fits the phone, and a vision opens with a finger
   await page.goto(`${origin}/daily/visions`);
-  await page.locator(".vbar").first().tap(); await page.locator(".pop").waitFor();
+  const grid = (await page.locator(".life-weeks").boundingBox())!;
+  assert.ok(grid.x >= 0 && grid.x + grid.width <= 391, `the weeks run off the phone: ${JSON.stringify(grid)}`);
+  await page.locator(".vrow").first().tap(); await page.locator(".pop").waitFor();
   await page.screenshot({ path: join(out, "phone-vision.png") });
   await page.locator(".away").tap({ position: { x: 5, y: 5 } });
   await page.screenshot({ path: join(out, "phone-visions.png"), fullPage: true });

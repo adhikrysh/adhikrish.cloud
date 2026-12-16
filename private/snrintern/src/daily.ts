@@ -2,8 +2,8 @@
 //   /daily                  today: the bottleneck, then the board (with the backlog) beside three days by the hour
 //   /daily/<yyyy-mm-dd>     any day, the same
 //   ...?calendar=week|month the calendar on its own, around that day; &from=<date> is the day it goes back to
-//   /daily/week[/<date>]    four weeks, the last one around today or a date: each week's goals, with their tasks under the days
-//   /daily/visions          a life by decade, each vision over its years
+//   /daily/week[/<date>]    four weeks, the last one around today or a date: each week's goals, the vision each feeds, and their tasks
+//   /daily/visions          a life in weeks, each vision's years green on it
 // All three are adhi's to change: this file sends a page as data (the models below) and src/day draws and edits it in the browser,
 // through the same api the agents use. A tab opts in with the `horizons` view, which needs the fields below. What the agent decides,
 // this file only shows:
@@ -80,13 +80,13 @@ function weekBody(c: Ctx, date: string): string {
   const items = [...level(c, "day").filter(shows), ...level(c, "week").filter((t) => shows(t) || (weeks.some((w) => w.start === now.start) && isLate(t, now))), ...level(c, "life")];
   const arrow = (href: string, name: string, sign: string) => `<a class="arrow" href="${href}" aria-label="${name}">${sign}</a>`;
   return ways(c, "week", `<p class="when4">${arrow(`${base}/week/${shift(last.start, -1)}`, "earlier", "‹")}<b>${escape(`${dayMonth(first.start)} to ${dayMonth(last.end)}`)}</b>${arrow(weekHref(c, shift(last.end, 1)), "later", "›")}</p>`,
-    [["a month back", `${base}/week/${shift(first.start, -1)}`], ...(last.start === now.start ? [] : [["this week", `${base}/week`] as [string, string]]), ["a month on", weekHref(c, shift(last.start, 28))]])
+    last.start === now.start ? [] : [["this week", `${base}/week`]])
     + drawn(model(c, "week", date, weeks, items));
 }
 /** a life: the visions, and the last goals that fed each */
 function visionsBody(c: Ctx, birthday: string | undefined): string {
   const life = level(c, "life"), items = [...life, ...life.flatMap((v) => latelyFed(v, c.items, c.titles))];
-  return ways(c, "visions", birthday ? `<p class="left">${escape(liveLabel("weeks_left", birthday, at(c.today)))} left</p>` : "") + drawn(model(c, "visions", c.today, [], items, birthday ? lifeYears(birthday) : {}));
+  return ways(c, "visions", birthday ? `<p class="left">${escape(liveLabel("weeks_left", birthday, at(c.today)))} left</p>` : "") + drawn(model(c, "visions", c.today, [], items, birthday ? { ...lifeYears(birthday), birth: birthday } : {}));
 }
 
 export function dailyBody(tab: Tab, rows: db.Row[], today: string, route: Route, birthday?: string, meetings: Meeting[] = []): string {

@@ -17,10 +17,10 @@ export type CalendarState = { name: string; read_at: string | null; problem: str
 export type Week = { start: string; end: string };
 /** A page's data: which page, its date, today's date, and the items it draws at every level, with whatever those feed. `weeks` is
  * what it shows (the day's own week, or four of them), `now` the week today is in. `calendar` is the full calendar, with `from`
- * the day it was opened on. `meetings` are the ones stored; the browser asks for newer. `born` and `last` are the first and last year of a life. */
+ * the day it was opened on. `meetings` are the ones stored; the browser asks for newer. `born` and `last` are the first and last year of a life, and `birth` the day it began. */
 export type DayModel = {
   slug: string; hint: string; page: "day" | "week" | "visions"; date: string; today: string; now: Week; weeks: Week[]; items: Task[];
-  calendar?: "week" | "month"; from?: string; born?: number; last?: number; meetings?: Meeting[];
+  calendar?: "week" | "month"; from?: string; born?: number; last?: number; birth?: string; meetings?: Meeting[];
 };
 
 export const BLOCKS: [name: string, from: number, to: number][] = [["morning", 0, 720], ["afternoon", 720, 1020], ["evening", 1020, 1260], ["night", 1260, 1440]];

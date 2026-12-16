@@ -1,25 +1,24 @@
 // The daily, weekly and visions pages in the browser, over the data the worker put in the page: the board beside the day or the
-// calendar on its own, four weeks of goals, and a life by decade.
+// calendar on its own, four weeks of goals, and a life in weeks.
 import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
+import { DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useSensor, useSensors, type DragEndEvent, type DragMoveEvent } from "@dnd-kit/core";
 import { UiContext, type Landing, type Opened, type Ui } from "./bits.tsx";
 import { Board, boardOf } from "./board.tsx";
 import { Calendar, Full, PX, type Stretch } from "./calendar.tsx";
 import { countDown } from "./left.ts";
-import { dateOf, feeds, spanOf, titlesOf, type CalendarState, type Task } from "./model.ts";
+import { dateOf, titlesOf, type CalendarState, type Task } from "./model.ts";
 import { canLeave, move, toColumn } from "./moves.ts";
 import { Search } from "./search.tsx";
 import { Sheet } from "./sheet.tsx";
 import { read, Store, useStore } from "./store.ts";
 import { lengthOf, partsOf, snap, STEP } from "./time.ts";
-import { grabbed, landsOn, Visions, type Vision } from "./visions.tsx";
+import { Visions } from "./visions.tsx";
 import { Weeks } from "./weeks.tsx";
 
-type Held = { kind: "move" | "stretch"; task: Task } | Vision;
-type Zone = { kind: "column"; column: string } | { kind: "time"; date: string; from: number } | { kind: "day" | "untimed"; date: string }
-  | { kind: "goal"; date: string; row: Task | null } | { kind: "year"; year: number };
+type Held = { kind: "move" | "stretch"; task: Task };
+type Zone = { kind: "column"; column: string } | { kind: "time"; date: string; from: number } | { kind: "day" | "untimed"; date: string };
 const held = (e: { active: DragMoveEvent["active"] }) => e.active.data.current as Held;
 
 const HELD = 12; // a card is put on the hours from a little above the pointer: it's taller than half an hour
@@ -35,11 +34,6 @@ function landingAt(e: DragMoveEvent, today: string): Landing | null {
 /** Where the drag was picked up. */
 const pressed = ({ activatorEvent: e }: { activatorEvent: Event }) => { const p = "touches" in e ? (e as TouchEvent).touches[0] ?? (e as TouchEvent).changedTouches[0] : (e as MouseEvent); return { x: p.clientX, y: p.clientY }; };
 const stretched = (e: DragMoveEvent): Stretch => (held(e).kind === "stretch" ? { id: held(e).task.id, length: Math.max(STEP, snap(lengthOf(held(e).task) + e.delta.y / PX)) } : null);
-function grab(e: DragStartEvent) {
-  const h = held(e), { x, y } = pressed(e);
-  if (h.kind === "vision") grabbed.year = Number(document.elementsFromPoint(x, y).map((n) => n.closest<HTMLElement>("[data-year]")).find(Boolean)?.dataset.year ?? 0);
-  return h;
-}
 /** A calendar that hasn't answered for a quarter of an hour: what's drawn from it may be old. */
 function Quiet({ calendars }: { calendars: CalendarState[] }) {
   const lost = calendars.filter((c) => c.problem && Date.now() - Date.parse(c.read_at ?? "1970-01-01") > 900_000);
@@ -54,7 +48,7 @@ function App({ store }: { store: Store }) {
   // a mouse picks up after a few pixels; a finger after a short hold, so the page still scrolls
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 5 } }), useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }));
   const open = useCallback((what: Opened, by: Element) => setOpened({ what, at: by.getBoundingClientRect() }), []);
-  const lists = useMemo(() => ({ items, tasks: items.filter((t) => t.level === "day"), titles: titlesOf(items) }), [items]), { tasks, titles } = lists;
+  const lists = useMemo(() => ({ items, tasks: items.filter((t) => t.level === "day"), titles: titlesOf(items) }), [items]), { tasks } = lists;
   const parts = useMemo(() => meetings.flatMap(partsOf), [meetings]);
   const ui = useMemo<Ui>(() => ({ store, date, today, board, ...lists, meetings: parts, q, open, landing }), [store, date, today, board, lists, parts, q, open, landing]);
 
@@ -63,12 +57,9 @@ function App({ store }: { store: Store }) {
   const follow = (e: DragMoveEvent) => { const l = landingAt(e, today), s = stretched(e); setLanding((was) => (same(was, l) ? was : l)); setStretch((was) => (same(was, s) ? was : s)); };
   const drop = (e: DragEndEvent) => {
     over();
-    const h = held(e), { kind, task } = h, zone = e.over?.data.current as Zone | undefined;
+    const { kind, task } = held(e), zone = e.over?.data.current as Zone | undefined;
     if (kind === "stretch") return void move(store, task.id, { length: stretched(e)!.length });
     if (!zone) return;
-    // a dropped vision put back on a year is wanted again
-    if (zone.kind === "year") { if (h.kind === "vision") { const { from, to } = landsOn(task, zone.year, model); store.edit(task.id, { ...spanOf(from, to), ...(task.status === "dropped" ? { status: "open" } : {}) }); } return; }
-    if (zone.kind === "goal") return void move(store, task.id, { date: zone.date, ...(feeds(task, titles)?.id === zone.row?.id ? {} : { serves: zone.row?.title ?? null }) });
     if (zone.kind === "column") return void toColumn(store, task.id, zone.column, date);
     if (zone.kind === "time") { const at = landingAt(e, today); return at ? void move(store, task.id, { date: at.date, start: at.start }) : undefined; }
     move(store, task.id, { date: zone.date, ...(zone.kind === "untimed" ? { start: null } : {}) });
@@ -76,7 +67,7 @@ function App({ store }: { store: Store }) {
   const slot = document.querySelector("#day-search");
   return <UiContext value={ui}>
     {slot && createPortal(<Search model={model} shown={page === "day" ? Object.values(boardOf(tasks, date, today)).flat() : items} q={q} set={setQ} />, slot)}
-    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={(e) => { setDrag(grab(e)); document.body.classList.add("dragging"); }}
+    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={(e) => { setDrag(held(e)); document.body.classList.add("dragging"); }}
       onDragMove={follow} onDragOver={follow}
       onDragEnd={(e) => { document.body.classList.remove("dragging"); drop(e); }} onDragCancel={() => { document.body.classList.remove("dragging"); over(); }}>
       {page === "week" ? <Weeks /> : page === "visions" ? <Visions /> : model.calendar ? <Full model={model} stretch={stretch} /> : <><Quiet calendars={calendars} /><div className="day2"><Board /><Calendar stretch={stretch} /></div></>}

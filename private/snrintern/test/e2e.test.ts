@@ -1092,8 +1092,8 @@ test("daily: the day, four weeks and the visions each carry what they draw as da
 
   // visions: the years of a life, what's left of it, and the goals that fed each one
   const visions = (await call("daily visions", "/daily/visions", { token })).body as string;
-  expect(model(visions)).toMatchObject({ page: "visions", born: 1990, last: 2066 });
-  expect(visions).not.toContain("1990-01-01"); // the year is enough
+  // the grid of weeks lines up with his birthdays, so the page has the day; the weeks left beside the switch already said it
+  expect(model(visions)).toMatchObject({ page: "visions", born: 1990, last: 2066, birth: "1990-01-01" });
   expect(visions).toContain(`<p class="left">${weeksLeft()} left</p>`);
   expect(of(model(visions), "life").sort()).toEqual(["founding a decacorn", "ironmans", "triathlons"]);
   expect(of(model(visions), "week")).toEqual(expect.arrayContaining(["learn flip turns", "4 zone 2 runs", "two 3-hour mornings on the prototype"]));

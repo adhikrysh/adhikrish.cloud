@@ -56,22 +56,9 @@
   .dn { justify-self: start; font-size: var(--fs-tiny); color: var(--faint); line-height: 1.4; } .fc.now .dn { color: var(--bright); }
   .wt { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 5px; font-size: var(--fs-tiny); line-height: 1.25; color: var(--text); cursor: grab; } .wt .dot { --d: 8px; top: 4px; } .wt time { color: var(--muted); } .wt.done, .wt.partly { color: var(--muted); }
 
-  /* four weeks of goals. seven days need 640px, so a phone scrolls inside the box and starts on yesterday, while a goal's own line stays in
-     view, as wide as the box */
-  .scroll { overflow-x: auto; overscroll-behavior-x: contain; container-type: inline-size; } .w4 { min-width: 640px; display: grid; gap: 22px; position: relative; } .w7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  @container (max-width: 639px) { .w4 { width: 175cqw; min-width: 0; } } /* a phone shows four whole days */
-  .wd a { padding: 2px 5px; font-size: var(--fs-tiny); color: var(--faint); white-space: nowrap; border-bottom: 1px solid var(--ghost); } .wd a:hover { color: var(--hover); } .wd a.now { color: var(--bg); background: var(--text); border-radius: 4px 4px 0 0; }
-  .wl { border-bottom: 1px solid var(--line); } .wl.dim { opacity: 0.2; } .wg, .w4 .add { position: sticky; left: 0; width: 100cqw; } .wg { display: grid; grid-template-columns: 11px minmax(0, 1fr) fit-content(40%); gap: 8px; padding: 6px 5px 2px; font-size: var(--fs-small); line-height: 1.4; } .wg .dot { --d: 11px; top: 4px; } .wg.bn .tt { color: var(--bright); font-weight: 450; }
-  .wf { font-size: var(--fs-micro); line-height: 1.5; color: var(--faint); text-align: right; padding-top: 2px; } .wf button { padding: 0; text-align: right; } .wf button:hover, .wf [aria-pressed="true"] { color: var(--bright); } .loose { color: var(--faint); }
-  .wc { min-width: 0; min-height: 26px; padding: 3px 3px 6px 5px; border-left: 1px solid var(--line); display: grid; gap: 4px; align-content: start; overflow-wrap: anywhere; } .wc:first-child { border-left-color: transparent; } .wc.now { background: var(--surface); } .wc.over { box-shadow: inset 0 0 0 1.5px var(--bright); } .wt.dropped { color: var(--faint); }
-
-  /* a life: a line per decade, a column per year */
-  .tray h2 { line-height: 1.6; margin-bottom: 8px; } .tray > div { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; } .decades + .add { margin: 12px 0 22px; }
-  .vchip, .vbar { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; cursor: grab; } .vchip { padding: 4px 11px; border-radius: 6px; background: var(--ghost); color: var(--bright); font-size: var(--fs-small); text-align: left; }
-  .dec { display: grid; grid-template-columns: 38px minmax(0, 1fr); } .dec small { font-size: var(--fs-tiny); color: var(--faint); padding-top: 2px; } .yrs { position: relative; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); border-top: 1px solid var(--ghost); }
-  .yr { border-left: 1px solid var(--line); } .yr span { display: block; padding: 2px 4px; font-size: var(--fs-micro); color: var(--faint); } .yr.past { background: var(--surface); } .yr.now span { color: var(--bright); } .yr.end { border-color: transparent; } .yr.over { background: color-mix(in srgb, var(--bright) 12%, transparent); box-shadow: inset 0 0 0 1px var(--bright); }
-  .vbar { position: absolute; z-index: 1; height: 23px; padding: 0 8px; border-radius: 6px; background: var(--ghost); color: var(--text); font-size: var(--fs-tiny); line-height: 23px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: inset 0 0 0 1px var(--bg); }
-  .vbar.live { background: var(--text); color: var(--bg); } .vbar.cl { border-top-left-radius: 0; border-bottom-left-radius: 0; } .vbar.cr { border-top-right-radius: 0; border-bottom-right-radius: 0; } .nowv { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bright); pointer-events: none; }
+  /* visions with no years yet, or dropped: chips that open the vision */
+  .tray h2 { line-height: 1.6; margin-bottom: 8px; } .tray > div { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+  .vchip { padding: 4px 11px; border-radius: 6px; background: var(--ghost); color: var(--bright); font-size: var(--fs-small); text-align: left; }
 
   .sheet h2 { overflow-wrap: anywhere; } .sheet .when { margin-top: 6px; font-size: var(--fs-small); color: var(--muted); } .sheet .feeds { font-size: var(--fs-tiny); } .sheet .more { white-space: pre-line; }
   .join { display: block; margin-top: 16px; padding: 9px; border-radius: 10px; background: var(--bright); color: var(--bg); font-size: var(--fs-small); text-align: center; text-decoration: none; }
@@ -85,4 +72,28 @@
   .acts { display: flex; gap: 16px; margin-top: 18px; } .pop form .acts { position: sticky; bottom: -22px; margin-bottom: -22px; padding: 12px 0 22px; background: var(--raised); } /* save is in sight however long the form is */ .acts button, .acts a { padding: 0; color: var(--muted); font-size: var(--fs-small); text-decoration: underline; text-underline-offset: 2px; }
   .problem { position: fixed; z-index: 10; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 8px 16px; border-radius: 8px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--bad); font-size: var(--fs-small); }
   /* an iphone zooms the whole page into any field smaller than 16px */
-  @media (pointer: coarse) { :is(.plus, .arrow, .wf button, .ways .acts a) { position: relative; } :is(.plus, .arrow, .wf button, .ways .acts a)::after { content: ""; position: absolute; inset: -10px 0; } .add input, .fields input, .words :is(input, select, textarea) { font-size: var(--fs-body); } .fields { grid-template-columns: 1fr 1fr; } }
+  @media (pointer: coarse) { :is(.plus, .arrow, .ways .acts a) { position: relative; } :is(.plus, .arrow, .ways .acts a)::after { content: ""; position: absolute; inset: -10px 0; } .add input, .fields input, .words :is(input, select, textarea) { font-size: var(--fs-body); } .fields { grid-template-columns: 1fr 1fr; } }
+
+  /* visions: his life in weeks beside the list of visions, stacked on a phone */
+  .lifeview { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); gap: 24px 48px; align-items: start; }
+  @media (max-width: 860px) { .lifeview { grid-template-columns: minmax(0, 1fr); } }
+  .life-weeks { display: block; width: 100%; height: auto; }
+  .life-weeks rect.lived { fill: var(--text); } .life-weeks rect.now { fill: var(--bright); } .life-weeks rect.left { fill: var(--raised); } .life-weeks rect.plan { fill: var(--good); }
+  .life-weeks text { fill: var(--faint); font-size: var(--fs-micro); text-anchor: end; }
+  .vlist > ul { list-style: none; margin-bottom: 20px; }
+  .vrow { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; width: 100%; padding: 7px 0; text-align: left; font-size: var(--fs-small); color: var(--text); }
+  .vrow small { flex: none; font-size: var(--fs-tiny); color: var(--faint); } .vrow:hover span, .vrow:focus-visible span { color: var(--bright); } .vrow.done span { color: var(--faint); }
+
+  /* weekly: a list of each week's goals, the vision each feeds, and the tasks that feed it */
+  .wlist { max-width: 640px; display: grid; gap: 44px; }
+  .wk h2 { line-height: 1.6; margin-bottom: 16px; }
+  .goals { list-style: none; display: grid; gap: 20px; }
+  .gl { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 10px; align-items: start; font-size: var(--fs-body); line-height: 1.4; } .gl .dot { top: 5px; }
+  .goal.bn .gl .tt { color: var(--bright); font-weight: 450; }
+  .gv { margin: 2px 0 0 23px; font-size: var(--fs-tiny); color: var(--faint); }
+  .gt { list-style: none; margin: 8px 0 0 23px; display: grid; gap: 6px; font-size: var(--fs-small); line-height: 1.4; color: var(--muted); }
+  .gt li { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 9px; align-items: start; } .gt .dot { --d: 9px; top: 5px; }
+  .wk .loose { margin-top: 24px; } .wk .loose .gv { margin-left: 0; } .wk .loose .gt { margin-left: 0; } .wk .add { margin-top: 18px; }
+
+  /* a task card says the goal it feeds, under its title */
+  .card .feeds { display: block; margin-top: 3px; font-size: var(--fs-micro); line-height: 1.3; color: var(--faint); }
