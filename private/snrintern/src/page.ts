@@ -40,7 +40,9 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
   const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
   return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD, viewport: ", viewport-fit=cover",
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
-    css: CSS + css });
+    css: CSS + css })
+    // Replace the shared favicon so browsers never choose it over the home screen photo.
+    .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png">');
 }
 /** Added to the home screen, it opens as its own app: black to the top of the screen (the bar keeps clear of the notch, see CSS), named
  * senior intern, with its own icon (apple-touch-icon.png, copied into the served files by vite.config.ts). */
@@ -48,7 +50,6 @@ const HEAD = `<meta name="apple-mobile-web-app-title" content="senior intern">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="any" href="/apple-touch-icon.png">
 `;
 /** On a phone the bar is one line that scrolls sideways: this brings the lit link into it, before the first paint. */
 const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySelector("a.on");if(a&&n.scrollWidth>n.clientWidth)n.scrollLeft=a.offsetLeft-n.clientWidth/3}</script>`;
