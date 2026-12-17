@@ -2,6 +2,8 @@
 node_modules/
 .cloudflare/
 **/test/artifacts/
+# local secrets for `vite dev` (the cloudflare plugin reads them by convention); never in git
+.dev.vars
 
 # the agent's own instructions: personal, so never in this public repo. a link to the source of truth in drive (obsidian/ai-configs/built, which parity-check.sh writes)
 private/snrintern/senior-intern-AGENTS.md
