@@ -1168,6 +1168,10 @@ test("the daily, weekly and visions pages are yours to change, on a desktop and 
   await inBrowser("day.ts", await instinct(), day(0), artifacts);
 }, 180_000);
 
+test("the bar's tabs are yours to order: dragged with a mouse and held and slid with a finger, saved, and / opens the first", async () => {
+  await inBrowser("bar.ts", artifacts);
+}, 120_000);
+
 test("tabs and columns are added through the api, with no migration, and every change is logged", async () => {
   const token = await dots();
   const body = (await call("body schema", "/api/_tabs/body", { token })).body.tab;

@@ -60,6 +60,12 @@ export async function placeAfter(db: D1Database, slug: string, after: string): P
   await db.batch(order.map((s, i) => db.prepare("UPDATE tabs SET position = ? WHERE slug = ?").bind(i + 1, s)));
 }
 
+/** Puts the bar in this order: the tabs named, then any left out (hidden ones) in the order they had, renumbered 1, 2, 3... in one batch. */
+export async function setOrder(db: D1Database, slugs: string[]): Promise<void> {
+  const order = [...slugs, ...(await tabs(db)).map((t) => t.slug).filter((s) => !slugs.includes(s))];
+  await db.batch(order.map((s, i) => db.prepare("UPDATE tabs SET position = ? WHERE slug = ?").bind(i + 1, s)));
+}
+
 /** Deletes a tab that has no rows, and logs it. Returns false if it still has rows. */
 export async function deleteTab(db: D1Database, current: Tab, by: string): Promise<boolean> {
   if ((await count(db, current.slug)) > 0) return false;

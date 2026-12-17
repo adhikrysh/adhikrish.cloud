@@ -49,7 +49,7 @@ const API = {
   docs: "GET /api/_docs/<tab> (that tab's rules: read before your first write to it); GET /api/_docs/schema (changing tabs)",
   data: ["GET /api", "GET /api/<tab>?q=&limit=&offset= (pages: next_offset is null on the last)", "GET /api/<tab>/_views (the page's views as numbers: start here)", "GET /api/<tab>/<id>", "POST /api/<tab>", "PATCH /api/<tab>/<id>", "DELETE /api/<tab>/<id>"],
   meetings: "GET /api/_meetings?from=&to= (his own calendars' meetings, read now; dates, today and a week on without them)",
-  schema: ["GET /api/_tabs/<slug>", "PUT /api/_tabs/<slug>", "DELETE /api/_tabs/<slug>", "GET /api/_log"],
+  schema: ["GET /api/_tabs/<slug>", "PUT /api/_tabs/<slug>", "DELETE /api/_tabs/<slug>", "PUT /api/_order ({ tabs: [slug, ...] }: the bar's order)", "GET /api/_log"],
   field_types: ["text", "int (min, max, unit)", "number (decimals; min, max, unit)", "date (2026-11-18)", "datetime (2026-11-18 or 2026-11-18T09:30-08:00; time: true requires the time and offset)",
     "url", "enum (options: [...])", "lifts ('flat db press: 45x10, 50x8; pull up: bwx10, +25x6'; 50x8x3 = three sets; unit lb by default)",
     "ref (to: <tab>; the title of a row there, like \"Acme\"; many: true for a list; a name with no row creates it)"],
@@ -109,6 +109,17 @@ export async function handleApi(request: Request, database: D1Database, who: str
   if (first === "_log") {
     if (request.method !== "GET") return fail(405, "use GET");
     return json({ changes: await db.schemaLog(database, limit(50)) });
+  }
+
+  if (first === "_order") {
+    // the bar's order, as adhi drags it (src/page.ts): every tab named once, first to last; hidden tabs keep their place after them
+    if (second !== undefined) return fail(404, "use /api/_order");
+    if (request.method !== "PUT") return fail(405, "use PUT");
+    const raw = await body(), slugs = raw && typeof raw === "object" ? (raw as Record<string, unknown>).tabs : undefined;
+    const known = new Set((await db.tabs(database)).map((t) => t.slug));
+    if (!Array.isArray(slugs) || !slugs.length || slugs.some((s) => typeof s !== "string" || !known.has(s)) || new Set(slugs).size !== slugs.length) return fail(400, '"tabs" must list tab slugs, each once');
+    await db.setOrder(database, slugs as string[]);
+    return json({ tabs: (await db.tabs(database)).map((t) => t.slug) });
   }
 
   if (first === "_tabs") {

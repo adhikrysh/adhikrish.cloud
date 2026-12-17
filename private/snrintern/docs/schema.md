@@ -4,6 +4,7 @@ only when adhi asks to track something new. adding a tab or a column is one `PUT
 
 - add a column: `GET /api/_tabs/<slug>`, append to `fields`, `PUT` the whole definition back (without `slug` and `position`). existing rows just lack it. removing a field hides it; values stay.
 - a new tab: `PUT /api/_tabs/<slug>` with a definition; add `"after": "<slug>"` to place it in the bar after that tab. then tell adhi the repo needs `docs/<slug>.md` (its rules, served at `GET /api/_docs/<slug>`) and the tab named in `docs/core.md`; a test fails until both exist.
+- the bar's order is adhi's: he drags the tabs. `PUT /api/_order` with `{"tabs": [...]}` sets it, but only when he asks.
 - `DELETE /api/_tabs/<slug>` only works on an empty tab, and only when he asks.
 
 ## a definition

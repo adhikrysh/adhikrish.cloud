@@ -38,7 +38,7 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + site.tabs.filter((t) => !t.hidden).map((t) => link(`/${t.slug}`, t.label, t.slug === at)).join("");
   const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
-  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div>${tabs}</div><div class="elsewhere">${side}</div>${LIT}`, head: HEAD, viewport: ", viewport-fit=cover",
+  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD, viewport: ", viewport-fit=cover",
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css });
 }
@@ -52,6 +52,60 @@ const HEAD = `<meta name="apple-mobile-web-app-title" content="senior intern">
 /** On a phone the bar is one line that scrolls sideways: this brings the lit link into it, before the first paint. */
 const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySelector("a.on");if(a&&n.scrollWidth>n.clientWidth)n.scrollLeft=a.offsetLeft-n.clientWidth/3}</script>`;
 
+/** The tabs move: drag one sideways with a mouse, or hold it about half a second on a phone until it lifts and then slide it (a plain
+ * swipe still scrolls the bar). The others make way as it passes them, and letting go saves the order (PUT /api/_order) and keeps you
+ * where you were. A click that didn't drag still opens the tab. */
+const DRAG = `<script>{
+const nav = document.currentScript.parentElement, strip = nav.querySelector(".tabs");
+let held = null, timer = 0, startX = 0, moved = false;
+const tabs = () => [...strip.querySelectorAll("a:not(.back)")];
+const order = () => tabs().map((a) => a.getAttribute("href").slice(1));
+let before = order();
+function lift(a) { held = a; a.classList.add("held"); nav.classList.add("dragging"); }
+function slide(x) {
+  const r = nav.getBoundingClientRect();
+  if (x < r.left + 32) nav.scrollLeft -= 8; else if (x > r.right - 32) nav.scrollLeft += 8;
+  for (const t of tabs()) {
+    if (t === held) continue;
+    const b = t.getBoundingClientRect(), mid = b.left + b.width / 2;
+    if (x < mid && t.compareDocumentPosition(held) & Node.DOCUMENT_POSITION_FOLLOWING) { strip.insertBefore(held, t); return; }
+    if (x > mid && t.compareDocumentPosition(held) & Node.DOCUMENT_POSITION_PRECEDING) { strip.insertBefore(held, t.nextSibling); return; }
+  }
+}
+async function drop() {
+  clearTimeout(timer);
+  if (!held) return;
+  held.classList.remove("held"); nav.classList.remove("dragging"); held = null; moved = true;
+  const now = order();
+  if (now.join() === before.join()) return;
+  const r = await fetch("/api/_order", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ tabs: now }) }).catch(() => null);
+  if (r && r.ok) before = now; else location.reload();
+}
+const tabAt = (e) => { const a = e.target.closest && e.target.closest("a"); return a && strip.contains(a) && !a.classList.contains("back") ? a : null; };
+nav.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0) return;
+  const a = tabAt(e); if (!a) return;
+  startX = e.clientX; moved = false;
+  const move = (m) => { if (!held && Math.abs(m.clientX - startX) > 5) lift(a); if (held) slide(m.clientX); };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); drop(); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+});
+nav.addEventListener("touchstart", (e) => {
+  const a = tabAt(e); if (!a || e.touches.length > 1) return;
+  startX = e.touches[0].clientX; moved = false;
+  timer = setTimeout(() => { lift(a); navigator.vibrate && navigator.vibrate(10); }, 450);
+}, { passive: true });
+nav.addEventListener("touchmove", (e) => {
+  if (held) { e.preventDefault(); slide(e.touches[0].clientX); }
+  else if (Math.abs(e.touches[0].clientX - startX) > 8) clearTimeout(timer);
+}, { passive: false });
+nav.addEventListener("touchend", (e) => { if (held) e.preventDefault(); drop(); });
+nav.addEventListener("touchcancel", drop);
+nav.addEventListener("click", (e) => { if (moved && tabAt(e)) { e.preventDefault(); moved = false; } }, true);
+nav.addEventListener("contextmenu", (e) => { if (tabAt(e)) e.preventDefault(); });
+nav.addEventListener("dragstart", (e) => e.preventDefault());
+}</script>`;
+
 const CSS = `
   /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
   :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --block: #262624; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
@@ -63,6 +117,7 @@ const CSS = `
   nav[aria-label="site"] > div { display: flex; flex-wrap: wrap; gap: 0 22px; align-items: baseline; }
   nav[aria-label="site"] a { padding-block: 8px; font-size: var(--fs-tiny); text-decoration: none; } nav a.on { color: var(--bright); }
   nav .elsewhere a { color: var(--faint); } nav a:hover, nav .elsewhere a:hover, nav .elsewhere a.on { color: var(--bright); }
+  nav .tabs a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } nav .tabs a.held { color: var(--bright); cursor: grabbing; } nav.dragging { cursor: grabbing; }
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
   .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
