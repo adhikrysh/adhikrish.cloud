@@ -3,7 +3,7 @@
     {
       "name": "adhikrish.cloud",
       "url": "https://adhikrish.cloud/",
-      "about": "static site on cf pages"
+      "about": "static site on an assets-only cloudflare worker"
     }
   ],
   "private": [

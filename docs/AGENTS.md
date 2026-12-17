@@ -26,7 +26,7 @@ Plain words, short sentences, lowercase prose like the rest of the private docs,
 
 ## Index
 
-- [`access.md`](access.md): cloudflare access apps, policies, service tokens, bypasses, the signed pass, and the face id step with 1-hour sessions.
+- [`access.md`](access.md): cloudflare access apps, policies, service tokens, bypasses, the signed pass, the face id step with 1-hour sessions, and the bot defences in front of it all.
 - [`add-a-service.md`](add-a-service.md): runbook for putting a new self-hosted app behind the tunnel.
 - [`uptime-probes.md`](uptime-probes.md): how the uptime page checks every service: the timer, placement near singapore, the three roads, who can start a probe, and the emails when a service goes down or comes back.
 - [`latency.md`](latency.md): measuring each request phase before tuning anything.

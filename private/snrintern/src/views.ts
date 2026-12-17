@@ -8,7 +8,7 @@ import * as db from "./db.ts";
 import { dailyData } from "./daily.ts";
 import { todayHere } from "./here.ts";
 import { graph } from "./refs.ts";
-import { ago, DAY, dateField, dayOf, dotBox, filled, finite, instantOf, isoDay, liftSeries, mean, metricsOf, pill, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
+import { ago, DAY, dateField, dayOf, dotBox, filled, finite, instantOf, isoDay, mean, metricsOf, quantile, result, section, short, title, type Ctx, type Pt, type ViewResult } from "./measure.ts";
 import { overall } from "./overall.ts";
 import { type Metric, type Tab, type View } from "./schema.ts";
 import { sports, year } from "./sports.ts";

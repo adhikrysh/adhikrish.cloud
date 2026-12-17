@@ -135,6 +135,13 @@ three settings make it, all in zero trust's access settings, made with `cf`:
 
 predict it: you sign in at 9:00 and use a service until 9:40. you come back at 9:50: the cookie is still good, so no prompt. at 10:05 the next request finds the cookie expired, and you go through google and face id again, mid-use if you happen to be on the page.
 
+## bot defences
+
+two cloudflare features sit in front of access, and both can turn an agent away before access ever sees it.
+
+- **browser integrity check** is on for the whole zone. it refuses the agents' python clients (user agent `Python-urllib`) with error 1010. one configuration rule (`http_config_settings`) turns it off for `seniorintern.adhikrish.cloud/api*`, and access still demands a service token there. the rule matches on the hostname, so renaming the host means updating the rule. it pointed at the old `snrintern.` name until 2026-11-21.
+- **bot fight mode** is off for the zone since 2026-11-21. it served instinct a "just a moment" challenge, likely because of its datacenter ip. on the free plan it can't be exempted per host or path, and waf skip rules don't reach it. access still guards every private name. turn it back on only with a way to keep the agents out of it.
+
 ## invariants
 
 - every private hostname is covered by exactly one winning app, and that app's list includes the owner and the uptime prober. if the prober is missing, the uptime page shows the service as refused, not down.

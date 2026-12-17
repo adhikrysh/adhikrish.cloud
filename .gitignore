@@ -1,11 +1,7 @@
 .DS_Store
 node_modules/
 .cloudflare/
-*.db
-*.db-wal
-*.db-shm
 **/test/artifacts/
-.dev.vars
 
 # the agent's own instructions: personal, so never in this public repo. a link to the source of truth in drive (obsidian/ai-configs/built, which parity-check.sh writes)
 private/snrintern/senior-intern-AGENTS.md

@@ -236,7 +236,7 @@ the general lesson: check where each feature applies before building on it, and 
 5. **cloudflare runs the timer in europe.** the self-hosted numbers don't change, because they're probed from singapore. senior intern's number doesn't change either, because it times itself.
 6. **a service fails one check and answers the next.** its hour turns red on the page. no email.
 7. **you add a new self-hosted app.** add one entry to `services.json` with its url and, if it has one, a health path. it gets probed from singapore along road 3. see [`add-a-service.md`](add-a-service.md).
-8. **you add a new cloudflare worker.** add it to `services.json` with `"cloudflare": true` and a `health` url. give it a `/health` that checks what it depends on and answers `{ ok, ms }`. if it has a database, place it next to that database's primary.
+8. **you add a new cloudflare worker.** add it to `services.json` with `"cloudflare": true` and a `health` url. give it a `/_health` that checks what it depends on and answers `{ ok, ms }`. if it has a database, place it next to that database's primary.
 
 ## what it costs
 

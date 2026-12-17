@@ -2,7 +2,7 @@
 
 how does "ada works at acme, i met her at space week, ben introduced us" become a graph on `seniorintern.adhikrish.cloud/people` that any agent can read and write, without anyone handling ids?
 
-**the short answer.** a field of type `ref` holds the title of a row in another tab: a person's `company` is "Acme", the name of a row in companies. the api matches the name to its row (ignoring case), creates the row if there is none, and stores the row's own spelling. the graph view walks every ref from people into companies, events and people, and returns the rows as nodes and the refs as edges. the page draws that json, and `GET /api/people/_views` returns the same json to agents. code: [`src/refs.ts`](../private/snrintern/src/refs.ts) (the rules and the graph), [`src/map`](../private/snrintern/src/map/) (the drawing).
+**the short answer.** a field of type `ref` holds the title of a row in another tab: a person's `company` is "Acme", the name of a row in companies. the api matches the name to its row (ignoring case), creates the row if there is none, and stores the row's own spelling. the graph view walks every ref from people into companies, events and people, and returns the rows as nodes and the refs as edges. the page draws that json, and `GET /api/people/_views` returns the same json to agents. code: [`src/refs.ts`](../private/snrintern/src/refs.ts) (the rules and the graph), [`src/people`](../private/snrintern/src/people/) (the drawing).
 
 ## the objects
 
