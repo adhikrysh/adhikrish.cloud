@@ -48,6 +48,7 @@ const HEAD = `<meta name="apple-mobile-web-app-title" content="senior intern">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="any" href="/apple-touch-icon.png">
 `;
 /** On a phone the bar is one line that scrolls sideways: this brings the lit link into it, before the first paint. */
 const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySelector("a.on");if(a&&n.scrollWidth>n.clientWidth)n.scrollLeft=a.offsetLeft-n.clientWidth/3}</script>`;
