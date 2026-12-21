@@ -18,7 +18,7 @@
 .shared button::before { border-radius: 1px; rotate: 45deg; background: var(--muted); }
 .content small { display: block; font-size: var(--fs-tiny); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .content small:empty::after { content: "\a0"; }
 
-.side { min-height: 0; overflow: auto; scrollbar-width: none; overflow-wrap: anywhere; } .side .search { position: sticky; top: 0; z-index: 1; margin-bottom: 16px; background: var(--bg); }
+.side { min-height: 0; overflow: auto; scrollbar-width: none; overflow-wrap: anywhere; }
 .side article { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 #people .name { display: block; width: 100%; padding: 8px 0; font-size: var(--fs-small); text-align: left; color: var(--muted); } #people .name:hover, #people .about button:hover { color: var(--bright); }
 #people .open .name { font-size: var(--fs-heading); line-height: 1.3; letter-spacing: -.022em; color: var(--bright); }
@@ -28,7 +28,7 @@
 .side .empty { margin-top: 0; font-size: var(--fs-small); }
 @media (prefers-reduced-motion: reduce) { .content :is(button, h2, path) { transition: none; } }
 
-/* a phone: the search and whoever is open stay on top, and the groups go by under them. a line shows once someone is picked */
+/* a phone: whoever is open stays on top, and the groups go by under them. a line shows once someone is picked */
 @media (max-width: 1000px) {
   .reading { height: auto; } #people { display: flex; flex-direction: column-reverse; height: auto; gap: 12px; }
   .side { position: sticky; top: 0; z-index: 1; max-height: 50svh; margin-top: -8px; padding: 8px 0; background: var(--bg); }

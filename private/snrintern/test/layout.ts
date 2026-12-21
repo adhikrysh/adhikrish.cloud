@@ -31,6 +31,10 @@ function inspect(): string[] {
   const name = (el: Element) => `${el.tagName.toLowerCase()}${typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).join(".") : ""} "${(el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
   const found: string[] = [];
   if (document.documentElement.scrollWidth > edge) found.push(`the page scrolls sideways: ${document.documentElement.scrollWidth}px wide on a ${edge}px screen`);
+  for (const input of document.querySelectorAll('.search input[type="search"]')) {
+    const box = input.getBoundingClientRect();
+    if (box.width && Math.abs(box.left + box.width/2 - edge/2) > 2) found.push("search is off center");
+  }
   const all = [...document.querySelectorAll("body *")];
   for (const el of all) {
     const box = el.getBoundingClientRect();

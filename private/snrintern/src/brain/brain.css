@@ -1,5 +1,16 @@
 #brain { overflow-wrap:anywhere; }
-#brain .top { justify-content:space-between; }
+#brain .top { display:grid; grid-template-columns:1fr minmax(0,560px) 1fr; gap:12px; margin-bottom:24px; }
+#brain .top .search { grid-column:2; }
+#brain .note-tools { display:flex; align-items:center; }
+#brain .note-tools a { display:grid; place-items:center; width:44px; height:44px; color:var(--muted); border-radius:10px; }
+#brain .note-tools svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
+#brain .note-tools a:is(:hover,:focus-visible,[aria-current]) { color:var(--bright); background:var(--raised); }
+@media (max-width:1060px) {
+  #brain .top { display:flex; flex-direction:column; gap:4px; margin-bottom:12px; }
+}
+#brain .selected { margin-top:16px; text-align:center; }
+#brain .topics { margin-top:24px; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+#brain .card p { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 #brain .actions { display:flex; align-items:center; gap:18px; flex-wrap:wrap; font-size:var(--fs-small); color:var(--muted); }
 #brain button { font:inherit; border:0; color:var(--text); background:none; cursor:pointer; text-decoration:underline; }
 #brain button:hover, #brain button:focus { color:var(--hover); }
@@ -26,12 +37,12 @@
 #brain aside { position:sticky; top:0; background:var(--bg); display:flex; flex-direction:column; height:100dvh; padding:16px; gap:16px; z-index:5; }
 #brain iframe { width:100%; flex:1; border:0; }
 #brain aside.expanded { position:fixed; inset:0; }
-#brain .network { width:100%; height:65svh; background:var(--surface); border-radius:12px; margin-top:16px; touch-action:none; }
-#brain line { stroke:var(--ghost); opacity:.5; }
+#brain .network { display:block; width:100%; height:clamp(260px,48svh,620px); background:var(--surface); border-radius:20px; touch-action:none; }
+#brain line { stroke:var(--faint); opacity:.7; vector-effect:non-scaling-stroke; }
 #brain line.lit { stroke:var(--bright); opacity:1; }
-#brain circle { fill:var(--text); cursor:pointer; }
-#brain circle:hover { stroke:var(--bright); stroke-width:4; }
-#brain text { fill:var(--muted); text-anchor:middle; font-size:var(--fs-small); }
+#brain .network circle { fill:var(--text); cursor:pointer; }
+#brain .network circle:hover { stroke:var(--bright); stroke-width:4; }
+#brain text { fill:var(--muted); text-anchor:middle; font-size:var(--fs-heading); }
 @media(max-width:720px) {
   #brain .split { display:block; }
   #brain aside { position:fixed; inset:auto 0 0; height:65dvh; }

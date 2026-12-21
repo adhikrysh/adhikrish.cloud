@@ -1,4 +1,4 @@
-// The search at the top right: it lists what matches what is typed. "/" goes to it.
+// The search above the content: it lists what matches what is typed. "/" goes to it.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 type BarProps = { hint: string; value: string; type: (text: string) => void; onKeyDown: (e: KeyboardEvent) => void };
@@ -17,7 +17,7 @@ export function SearchBar({ hint, value, type, onKeyDown }: BarProps) {
   return (
     <div className="search" role="search">
       <svg viewBox="0 0 16 16" aria-hidden><circle cx="7" cy="7" r="5" /><path d="M11 11l3.5 3.5" /></svg>
-      <input ref={input} type="search" aria-label={`search ${hint}`} placeholder={hint} autoComplete="off" value={value} onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} />
+      <input ref={input} type="search" aria-label={hint.startsWith("search") ? hint : `search ${hint}`} placeholder={hint} autoComplete="off" value={value} onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} />
       <kbd>/</kbd>
     </div>
   );

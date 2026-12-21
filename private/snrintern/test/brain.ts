@@ -39,9 +39,39 @@ for (const engine of [chromium, webkit]) {
     await page.locator(".prose strong").waitFor();
     await page.locator(".prose a").click();
     await page.getByRole("link",{name:title}).waitFor();
-    await page.getByText("graph",{exact:true}).click();
+    await page.getByRole("link",{name:"graph",exact:true}).click();
+    const cards = page.locator(".topics .card");
+    await cards.first().waitFor();
+    assert.deepEqual(await cards.locator("h3").allTextContents(),["decisions","engineering","learning","space"]);
+    assert.equal(await page.locator("#brain button").count(),0);
+    for (const name of ["all notes","new note","archived notes"]) {
+      const link = page.getByRole("link",{name,exact:true});
+      await link.locator("svg").waitFor();
+      assert.equal(await link.getAttribute("title"),name);
+      const hit = (await link.boundingBox())!;
+      assert(hit.width >= 44 && hit.height >= 44);
+    }
+    const network = (await page.locator(".network").boundingBox())!;
+    assert((await cards.first().boundingBox())!.y >= network.y + network.height);
+    await page.screenshot({path:out+"/topics-"+engine.name()+".png",fullPage:true});
+    await page.keyboard.press("/");
+    const search=page.getByRole("searchbox");
+    assert(await search.evaluate(el=>el===document.activeElement));
+    await search.fill("delay");
+    await page.locator(".entry a",{hasText:"Spacing"}).waitFor();
+    await search.press("Escape");
+    await cards.filter({hasText:"engineering"}).click();
+    await page.locator(".entry a",{hasText:"Feedback loops"}).waitFor();
+    assert.equal(await page.locator(".entry").count(),2);
+    await page.getByRole("link",{name:"graph",exact:true}).click();
     await page.locator(".network circle").first().click();
     await page.getByText("linked notes").waitFor();
+    await page.locator(".selected a").waitFor();
+    if (engine === chromium) {
+      await page.locator(".network").hover();
+      await page.mouse.wheel(0,-100);
+      await page.waitForFunction(()=>document.querySelector(".network g")?.getAttribute("transform")?.includes("scale("));
+    }
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:out+"/brain-"+engine.name()+".png"});
   } finally {await browser.close()}

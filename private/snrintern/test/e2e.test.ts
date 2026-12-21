@@ -1277,5 +1277,12 @@ test("brain links survive a rename, stale saves fail and archives leave search",
   expect((await send(token,api+path,{...change,revision:2,archived:1},"PUT")).status).toBe(200);
   expect((await read("?q=motion")).notes).toHaveLength(0);
   expect((await read("?archive=1&q=motion")).notes).toHaveLength(1);
+  for (const [topic,title,body] of [
+    ["learning","Retrieval practice","Recall the route from memory before checking [[navigation]]."],
+    ["learning","Spacing","Repeat [[Retrieval practice]] after a delay."],
+    ["engineering","Feedback loops","Use [[measurements]] to revise a model."],
+    ["engineering","measurements","Check the scale before using it for [[navigation]]."],
+    ["decisions","Forecast calibration","Compare predictions with [[measurements]]."],
+  ]) expect((await send(token,api,{title,topic,body})).status).toBe(201);
 });
 test("brain reader, editor, PDF panel and graph on desktop and mobile", async () => { await inBrowser("brain.ts",artifacts); }, 45000);

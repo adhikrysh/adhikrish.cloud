@@ -1,4 +1,4 @@
-// People: a map of who he knows and what joins them, with a search and whoever he has looked at beside it.
+// People: a map of who he knows and what joins them, with search above and recently viewed people beside it.
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { around, byId, graph, search } from "./network.ts";
@@ -32,7 +32,7 @@ function People() {
 /** On a phone what's open stands over the map: its own top comes into sight, and the one on the map out from under it. */
 function uncover(id: string) {
   const side = document.querySelector<HTMLElement>(".side")!, row = side.querySelector<HTMLElement>("article.open"), who = document.querySelector(`.content [data-id="${CSS.escape(id)}"]`);
-  if (row) side.scrollTop = row.offsetTop - side.querySelector<HTMLElement>(".search")!.offsetHeight - 16;
+  if (row) side.scrollTop = row.offsetTop;
   if (!who) return;
   const at = who.getBoundingClientRect(), top = side.getBoundingClientRect().bottom + 24;
   if (at.top < top || at.bottom > innerHeight) scrollBy({ top: at.top - top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });

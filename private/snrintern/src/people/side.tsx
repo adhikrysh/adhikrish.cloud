@@ -1,4 +1,5 @@
 // The search, and under it everyone looked at: the last one open, the rest folded to a name.
+import { createPortal } from "react-dom";
 import { full } from "../shared/dates.ts";
 import { SearchBar } from "../shared/search.tsx";
 import type { Node } from "./graph.ts";
@@ -9,7 +10,7 @@ type Props = { typed: string; found: Node[]; seen: string[]; open: string; type:
 export function Side({ typed, found, seen, open, type, pick, remove }: Props) {
   return (
     <aside className="side">
-      <SearchBar hint={hint} value={typed} type={type} onKeyDown={(e) => { if (e.key === "Enter" && found[0]) pick(found[0].id); if (e.key === "Escape") type(""); }} />
+      {createPortal(<SearchBar hint={hint} value={typed} type={type} onKeyDown={(e) => { if (e.key === "Enter" && found[0]) pick(found[0].id); if (e.key === "Escape") type(""); }} />, document.getElementById("people-search")!)}
       {typed.trim() ? (found.length ? found.map((n) => <button key={n.id} className="name" onClick={() => pick(n.id)}>{n.label}</button>) : <p className="empty">nothing matches "{typed.trim()}".</p>)
         : seen.map((id) => (
           <article key={id} className={id === open ? "open" : ""}>

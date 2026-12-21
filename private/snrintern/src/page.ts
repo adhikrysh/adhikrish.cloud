@@ -2,7 +2,7 @@ import { path as brainPath } from "virtual:brain";
 import brainCss from "./brain/brain.css?raw";
 // The read-only pages: a tab (the search, its views, then its rows unless the views already show them all), a row (everything about it).
 // Every page has the same frame, as wide as the window: on top the tabs, and at the right the skills and what the agents are told. On a
-// phone they are one line, swiped sideways. Under it a tab's search, always at the top right, then the page: the whole width, or a reading column in the middle.
+// phone they are one line, swiped sideways. Under it a tab's search, centered above the content, then the page: the whole width, or a reading column in the middle.
 // Everything comes from the tab definition, so a tab added through the api gets the same layout and its place in the line.
 import { escape, page as shell, type Design } from "../../../design/html.ts";
 import { TRAINING } from "./activities.ts";
@@ -33,7 +33,7 @@ export type Site = { design: Design; tabs: Tab[]; writers: string[] };
 type Page = { title: string; body: string; css?: string; at?: string; here?: "brain" | "skills" | "agents"; back?: { href: string; label: string }; schema?: Tab; search?: string; wide?: boolean };
 
 /** Every page goes through here. `at` is the tab it belongs to, lit in the bar, and `here` the link at its right; `back` puts an arrow to its parent before the bar, on
- * every page below a tab; `schema` links the tab's definition at the bottom; `search` goes to the top right; `wide` is a page that uses
+ * every page below a tab; `schema` links the tab's definition at the bottom; `search` is centered over the page; `wide` is a page that uses
  * the whole window. */
 function page(site: Site, { title, body, css = "", at, here, back, schema, search, wide }: Page): string {
   const link = (href: string, name: string, on: boolean) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ""}>${escape(name)}</a>`;
@@ -124,7 +124,9 @@ const CSS = `
   nav .tabs a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } nav .tabs a.held { color: var(--bright); cursor: grabbing; } nav.dragging { cursor: grabbing; }
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
-  .top { display: flex; justify-content: flex-end; min-height: 44px; margin-bottom: 32px; } .top > * { flex: 0 1 300px; min-width: 0; }
+  .top { display: flex; flex-direction: column-reverse; align-items: center; gap: 16px; margin-bottom: 32px; }
+  .top > * { min-width: 0; max-width: 100%; }
+  .top > :is(.search, .finder, #day-search) { width: min(100%, 560px); }
   .life { flex: 0 0 auto !important; margin-right: auto; padding-right: 20px; white-space: nowrap; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
   .column { max-width: 640px; margin-inline: auto; }
   .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
@@ -132,11 +134,11 @@ const CSS = `
   .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; stroke: var(--faint); fill: none; stroke-width: 1.6; pointer-events: none; }
   .search input { width: 100%; background: var(--surface); border: 0; border-radius: 8px; color: var(--text);
                   font: inherit; font-size: var(--fs-small); line-height: 24px; padding: 10px 32px 10px 38px; outline: none; transition: background 220ms ease; -webkit-appearance: none; }
-  .search input::placeholder { color: var(--faint); }
+  .search input::placeholder { color: var(--muted); opacity: 1; }
   .search input:hover, .search input:focus { background: var(--raised); }
-  .search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+  .search input:focus-visible { box-shadow: inset 0 0 0 1px var(--muted); }
   .search kbd { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font: var(--fs-tiny) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
-  .search input:focus + kbd { display: none; }
+  .search kbd { pointer-events: none; } .search input:focus + kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
   .project-list { margin-top: 24px; }
   .project-list li + li { margin-top: 26px; }
   .project-list a.head { padding-block: 0; }
@@ -199,7 +201,7 @@ const CSS = `
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
   /* a phone gets the same page with its sides under each other, and the search across it */
-  @media (max-width: 720px) { .top { flex-wrap: wrap-reverse; gap: 12px; margin-bottom: 24px; } .top > * { flex: 1 0 100%; } .life { padding: 0; } nav[aria-label="site"] { flex-wrap: nowrap; gap: 0 24px; padding: calc(12px + env(safe-area-inset-top)) 0 8px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } nav[aria-label="site"]::-webkit-scrollbar { display: none; } nav[aria-label="site"] > div { flex-wrap: nowrap; flex: none; column-gap: 18px; } nav .elsewhere { padding-right: 24px; } nav[aria-label="site"] a { padding-block: 8px; white-space: nowrap; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
+  @media (max-width: 720px) { .top { gap: 12px; margin-bottom: 24px; } .life { padding: 0; } nav[aria-label="site"] { flex-wrap: nowrap; gap: 0 24px; padding: calc(12px + env(safe-area-inset-top)) 0 8px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } nav[aria-label="site"]::-webkit-scrollbar { display: none; } nav[aria-label="site"] > div { flex-wrap: nowrap; flex: none; column-gap: 18px; } nav .elsewhere { padding-right: 24px; } nav[aria-label="site"] a { padding-block: 8px; white-space: nowrap; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
   /* an iphone zooms the whole page into any field smaller than 16px, and it has no key to press */
   @media (pointer: coarse) { .search input { font-size: var(--fs-body); } .search kbd { display: none; } }
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }
@@ -399,7 +401,7 @@ export async function tabPage(site: Site, database: D1Database, tab: Tab, q: str
   }
   if (tab.list === false && tab.views?.some((v) => v.page !== false && v.kind === "graph")) { // everyone is on the map, which has its own search
     const [all, today] = await Promise.all([graph(database, tab), todayHere(database)]);
-    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: BROWSER_CSS + FILLS_CSS + PEOPLE_CSS, body: people(tab, all, today) });
+    return page(site, { title: tab.label, at: tab.slug, schema: tab, wide: true, css: BROWSER_CSS + FILLS_CSS + PEOPLE_CSS, search: '<div class="finder" id="people-search"></div>', body: people(tab, all, today) });
   }
   const groupBy = tab.group ? field(tab, tab.group) : undefined;
   const byDay = groupBy && (groupBy.type === "date" || groupBy.type === "datetime") ? groupBy : undefined;
@@ -604,7 +606,7 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Tra
 }
 
 export function brainPage(site: Site, id?: string) {
-  return page(site, { title: "brain", here: "brain", wide: true, css: brainCss,
+  return page(site, { title: "brain", here: "brain", wide: true, css: VIEW_CSS + brainCss,
     back: id ? { href: "/brain", label: "brain" } : undefined,
     body: `<div id="brain"></div><script src="${brainPath}"></script>` });
 }

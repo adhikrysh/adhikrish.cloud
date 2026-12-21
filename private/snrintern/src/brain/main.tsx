@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
+import { SearchBar } from "../shared/search.tsx";
 import { Graph, type Network } from "./graph.tsx";
 import { read, preview, type Note } from "./reader.ts";
 
@@ -72,39 +73,55 @@ function excerpt(text:string) {
     .replace(/\|[ :|-]+\|/g," ").replace(/[\[\]*#`|]/g,"").replace(/\s+/g," ").trim();
 }
 
+const icons = {
+  graph: <><circle cx="6" cy="6" r="3"/><circle cx="18" cy="10" r="3"/><circle cx="8" cy="19" r="3"/><path d="m9 7 6 2m-5 8 6-5M6.5 9l1 7"/></>,
+  "all notes": <><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
+  "new note": <path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M16 5l3 3M9 12l9-9a2.12 2.12 0 0 1 3 3l-9 9-4 1z"/>,
+  "archived notes": <><rect x="2.5" y="4" width="19" height="4.5" rx="1.2"/><path d="M4.5 9v9a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V9M10 13h4"/></>,
+};
+
+function NoteLink({name, href, active}: {name: keyof typeof icons; href: string; active?: boolean}) {
+  return <a href={href} aria-label={name} title={name} aria-current={active ? "page" : undefined}>
+    <svg viewBox="0 0 24 24" aria-hidden="true">{icons[name]}</svg>
+  </a>;
+}
+
 function Brain() {
   const [q,type]=useState(params.get("q")||"");
   const [result,set]=useState<Note|Network|Results|undefined>(fresh?empty:undefined);
   const [error,report]=useState("");
+  const home = !route && !topic && !archive && !q.trim() && !params.has("offset") && !params.has("list");
   useEffect(()=>{
     if(fresh)return;
     const controller=new AbortController();
     report("");
     const timer=setTimeout(()=>{
-      const path=route?"/"+route+(graph?location.search:""):"?"+new URLSearchParams({...Object.fromEntries(params),q});
+      const path=home?"/graph":route?"/"+route+(graph?location.search:""):"?"+new URLSearchParams({...Object.fromEntries(params),q});
       api(path,{signal:controller.signal}).then(set).catch(e=>{if(!controller.signal.aborted)report(e.message)});
     },q?140:0);
     return ()=>{clearTimeout(timer);controller.abort()};
   },[graph||route?"":q]);
-  useEffect(()=>{
-    const slash=(e:KeyboardEvent)=>{
-      if(e.key==="/" && !/INPUT|TEXTAREA/.test((e.target as Element).tagName)){
-        e.preventDefault();document.querySelector<HTMLInputElement>("#brain input[type=search]")?.focus();
-      }
-    };
-    window.addEventListener("keydown",slash);return ()=>window.removeEventListener("keydown",slash);
-  },[]);
+  function search(value:string) {
+    type(value);
+    if (route) return;
+    params.delete("offset");
+    if (value) params.set("q",value); else params.delete("q");
+    history.replaceState(null,"",params.size ? "?"+params : "/brain");
+  }
   const page=(offset:number)=>"?"+new URLSearchParams({...Object.fromEntries(params),q,offset:String(offset)});
   const offset=Number(params.get("offset")||0);
   return <>
     <div className="top">
-      <div className="actions"><a href="/brain">notes</a><a href="/brain/graph">graph</a><a href="/brain/new">new</a><a href="/brain?archive=1">archive</a></div>
-      <form action="/brain" className="search"><input aria-label="search notes" name="q" type="search" placeholder={graph?"find a node":"search notes"} value={q} onChange={e=>{
-        type(e.target.value);
-        if(!route){params.delete("offset");params.set("q",e.target.value);history.replaceState(null,"","?"+params)}
-      }}/><kbd>/</kbd>
-      {archive && <input type="hidden" name="archive" value="1"/>}
-      {topic && <input type="hidden" name="topic" value={topic}/>}</form>
+      <SearchBar hint={graph?"find a node":"search notes"} value={q} type={search} onKeyDown={e=>{
+        if(e.key==="Escape") search("");
+        if(e.key==="Enter" && route && !graph) location.assign("/brain?q="+encodeURIComponent(q));
+      }}/>
+      <div className="note-tools" role="group" aria-label="notes">
+        {!home && <NoteLink name="graph" href="/brain"/>}
+        <NoteLink name="all notes" href="/brain?list=1" active={params.has("list")}/>
+        <NoteLink name="new note" href={"/brain/new"+(topic?"?topic="+encodeURIComponent(topic):"")} active={fresh}/>
+        <NoteLink name="archived notes" href="/brain?archive=1" active={archive}/>
+      </div>
     </div>
     {error?<p role="alert">{error}</p>:!result?<p>loading…</p>:"nodes" in result?<Graph data={result} q={q}/>:
       "notes" in result?<div className="column">
