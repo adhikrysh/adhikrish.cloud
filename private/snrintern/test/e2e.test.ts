@@ -347,7 +347,7 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   const skilled = ["daily planner", "fitness coach", "forecaster"];
   expect(coachesOf(before)).toEqual(skilled);
   expect(before).toContain('<p class="snippet">you help adhi get better at predicting');
-  expect(side(before)).toEqual([{ text: "brain", href: "/brain", on: false }, { text: "skills", href: "/skills", on: true }, { text: "agents", href: "/agents", on: false }]);
+  expect(side(before)).toEqual([{ text: "skills", href: "/skills", on: true }, { text: "agents", href: "/agents", on: false }]);
   const empty = (await call("planner with no notes", "/skills/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
   expect(empty).toContain("nothing remembered yet.");
@@ -371,7 +371,7 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   expect(coachesOf((await call("skills after notes", "/skills", { token })).body as string)).toEqual(["a coach with no skill", ...skilled]);
   for (const path of ["/", "/people", "/skills/forecaster"]) {
     const links = side((await call(`top of ${path}`, path, { token })).body as string);
-    expect(links.map((l) => [l.text, l.href, l.on])).toEqual([["brain", "/brain", false], ["skills", "/skills", path.startsWith("/skills")], ["agents", "/agents", false]]);
+    expect(links.map((l) => [l.text, l.href, l.on])).toEqual([["skills", "/skills", path.startsWith("/skills")], ["agents", "/agents", false]]);
   }
   expect((await call("forecaster notes", "/skills/forecaster", { token })).body).toContain('<a class="back" href="/skills" aria-label="back to skills">←</a>');
   // added to the home screen, every page names its own icon, and it's there
@@ -997,9 +997,9 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   await findHere();
   const home = (await call("the first page", "/", { token })).body as string;
   // every tab that isn't hidden, in this order on every page: your days first, then the body, then everyone else
-  const order = ["daily", "training", "health", "people", "predictions", "recommendations"];
+  const order = ["daily", "brain", "training", "health", "people", "predictions", "recommendations"];
   expect(bar(home)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: slug === "daily" })));
-  for (const path of ["/people", "/skills", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
+  for (const path of ["/brain", "/people", "/skills", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
   // / is daily itself, not a list of links and not a redirect
   expect(home).toContain('<a class="on" href="/daily" aria-current="page">daily</a>');
   expect(home).toContain('id="page-data"');
@@ -1193,7 +1193,7 @@ test("tabs and columns are added through the api, with no migration, and every c
   // order is data too: "after" puts a tab right after another in the bar
   const health = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health;
   expect((await send(token, "/api/_tabs/health", { ...health, after: "people" }, "PUT")).status).toBe(200);
-  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "training", "people", "health", "predictions", "recommendations", "thoughts"]); // and the new tab has its place
+  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "brain", "training", "people", "health", "predictions", "recommendations", "thoughts"]); // and the new tab has its place
   expect((await send(token, "/api/_tabs/health", { ...health, after: "nope" }, "PUT")).body.error).toBe('"after" must be the slug of another tab');
   const log = (await call("schema log", "/api/_log", { token })).body.changes;
   expect(log.slice(0, 3).map((c: any) => [c.tab, c.before === null ? "created" : "changed", c.by])).toEqual([
@@ -1261,9 +1261,13 @@ test("every page loads, fits and draws on a phone and a desktop: nothing fails t
 test("brain links survive a rename, stale saves fail and archives leave search", async () => {
   const token = await dots(), api = "/api/_brain";
   const read = async (path: string) => (await call("read brain",api+path,{token})).body;
-  const source = { title:"navigation",topic:"space",body:"[[orbit|path]] and `[[example]]`" };
+  const source = { title:"navigation",topic:"space",body:"[[orbit|path]] and `[[example]]` with [paper](https://example.org/paper.pdf) #science `#ignore`" };
   const first = await send(token,api,source);
   expect(first.status).toBe(201);
+  const details = await read("/graph?details");
+  expect(details.tags).toEqual([{a:first.body.id,name:"science"}]);
+  expect(details.missing).toEqual([{a:first.body.id,name:"orbit"}]);
+  expect(details.attachments).toEqual([{a:first.body.id,href:"https://example.org/paper.pdf",title:"paper"}]);
   const note = {title:"orbit",topic:"physics",body:"motion"};
   const second = await send(token,api,note);
   const path = "/"+second.body.id;

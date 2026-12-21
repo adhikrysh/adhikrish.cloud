@@ -1,4 +1,5 @@
 import { path as brainPath } from "virtual:brain";
+import controlsCss from "./brain/controls.css?raw";
 import brainCss from "./brain/brain.css?raw";
 // The read-only pages: a tab (the search, its views, then its rows unless the views already show them all), a row (everything about it).
 // Every page has the same frame, as wide as the window: on top the tabs, and at the right the skills and what the agents are told. On a
@@ -37,9 +38,13 @@ type Page = { title: string; body: string; css?: string; at?: string; here?: "br
  * the whole window. */
 function page(site: Site, { title, body, css = "", at, here, back, schema, search, wide }: Page): string {
   const link = (href: string, name: string, on: boolean) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ""}>${escape(name)}</a>`;
+  // Brain is a dedicated collection, so it has no schema row in the saved tab order.
+  const visible = site.tabs.filter(t => !t.hidden);
+  const links = visible.map(t => link(`/${t.slug}`, t.label, t.slug === at));
+  links.splice(visible.findIndex(t => t.slug === "daily") + 1, 0, link("/brain", "brain", here === "brain"));
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
-    + site.tabs.filter((t) => !t.hidden).map((t) => link(`/${t.slug}`, t.label, t.slug === at)).join("");
-  const side = link("/brain", "brain", here === "brain") + link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
+    + links.join("");
+  const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
   return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD, viewport: ", viewport-fit=cover",
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css })
@@ -62,7 +67,7 @@ const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySele
 const DRAG = `<script>{
 const nav = document.currentScript.parentElement, strip = nav.querySelector(".tabs");
 let held = null, timer = 0, startX = 0, moved = false;
-const tabs = () => [...strip.querySelectorAll("a:not(.back)")];
+const tabs = () => [...strip.querySelectorAll("a:not(.back):not([href='/brain'])")];
 const order = () => tabs().map((a) => a.getAttribute("href").slice(1));
 let before = order();
 function lift(a) { held = a; a.classList.add("held"); nav.classList.add("dragging"); }
@@ -80,12 +85,14 @@ async function drop() {
   clearTimeout(timer);
   if (!held) return;
   held.classList.remove("held"); nav.classList.remove("dragging"); held = null; moved = true;
+  const daily = strip.querySelector('a:not(.back)[href="/daily"]');
+  if (daily) daily.after(strip.querySelector('a:not(.back)[href="/brain"]'));
   const now = order();
   if (now.join() === before.join()) return;
   const r = await fetch("/api/_order", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ tabs: now }) }).catch(() => null);
   if (r && r.ok) before = now; else location.reload();
 }
-const tabAt = (e) => { const a = e.target.closest && e.target.closest("a"); return a && strip.contains(a) && !a.classList.contains("back") ? a : null; };
+const tabAt = (e) => { const a = e.target.closest && e.target.closest("a"); return a && a.pathname !== "/brain" && strip.contains(a) && !a.classList.contains("back") ? a : null; };
 nav.addEventListener("pointerdown", (e) => {
   if (e.pointerType !== "mouse" || e.button !== 0) return;
   const a = tabAt(e); if (!a) return;
@@ -606,7 +613,7 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Tra
 }
 
 export function brainPage(site: Site, id?: string) {
-  return page(site, { title: "brain", here: "brain", wide: true, css: VIEW_CSS + brainCss,
+  return page(site, { title: "brain", here: "brain", wide: true, css: VIEW_CSS + brainCss + controlsCss,
     back: id ? { href: "/brain", label: "brain" } : undefined,
     body: `<div id="brain"></div><script src="${brainPath}"></script>` });
 }

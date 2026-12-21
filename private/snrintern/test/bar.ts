@@ -28,7 +28,7 @@ async function saved(what: string, want: string[]) {
   }
   assert.fail(`${what}: wanted ${want.join(" ")}, stored ${last.join(" ")}`);
 }
-const bar = (page: Page) => page.locator("nav .tabs a:not(.back)").evaluateAll((as) => as.map((a) => a.getAttribute("href")!.slice(1)));
+const bar = (page: Page) => page.locator('nav .tabs a:not(.back):not([href="/brain"])').evaluateAll((as) => as.map((a) => a.getAttribute("href")!.slice(1)));
 const middle = async (page: Page, slug: string) => { const b = (await page.locator(`nav .tabs a[href="/${slug}"]`).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
 async function open(browser: Browser, device: object, path: string) {
   const ctx = await browser.newContext({ ...device, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } }), page = await ctx.newPage(), errors: string[] = [];

@@ -1,8 +1,9 @@
 // Wikilinks retain their spelling in Markdown. The name table resolves old names and forward references.
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const fail = (error: string, status = 400) => json({ error }, status);
+const withoutCode = (body:string) => body.replace(/^```[^\n]*\n[\s\S]*?^```.*$|`[^`\n]*`/gm, "");
 export function references(body: string) {
-  const prose = body.replace(/^```[^\n]*\n[\s\S]*?^```.*$|`[^`\n]*`/gm, "");
+  const prose = withoutCode(body);
   return JSON.stringify([...new Set([...prose.matchAll(/\[\[([^\]\n|#]+)(?:[^\]\n]*)\]\]/g)]
     .map(m => m[1].trim().split("/").pop()!.replace(/\.md$/i, "")).filter(Boolean))]);
 }
@@ -12,12 +13,33 @@ export async function brain(request: Request, db: D1Database, path?: string) {
   const query = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
   const archived = Number(params.get("archive") === "1");
   if (request.method === "GET" && path === "graph") {
-    const [nodes, edges] = await db.batch([
+    const [nodes, edges, missing, files] = await db.batch([
       query("SELECT id,title,topic FROM brain WHERE archived=? ORDER BY topic,title", archived),
       query(`SELECT DISTINCT l.note AS a,n.note AS b FROM brain_links l JOIN brain_names n ON n.name=l.name
         JOIN brain a ON a.id=l.note JOIN brain b ON b.id=n.note WHERE a.archived=? AND b.archived=? AND a.id!=b.id`, archived, archived),
+      ...params.has("details") ? [
+        query(`SELECT l.note AS a,l.name FROM brain_links l JOIN brain b ON b.id=l.note
+          LEFT JOIN brain_names n ON n.name=l.name WHERE b.archived=? AND n.note IS NULL`, archived),
+        query(`SELECT id,body FROM brain WHERE archived=? AND
+          (body LIKE '%drive.google.com/file/%' OR body LIKE '%.pdf%' OR body LIKE '%![%](https://%'
+           OR body GLOB '*#[^# 	]*')`, archived),
+      ] : [],
     ]);
-    return json({ nodes: nodes.results, edges: edges.results });
+    const attachments = [], tags = [];
+    for (const {id,body} of files?.results as {id:number;body:string}[] ?? []) {
+      const prose = withoutCode(body);
+      for (const [,name] of prose.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
+        if (/\p{L}|_/u.test(name)) tags.push({a:id,name});
+      }
+      for (const [,image,label,href] of prose.matchAll(/(!?)\[([^\]\n]*)\]\((https:\/\/[^\s)]+)\)/gi)) {
+        let url: URL;
+        try { url = new URL(href); } catch { continue; }
+        if (image || /\.pdf$/i.test(url.pathname) || (url.hostname === "drive.google.com" && url.pathname.startsWith("/file/"))) {
+          attachments.push({a:id, href, title:label || url.pathname.split("/").pop() || url.hostname});
+        }
+      }
+    }
+    return json({ nodes: nodes.results, edges: edges.results, ...missing && {missing:missing.results,attachments,tags} });
   }
   if (path && !/^[1-9]\d*$/.test(path)) return fail("unknown note", 404);
   const id = Number(path);
