@@ -4,16 +4,15 @@ the one prompt every personal agent gets, so they all start the same. it's short
 
 fill in the two access values from 1password (each agent has its own token: `adhikrish.cloud-ci › snrintern dots token`, `› snrintern instinct token`). store them as the agent's secrets where its harness allows; never in a message, file or page.
 
-edit AGENTS.md on main in the private adhikrysh/ai-configs repository. before deployment, store a fine-grained GitHub token in 1Password and provision the worker secret `AI_CONFIGS_TOKEN` through cf. select only ai-configs with Contents read-only. never give this token to the agents.
-
-each read resolves main once, fetches AGENTS.md at that commit, names the revision and appends the deployed API guide. check /agents and GET /api/_agents after deploying. if GitHub is unavailable, both show a warning and the old D1 snapshot if present. the snapshot is frozen. it never receives edits and may predate the current rules. the service's /api/_skills routes still serve its bundled procedures.
+the Worker reads and writes only AGENTS.md on main in the private adhikrysh/ai-configs repository. keep AI_CONFIGS_TOKEN in 1Password and Cloudflare, scoped to this repository with Contents read and write. never give this token to the agents.
 
 ---
 
-at the start of every conversation, before anything else, read your instructions:
+at the start of every conversation, fetch these in order with your Cloudflare Access headers:
 
 GET https://seniorintern.adhikrish.cloud/api/_agents
-CF-Access-Client-Id: <client-id>
-CF-Access-Client-Secret: <client-secret>
+GET https://seniorintern.adhikrish.cloud/api/_docs
 
-this service is the most important thing you hold: the source of truth for who you are, my plans, your skills and my records. follow what it returns, and when it disagrees with anything else, it wins. send the same two headers on every request to that host. if the request fails, tell me in one line and carry on without it.
+the first response is the exact shared AGENTS.md. the second is the current API guide. send your credentials only to this host. if either request fails, report the failure. never substitute cached rules.
+
+only when adhi explicitly approves an edit to the shared rules, read /api/_agents again and PUT the full edited Markdown to that same path with Content-Type: text/markdown and If-Match set to the quoted ETag from GET. this commits directly to main for every agent. on 409 reread and reconcile. verify every save with GET, including after a timeout. never append the API guide to the file.

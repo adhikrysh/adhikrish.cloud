@@ -358,7 +358,7 @@ ${rows.length ? `      <ul class="notes">\n${items.join("\n")}\n      </ul>` : `
 /** Markdown as html. Loaded when a page needs it: reading the library took half of every fresh start of the worker. */
 const rendered = async (md: string) => (await import("marked")).marked.parse(md, { async: false });
 
-/** What every agent is told, exactly as GET /api/_agents returns it (his AGENTS.md, then how to use senior intern), rendered. */
+/** What every agent is told, exactly as GET /api/_agents returns it, rendered. */
 export async function agentsPage(site: Site, instructions: string): Promise<string> {
   // Private repository Markdown must not run scripts in a signed-in browser.
   const md = new (await import("marked")).Marked({ renderer: {

@@ -58,7 +58,8 @@ without it the agent was a careful clerk: it logged sessions well, but when fitn
 
 ```text
 every conversation
-  GET /api/_agents   adhi's AGENTS.md, the api core, and the
+  GET /api/_agents   shared AGENTS.md from GitHub
+  GET /api/_docs     the api guide and
                      skills index: "fitness-coach: when
                      training, health, sleep ... comes up"
         │
@@ -76,7 +77,7 @@ every conversation
 ```
 
 - the skill is a file in this repo, served by the worker. it changes with each deploy, so nobody re-pastes anything, and every agent gets the same coach.
-- every skill opens with `name` and `when`. the worker lists them in `/api/_agents` and `GET /api`, so an agent knows a skill exists before it needs it, and reads the body only then.
+- every skill opens with `name` and `when`. the worker lists them in `/api/_docs` and `GET /api`, so an agent knows a skill exists before it needs it, and reads the body only then.
 - a test checks that the served skill matches the file and that the index names it.
 
 ## decisions

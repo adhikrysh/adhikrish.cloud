@@ -13,7 +13,8 @@ import { brain } from "./brain.ts";
 //   DELETE /api/<tab>/<id>
 //   GET    /api/<tab>/<id>/series          a row's detail through time (a health day's heart rate, a run's track)
 //   GET    /api/<tab>/_views               what the tab's page opens on, as numbers (verdicts, load, limits, records)
-//   GET    /api/_agents                    shared private instructions at one commit, then the deployed API contract
+//   GET    /api/_agents                    read AGENTS.md on main and its ETag
+//   PUT    /api/_agents                    commit Markdown to main with If-Match
 //   GET    /api/_meetings?from=&to=        his meetings, read from his own calendars when asked (src/meetings.ts)
 // the contract, bundled at deploy so it always matches the running code: core.md, then a page per tab and schema.md
 const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs/*.md", { query: "?raw", import: "default", eager: true }))
@@ -35,40 +36,63 @@ import { computeViews } from "./views.ts";
 
 export type AgentConfig = { AI_CONFIGS_TOKEN?: string; AI_CONFIGS_URL?: string };
 
-/** Resolve main once per request. Both the agent and the page can see which revision they received. */
-export async function instructions(database: D1Database, { AI_CONFIGS_TOKEN, AI_CONFIGS_URL }: AgentConfig): Promise<string> {
-  if (AI_CONFIGS_TOKEN) {
-    const repo = (AI_CONFIGS_URL ?? "https://api.github.com") + "/repos/adhikrysh/ai-configs";
-    const signal = AbortSignal.timeout(5000);
-    const get = async (path: string, accept: string) => {
-      const response = await fetch(repo + path, {
-        headers: { authorization: `Bearer ${AI_CONFIGS_TOKEN}`, "user-agent": "senior-intern", accept },
-        signal, redirect: "manual", cache: "no-store",
-      });
-      if (!response.ok) throw new Error("GitHub read failed");
-      return response;
-    };
-    try {
-      const ref = await get("/git/ref/heads/main", "application/vnd.github+json");
-      const { object } = await ref.json<{ object: { sha: string } }>();
-      if (/^[a-f0-9]{40}$/.test(object.sha)) {
-        const file = await get("/contents/AGENTS.md?ref=" + object.sha, "application/vnd.github.raw+json");
-        const text = (await file.text()).trimEnd();
-        if (text) return `${text}\n\nShared instructions from ai-configs at \`${object.sha}\`.\n\n---\n\n${DOCS.core}`;
-      }
-    } catch {
-      // Never log the private response, token or request. Tell the caller when the live read failed.
-    }
+// GitHub's Contents API returns the file and its blob SHA in one read.
+// Pass only that SHA back on writes so GitHub rejects concurrent edits.
+export async function instructions(config: AgentConfig, update?: Request): Promise<Response> {
+  const unavailable = () => fail(503, "GitHub instructions unavailable. Read again before editing.");
+  if (!config.AI_CONFIGS_TOKEN) return unavailable();
+  const url = (config.AI_CONFIGS_URL || "https://api.github.com") + "/repos/adhikrysh/ai-configs/contents/AGENTS.md";
+  const headers = {
+    authorization: `Bearer ${config.AI_CONFIGS_TOKEN}`, "user-agent": "senior-intern",
+    accept: "application/vnd.github+json", "content-type": "application/json",
+  };
+  let body: string | undefined;
+  if (update) {
+    const match = update.headers.get("if-match");
+    if (!match) return fail(428, "send the ETag from GET /api/_agents in If-Match");
+    const sha = /^"([a-f0-9]{40})"$/.exec(match)?.[1];
+    if (!sha) return fail(400, "expected a quoted GitHub file SHA");
+    const text = await update.text();
+    if (!text.trim()) return fail(400, "send the complete instructions as Markdown");
+    if (text.length > 100_000) return fail(413, "instructions too long");
+    let binary = "";
+    for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+    body = JSON.stringify({ branch: "main", message: "Update AGENTS.md through Senior Intern", content: btoa(binary), sha });
   }
-  const saved = await db.getMeta(database, "agents.md");
-  const warning = saved ? "D1 fallback. These saved instructions may be outdated." : "Only the API contract is available.";
-  return `**GitHub instructions unavailable.** ${warning}\n\n${saved ? saved.trimEnd() + "\n\n---\n\n" : ""}${DOCS.core}`;
+  try {
+    const result = await fetch(url + (update ? "" : "?ref=main"), {
+      method: update ? "PUT" : "GET", headers, body, signal: AbortSignal.timeout(10000), redirect: "manual", cache: "no-store",
+    });
+    if (update && result.status === 409) return fail(409, "AGENTS.md changed. Read it again and reconcile your edits.");
+    if (result.status !== 200) return unavailable();
+    let answer: Response, sha: string;
+    if (update) {
+      const saved = await result.json<{content: {sha: string}; commit: {sha: string}}>();
+      sha = saved.content.sha;
+      answer = json({ sha, commit: saved.commit.sha });
+    } else {
+      const file = await result.json<{sha: string; encoding: string; content: string}>();
+      if (file.encoding !== "base64") return unavailable();
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        Uint8Array.from(atob(file.content), c => c.charCodeAt(0)));
+      if (!text.trim()) return unavailable();
+      sha = file.sha;
+      answer = markdown(text);
+    }
+    if (!/^[a-f0-9]{40}$/.test(sha)) return unavailable();
+    answer.headers.set("ETag", `"${sha}"`);
+    answer.headers.set("Cache-Control", "private, no-store, no-transform");
+    return answer;
+  } catch {
+    // Never expose the private GitHub response, request or token.
+    return unavailable();
+  }
 }
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const API = {
   brain: "GET /api/_brain?q=words, /api/_brain/<id>, /api/_brain/graph. See /api/_docs/brain.",
-  agents: "GET /api/_agents (your instructions and this api's core, as markdown: read it first)",
+  agents: "GET /api/_agents for AGENTS.md, then GET /api/_docs. PUT /api/_agents with Markdown and If-Match from GET only when authorized.",
   skills: "GET /api/_skills (name and when to use each); GET /api/_skills/<name> (follow it when it applies)",
   docs: "GET /api/_docs/<tab> (that tab's rules: read before your first write to it); GET /api/_docs/schema (changing tabs)",
   data: ["GET /api", "GET /api/<tab>?q=&limit=&offset= (pages: next_offset is null on the last)", "GET /api/<tab>/_views (the page's views as numbers: start here)", "GET /api/<tab>/<id>", "POST /api/<tab>", "PATCH /api/<tab>/<id>", "DELETE /api/<tab>/<id>"],
@@ -111,10 +135,9 @@ export async function handleApi(request: Request, database: D1Database, who: str
 
   if (first === "_agents") {
     if (second !== undefined) return fail(404, "use /api/_agents");
-    if (request.method !== "GET") return fail(405, "use GET");
-    const answer = markdown(await instructions(database, config));
-    answer.headers.set("cache-control", "private, no-store");
-    return answer;
+    if (request.method === "GET") return instructions(config);
+    if (request.method === "PUT") return instructions(config, request);
+    return fail(405, "use GET or PUT");
   }
 
   if (first === "_meetings") {

@@ -38,15 +38,22 @@ mkdirSync(artifacts, { recursive: true }); // ignored by git, so a fresh checkou
 
 let jwks: ReturnType<typeof Bun.serve>;
 const garmin = startFakeGarmin();
-let revision = "a".repeat(40);
+let revision = "a".repeat(40), rulesText = "# Shared rules\n", offline = false;
 const github = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
   const url = new URL(request.url);
   if (request.headers.get("authorization") !== "Bearer test-ai-configs" || request.headers.has("cf-access-jwt-assertion"))
     return new Response(null, { status: 401 });
-  if (url.pathname === "/repos/adhikrysh/ai-configs/git/ref/heads/main") return Response.json({ object: { sha: revision } });
-  if (url.pathname === "/repos/adhikrysh/ai-configs/contents/AGENTS.md" && url.searchParams.get("ref") === revision &&
-      request.headers.get("accept") === "application/vnd.github.raw+json")
-    return new Response("# Shared rules\n\n" + revision[0] + "\n\n<script>alert(1)</script>");
+  if (offline) return new Response("private GitHub error", { status: 403 });
+  if (url.pathname !== "/repos/adhikrysh/ai-configs/contents/AGENTS.md") return new Response(null, { status: 404 });
+  if (request.method === "GET" && url.search === "?ref=main")
+    return Response.json({ sha: revision, encoding: "base64", content: Buffer.from(rulesText).toString("base64") + "\n" });
+  if (request.method === "PUT" && !url.search) return request.json().then(({branch, content, sha, message}) => {
+    if (branch !== "main" || !message) return new Response(null, { status: 422 });
+    if (sha !== revision) return new Response(null, { status: 409 });
+    rulesText = Buffer.from(content, "base64").toString("utf8");
+    revision = "b".repeat(40);
+    return Response.json({ content: { sha: revision }, commit: { sha: "c".repeat(40) } });
+  });
   return new Response(null, { status: 404 });
 } });
 let worker: ReturnType<typeof Bun.spawn> | undefined;
@@ -138,7 +145,7 @@ async function call(scenario: string, path: string, init: RequestInit & { token?
   const type = response.headers.get("content-type") ?? "";
   const body = type.includes("json") ? await response.json() : await response.text();
   report.push({ scenario, status: response.status, detail: typeof body === "string" ? undefined : body });
-  return { status: response.status, body: body as any };
+  return { status: response.status, body: body as any, etag: response.headers.get("etag") };
 }
 
 const me = () => sign({ email: "me@example.com" });
@@ -428,45 +435,41 @@ test("a coach's memory has a size cap: every write says how full it is, a write 
   for (const r of (await call("test notes", "/api/notes?q=test coach", { token: agent })).body.rows) await call("clean up", `/api/notes/${r.id}`, { method: "DELETE", token: agent });
 });
 
-test("agents and the page read private rules pinned to main, with a labeled, read-only fallback", async () => {
-  const token = await me(), agent = await dots();
-  const core = readFileSync(join(import.meta.dir, "../docs/core.md"), "utf8");
-  for (const who of [agent, token]) {
-    expect((await call("cannot overwrite shared rules", "/api/_agents", { token: who, method: "PUT", body: "rewrite" })).status).toBe(405);
-  }
-  expect((await call("agents subpath", "/api/_agents/x", { token: agent })).status).toBe(404);
-  const first = (await call("dots reads rules", "/api/_agents", { token: agent })).body;
-  expect(first).toStartWith("# Shared rules\n\na");
-  expect(first).toContain(revision);
-  expect(first).toEndWith(core);
-  revision = "b".repeat(40);
-  const next = (await call("instinct reads updated rules", "/api/_agents", { token: await instinct() })).body;
-  expect(next).toStartWith("# Shared rules\n\nb");
-  expect(next).toContain(revision);
+test("agents read and commit only GitHub AGENTS.md, reject stale writes and fail closed", async () => {
+  const path = "/api/_agents", agent = await dots(), other = await instinct(), token = await me();
+  const put = (who: string, body: string, tag: string) => call("edit instructions", path, {
+    token: who, method: "PUT", body, headers: { "if-match": tag, "content-type": "text/markdown" },
+  });
+  expect((await call("agents subpath", path+"/x", { token: agent })).status).toBe(404);
+  const first = await call("dots reads rules", path, { token: agent });
+  expect(first.body).toBe(rulesText);
+  expect(first.etag).toBe('"'+revision+'"');
+  expect((await put(agent, "rewrite", "")).status).toBe(428);
+  expect((await put(agent, "rewrite", "*")).status).toBe(400);
+  expect((await put(agent, " ", first.etag!)).status).toBe(400);
+  expect((await put("", "rewrite", first.etag!)).status).toBe(401);
+  const text = "# Shared rules\n\n世界 → café\n\n<script>alert(1)</script>\n";
+  const write = await put(agent, text, first.etag!);
+  expect(write.status).toBe(200);
+  expect(write.body.commit).toBe("c".repeat(40));
+  expect((await put(other, "stale", first.etag!)).status).toBe(409);
+  const next = await call("instinct reads updated rules", path, { token: other });
+  expect(next.body).toBe(text);
+  expect(next.etag).toBe(write.etag);
   const shown = (await call("what the agents are told", "/agents", { token })).body as string;
   expect(shown).toContain("<h1>Shared rules</h1>");
-  expect(shown).toContain(revision);
   expect(shown).not.toContain("<script>alert(1)</script>");
-  expect(shown).toContain("<h1>your records</h1>");
   expect((await call("agents page subpath", "/agents/x", { token })).status).toBe(404);
   writeFileSync(join(artifacts, "page-agents.html"), shown);
-
-  revision = "invalid ref";
+  offline = true;
   try {
-    const missing = (await call("GitHub unavailable without saved rules", "/api/_agents", { token: agent })).body;
-    expect(missing).toContain("Only the API contract is available.");
-    expect(missing).toEndWith(core);
-    for (const f of new Bun.Glob("**/*.sqlite").scanSync(state)) {
-      const d = new Database(join(state, f));
-      if (d.query("SELECT 1 FROM sqlite_master WHERE name = 'meta'").get())
-        d.run("INSERT INTO meta VALUES ('agents.md', 'saved rules', CURRENT_TIMESTAMP)");
-      d.close();
+    for (const response of [await call("GitHub unavailable", path, {token: agent}),
+      await call("page unavailable", "/agents", {token}), await put(other, "offline", next.etag!)]) {
+      expect(response.status).toBe(503);
+      expect(JSON.stringify(response.body)).not.toContain("private GitHub error");
     }
-    const fallback = (await call("GitHub unavailable with saved rules", "/api/_agents", { token: agent })).body;
-    expect(fallback).toContain("D1 fallback");
-    expect(fallback).toContain("saved rules");
-    expect(fallback).toEndWith(core);
-  } finally { revision = "b".repeat(40); }
+  } finally { offline = false; }
+  expect(rulesText).toBe(text);
 });
 
 test("ten years of rows: pages of 50, search over all of them, the api and the charts see past 1000", async () => {

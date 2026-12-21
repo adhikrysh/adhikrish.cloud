@@ -74,7 +74,14 @@ export default {
     if (!read) return html("not found", 404);
     const site: Site = { design, tabs: read.tabs, writers: read.writers };
     if (slug === "brain") return name || (id && !/^(?:new|graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id));
-    if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(site, await instructions(env.DB, env))); // what every agent is told
+    if (slug === "agents") {
+      if (id) return html("not found", 404);
+      const rules = await instructions(env);
+      if (!rules.ok) return html("GitHub instructions unavailable", 503);
+      const page = html(await agentsPage(site, await rules.text()));
+      page.headers.set("cache-control", "private, no-store");
+      return page;
+    }
     if (slug === "skills") {
       const found = !id ? skillsPage(site) : !name ? await coachPage(site, env.DB, id) : name === "skill" ? await skillPage(site, id) : null;
       return found ? html(found) : html("not found", 404);

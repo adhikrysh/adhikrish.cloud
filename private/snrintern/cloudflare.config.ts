@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => ({
       // but only for /_health: it must never read the data. Production: dots, then instinct (each agent has its own token).
       AGENT_CLIENT_IDS: bindings.text(mode === "test" ? "dots-client-id,instinct-client-id" : "2fab0ff8670b9316e75907563e16eb75.access,008a5031cf05595c9ad91e5b42a10ffb.access"),
       ACCESS_CERTS_URL: mode === "test" && bindings.text(process.env.ACCESS_CERTS_URL ?? ""),
-      // Read-only Contents access to ai-configs. Only tests can override the GitHub API origin.
+      // Read and write Contents access to ai-configs. Only tests can override the GitHub API origin.
       AI_CONFIGS_TOKEN: mode === "test" ? bindings.text("test-ai-configs") : bindings.secret(),
       AI_CONFIGS_URL: mode === "test" && bindings.text(process.env.AI_CONFIGS_URL ?? ""),
       // Garmin Personal API key (garmin connect web > settings > personal api key, 1 year; 1password: Personal > garmin personal api key).
