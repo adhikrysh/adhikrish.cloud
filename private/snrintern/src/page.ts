@@ -127,7 +127,7 @@ const CSS = `
   .top { display: flex; flex-direction: column-reverse; align-items: center; gap: 16px; margin-bottom: 32px; }
   .top > * { min-width: 0; max-width: 100%; }
   .top > :is(.search, .finder, #day-search) { width: min(100%, 560px); }
-  .life { flex: 0 0 auto !important; margin-right: auto; padding-right: 20px; white-space: nowrap; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
+  .life { flex: 0 0 auto !important; margin-right: auto; padding-right: 20px; text-wrap: balance; font-size: var(--fs-title); line-height: 44px; letter-spacing: -0.03em; color: var(--muted); } .life b { font-weight: 380; color: var(--bright); font-variant-numeric: tabular-nums; }
   .column { max-width: 640px; margin-inline: auto; }
   .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
   .search { position: relative; }
