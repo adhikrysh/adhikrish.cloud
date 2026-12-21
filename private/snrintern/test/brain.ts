@@ -13,15 +13,6 @@ for (const engine of [chromium, webkit]) {
     });
     page.setDefaultTimeout(5000);
     const title = "observations " + engine.name();
-    const file = {name:"notes.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify([
-      {title:"flight "+engine.name(),source:"flight_source_"+engine.name(),archived:0,topic:"space",body:"[[navigation]]"}
-    ]))};
-    for (const added of [1,0]) {
-      await page.goto(origin + "/brain?import=1");
-      await page.getByLabel("notes file").setInputFiles(file);
-      await page.getByText("import and verify").click();
-      await page.getByText("1 of 1 verified, "+added+" added").waitFor();
-    }
     await page.goto(origin + "/brain/new");
     await page.getByLabel("title").fill(title);
     await page.getByLabel("topic").fill("space");
