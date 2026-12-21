@@ -31,6 +31,7 @@ function strip(u: Uptime | undefined): string {
 
 function items(services: Service[], results: ProbeResult[], history: Map<string, Uptime>): string {
   return services.map((service, i) => {
+    if (service.name === "adguard") return "";
     const r = results[i];
     const note = r.up ? (r.ms === null ? "" : `<small>${r.ms} ms</small>`) : `<small class="bad">${escape(r.error)}</small>`;
     const about = service.about ? `\n            <p>${escape(service.about)}</p>` : "";
