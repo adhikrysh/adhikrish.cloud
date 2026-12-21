@@ -117,4 +117,79 @@ function Brain() {
       </div>:<Reader note={result}/>}
   </>;
 }
-createRoot(document.getElementById("brain")!).render(<Brain/>);
+
+type Imported = { title: string; topic: string; source: string; body: string; archived: number };
+
+function ImportNotes() {
+  const [notes, setNotes] = useState<Imported[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [status, report] = useState("");
+  const [issues, setIssues] = useState<string[]>([]);
+
+  async function select(file?: File) {
+    setNotes([]);
+    setIssues([]);
+    report("");
+    if (!file) return;
+    setBusy(true);
+    try {
+      const rows = JSON.parse(await file.text());
+      if (!Array.isArray(rows) || !rows.length || !rows.every(n =>
+        n && typeof n.title === "string" && n.title.trim() && typeof n.topic === "string" && n.topic.trim() &&
+        typeof n.body === "string" && typeof n.source === "string" && /^[\w-]{10,100}$/.test(n.source) && n.archived === 0
+      ) || new Set(rows.map(n => n.source)).size !== rows.length) throw Error();
+      setNotes(rows);
+      report(rows.length + " notes ready");
+    } catch {
+      report("choose a JSON export of active notes with unique source IDs.");
+    } finally { setBusy(false); }
+  }
+
+  async function run() {
+    setBusy(true);
+    setIssues([]);
+    let verified = 0, added = 0;
+    const conflicts: string[] = [];
+    const summary = () => verified + " of " + notes.length + " verified, " + added + " added";
+    try {
+      report("checking existing notes…");
+      const sources: { source: string; id: number }[] = await api("/sources", {cache:"no-store"});
+      const existing = new Map(sources.map(n => [n.source, n.id]));
+      for (let i = 0; i < notes.length; i += 4) {
+        const batch = await Promise.allSettled(notes.slice(i, i+4).map(async ({ title, topic, body, source }) => {
+          let id = existing.get(source);
+          if (!id) {
+            const saved = await api("", { method:"POST", headers:{"content-type":"application/json"},
+              body:JSON.stringify({ title, topic, body, source }) });
+            id = saved.id;
+            added++;
+          }
+          const read = await api("/"+id, {cache:"no-store"});
+          if (read.source === source && read.title === title && read.topic === topic && read.body === body && read.archived === 0) verified++;
+          else conflicts.push(title);
+        }));
+        const failed = batch.find(r => r.status === "rejected");
+        if (failed) throw failed.reason;
+        report(summary());
+      }
+      setIssues(conflicts);
+      if (!conflicts.length) setNotes([]);
+    } catch (error) {
+      report(summary() + ". " + (error as Error).message + ". retry to resume.");
+    } finally { setBusy(false); }
+  }
+
+  return <div className="column">
+    <a href="/brain">← notes</a>
+    <h1>import notes</h1>
+    <p>choose your JSON file. existing notes will be checked and left unchanged.</p>
+    <input type="file" accept=".json" aria-label="notes file" disabled={busy}
+      onChange={e => select(e.target.files?.[0])}/>
+    <div className="actions">{!!notes.length && <button disabled={busy} onClick={run}>import and verify</button>}
+      <p role="status">{status}</p></div>
+    {!!issues.length && <><p>these notes differ from the file. kept the stored versions.</p>
+      <ul>{issues.map((title,i) => <li key={i}>{title}</li>)}</ul></>}
+  </div>;
+}
+
+createRoot(document.getElementById("brain")!).render(!route && params.has("import") ? <ImportNotes/> : <Brain/>);

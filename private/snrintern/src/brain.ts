@@ -11,6 +11,10 @@ export async function brain(request: Request, db: D1Database, path?: string) {
   const params = new URL(request.url).searchParams;
   const query = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
   const archived = Number(params.get("archive") === "1");
+  // Include archived sources so retrying an import cannot resurrect a note.
+  if (request.method === "GET" && path === "sources") {
+    return json((await query("SELECT id,source FROM brain WHERE source IS NOT NULL").all()).results);
+  }
   if (request.method === "GET" && path === "graph") {
     const [nodes, edges] = await db.batch([
       query("SELECT id,title,topic FROM brain WHERE archived=? ORDER BY topic,title", archived),
