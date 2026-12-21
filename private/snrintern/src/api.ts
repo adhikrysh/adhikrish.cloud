@@ -1,3 +1,4 @@
+import { brain } from "./brain.ts";
 // The json api. dots and scripts go through these handlers; the pages (src/page.ts) read the same db.
 //
 //   data                                   schema (tabs and their fields; every change is logged)
@@ -44,6 +45,7 @@ export async function instructions(database: D1Database): Promise<string> {
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const API = {
+  brain: "GET /api/_brain?q=words, /api/_brain/<id>, /api/_brain/graph. See /api/_docs/brain.",
   agents: "GET /api/_agents (your instructions and this api's core, as markdown: read it first)",
   skills: "GET /api/_skills (name and when to use each); GET /api/_skills/<name> (follow it when it applies)",
   docs: "GET /api/_docs/<tab> (that tab's rules: read before your first write to it); GET /api/_docs/schema (changing tabs)",
@@ -77,6 +79,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
     return markdown(DOCS[name]);
   }
 
+  if (first === "_brain") return extra === undefined ? brain(request, database, second) : fail(404, "unknown brain path");
   if (first === "_skills") {
     if (request.method !== "GET") return fail(405, "use GET");
     if (second === undefined) return json({ skills: Object.keys(SKILLS).sort().map((name) => ({ name, read: `GET /api/_skills/${name}` })) });
@@ -124,6 +127,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
 
   if (first === "_tabs") {
     if (!second || extra !== undefined) return fail(404, "use /api/_tabs/<slug>");
+    if (second === "brain") return fail(400, "brain is reserved");
     if (!SLUG.test(second)) return fail(400, "tab slug must be lowercase letters, digits and hyphens, starting with a letter");
     const current = await db.tab(database, second);
     if (request.method === "GET") return current ? json({ tab: current }) : fail(404, "no such tab");

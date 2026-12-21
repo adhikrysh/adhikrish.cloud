@@ -302,7 +302,7 @@ test("the contract is served by the api itself, split so an agent reads only wha
   for (const t of tabs.tabs.filter((t: any) => !t.hidden)) expect((await call(`docs for ${t.slug}`, `/api/_docs/${t.slug}`, { token: agent })).status).toBe(200);
   const missing = await call("docs missing", "/api/_docs/nope", { token: agent });
   expect(missing.status).toBe(404);
-  expect(missing.body.error).toBe("no such page; there are: daily, health, notes, people, predictions, recommendations, schema, training");
+  expect(missing.body.error).toBe("no such page; there are: brain, daily, health, notes, people, predictions, recommendations, schema, training");
   expect(tabs.api.agents).toStartWith("GET /api/_agents");
   // core.md names exactly the visible tabs, each with its own page, so the agent's instructions never miss one or name a gone one
   const fixtures = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/tabs.json"), "utf8"));
@@ -347,7 +347,7 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   const skilled = ["daily planner", "fitness coach", "forecaster"];
   expect(coachesOf(before)).toEqual(skilled);
   expect(before).toContain('<p class="snippet">you help adhi get better at predicting');
-  expect(side(before)).toEqual([{ text: "skills", href: "/skills", on: true }, { text: "agents", href: "/agents", on: false }]);
+  expect(side(before)).toEqual([{ text: "brain", href: "/brain", on: false }, { text: "skills", href: "/skills", on: true }, { text: "agents", href: "/agents", on: false }]);
   const empty = (await call("planner with no notes", "/skills/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
   expect(empty).toContain("nothing remembered yet.");
@@ -371,7 +371,7 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   expect(coachesOf((await call("skills after notes", "/skills", { token })).body as string)).toEqual(["a coach with no skill", ...skilled]);
   for (const path of ["/", "/people", "/skills/forecaster"]) {
     const links = side((await call(`top of ${path}`, path, { token })).body as string);
-    expect(links.map((l) => [l.text, l.href, l.on])).toEqual([["skills", "/skills", path.startsWith("/skills")], ["agents", "/agents", false]]);
+    expect(links.map((l) => [l.text, l.href, l.on])).toEqual([["brain", "/brain", false], ["skills", "/skills", path.startsWith("/skills")], ["agents", "/agents", false]]);
   }
   expect((await call("forecaster notes", "/skills/forecaster", { token })).body).toContain('<a class="back" href="/skills" aria-label="back to skills">←</a>');
   // added to the home screen, every page names its own icon, and it's there
@@ -1257,3 +1257,25 @@ test("every page loads, fits and draws on a phone and a desktop: nothing fails t
   if (code !== 0) throw new Error(`the crawl crashed:\n${err}`);
   expect(JSON.parse(out)).toEqual([]);
 }, 300_000);
+
+test("brain links survive a rename, stale saves fail and archives leave search", async () => {
+  const token = await dots(), api = "/api/_brain";
+  const read = async (path: string) => (await call("read brain",api+path,{token})).body;
+  const source = { title:"navigation",topic:"space",body:"[[orbit|path]] and `[[example]]`" };
+  const first = await send(token,api,source);
+  expect(first.status).toBe(201);
+  const note = {title:"orbit",topic:"physics",body:"motion"};
+  const second = await send(token,api,note);
+  const path = "/"+second.body.id;
+  expect((await read("?q=orbit")).notes[0].title).toBe("orbit");
+  expect((await read(path)).backlinks[0].id).toBe(first.body.id);
+  const change = {...note,title:"trajectory",revision:1};
+  expect((await send(token,api+path,change,"PUT")).status).toBe(200);
+  expect((await send(token,api+path,change,"PUT")).status).toBe(409);
+  expect((await read("/"+first.body.id)).links[0].title).toBe("trajectory");
+  expect((await read("/graph")).edges).toContainEqual({a:first.body.id,b:second.body.id});
+  expect((await send(token,api+path,{...change,revision:2,archived:1},"PUT")).status).toBe(200);
+  expect((await read("?q=motion")).notes).toHaveLength(0);
+  expect((await read("?archive=1&q=motion")).notes).toHaveLength(1);
+});
+test("brain reader, editor, PDF panel and graph on desktop and mobile", async () => { await inBrowser("brain.ts",artifacts); }, 45000);

@@ -1,3 +1,5 @@
+import { path as brainPath } from "virtual:brain";
+import brainCss from "./brain/brain.css?raw";
 // The read-only pages: a tab (the search, its views, then its rows unless the views already show them all), a row (everything about it).
 // Every page has the same frame, as wide as the window: on top the tabs, and at the right the skills and what the agents are told. On a
 // phone they are one line, swiped sideways. Under it a tab's search, always at the top right, then the page: the whole width, or a reading column in the middle.
@@ -28,7 +30,7 @@ import { matches, renderViews, VIEW_CSS } from "./views.ts";
 const AHEAD = `\n<script type="speculationrules">${JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/api/*" } }] }, eagerness: "moderate" }] })}</script>`;
 /** What every page is framed with: the tabs and everyone who has written notes (db.frame), and the shared css. */
 export type Site = { design: Design; tabs: Tab[]; writers: string[] };
-type Page = { title: string; body: string; css?: string; at?: string; here?: "skills" | "agents"; back?: { href: string; label: string }; schema?: Tab; search?: string; wide?: boolean };
+type Page = { title: string; body: string; css?: string; at?: string; here?: "brain" | "skills" | "agents"; back?: { href: string; label: string }; schema?: Tab; search?: string; wide?: boolean };
 
 /** Every page goes through here. `at` is the tab it belongs to, lit in the bar, and `here` the link at its right; `back` puts an arrow to its parent before the bar, on
  * every page below a tab; `schema` links the tab's definition at the bottom; `search` goes to the top right; `wide` is a page that uses
@@ -37,7 +39,7 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
   const link = (href: string, name: string, on: boolean) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ""}>${escape(name)}</a>`;
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + site.tabs.filter((t) => !t.hidden).map((t) => link(`/${t.slug}`, t.label, t.slug === at)).join("");
-  const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
+  const side = link("/brain", "brain", here === "brain") + link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
   return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD, viewport: ", viewport-fit=cover",
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css })
@@ -599,4 +601,10 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Tra
   });
   const meta = [bits(tab, row, tab.line, "line", today, true), bits(tab, row, tab.aside, "aside", today, true)].filter(Boolean).map((m) => `<p class="meta bits">${m}</p>`).join("\n");
   return detail(site, tab, row, `${meta}\n${links(tab, row, today)}`, [...sections, ...rest].filter(Boolean), ran?.graphs ?? []);
+}
+
+export function brainPage(site: Site, id?: string) {
+  return page(site, { title: "brain", here: "brain", wide: true, css: brainCss,
+    back: id ? { href: "/brain", label: "brain" } : undefined,
+    body: `<div id="brain"></div><script src="${brainPath}"></script>` });
 }

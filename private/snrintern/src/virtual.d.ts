@@ -11,3 +11,4 @@ declare module "virtual:trends" {
 declare module "virtual:bets" {
   export const path: string;
 }
+declare module "virtual:brain" { export const path: string; }
