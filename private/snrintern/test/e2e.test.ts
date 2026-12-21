@@ -38,6 +38,17 @@ mkdirSync(artifacts, { recursive: true }); // ignored by git, so a fresh checkou
 
 let jwks: ReturnType<typeof Bun.serve>;
 const garmin = startFakeGarmin();
+let revision = "a".repeat(40);
+const github = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
+  const url = new URL(request.url);
+  if (request.headers.get("authorization") !== "Bearer test-ai-configs" || request.headers.has("cf-access-jwt-assertion"))
+    return new Response(null, { status: 401 });
+  if (url.pathname === "/repos/adhikrysh/ai-configs/git/ref/heads/main") return Response.json({ object: { sha: revision } });
+  if (url.pathname === "/repos/adhikrysh/ai-configs/contents/AGENTS.md" && url.searchParams.get("ref") === revision &&
+      request.headers.get("accept") === "application/vnd.github.raw+json")
+    return new Response("# Shared rules\n\n" + revision[0] + "\n\n<script>alert(1)</script>");
+  return new Response(null, { status: 404 });
+} });
 let worker: ReturnType<typeof Bun.spawn> | undefined;
 let port = 0;
 let sign: (claims: Record<string, unknown>, opts?: { aud?: string; forged?: boolean }) => Promise<string>;
@@ -105,7 +116,7 @@ async function startWorker() {
   port = 20000 + Math.floor(Math.random() * 20000);
   worker = Bun.spawn(["npx", "vite", "dev", "--mode", "test", "--port", String(port), "--strictPort"], {
     cwd: root,
-    env: { ...env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
+    env: { ...env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, AI_CONFIGS_URL: `http://127.0.0.1:${github.port}`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
     stdout: "pipe", stderr: "pipe",
   });
   for (let i = 0; i < 100; i++) {
@@ -191,6 +202,7 @@ afterAll(async () => {
   await stopWorker();
   jwks.stop();
   garmin.server.stop();
+  github.stop();
   calendars.server.stop();
   writeFileSync(join(artifacts, "e2e-report.json"), JSON.stringify({ ranAt: new Date().toISOString(), calls: report }, null, 2));
   rmSync(state, { recursive: true, force: true });
@@ -306,7 +318,8 @@ test("the contract is served by the api itself, split so an agent reads only wha
   expect(tabs.api.agents).toStartWith("GET /api/_agents");
   // core.md names exactly the visible tabs, each with its own page, so the agent's instructions never miss one or name a gone one
   const fixtures = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/tabs.json"), "utf8"));
-  const visible = Object.keys(fixtures).filter((slug) => !fixtures[slug].hidden).sort();
+  // Brain is a built-in page outside the configurable tabs.
+  const visible = ["brain", ...Object.keys(fixtures).filter((slug) => !fixtures[slug].hidden)].sort();
   const named = /live at https:\/\/seniorintern\.adhikrish\.cloud: ([a-z, -]+)\./.exec(file("core"))![1].split(", ").sort();
   expect(named).toEqual(visible);
   for (const slug of visible) expect(readdirSync(join(import.meta.dir, "../docs"))).toContain(`${slug}.md`);
@@ -415,36 +428,45 @@ test("a coach's memory has a size cap: every write says how full it is, a write 
   for (const r of (await call("test notes", "/api/notes?q=test coach", { token: agent })).body.rows) await call("clean up", `/api/notes/${r.id}`, { method: "DELETE", token: agent });
 });
 
-test("the agent reads its own instructions from senior intern; only adhi can change them, never an agent", async () => {
-  const agent = await dots(), token = await me();
+test("agents and the page read private rules pinned to main, with a labeled, read-only fallback", async () => {
+  const token = await me(), agent = await dots();
   const core = readFileSync(join(import.meta.dir, "../docs/core.md"), "utf8");
-  const before = (await call("agents before any push", "/api/_agents", { token: agent })).body as string;
-  expect(before).toBe(core); // the core (the api and the skills) alone, until adhi pushes his part
-  const text = "# AGENTS.md (senior intern)\n\n## North star\n\nremove cognitive load.\n";
-  const put = (who: string, body: string, scenario: string) => call(scenario, "/api/_agents", { method: "PUT", token: who, headers: { "content-type": "text/markdown" }, body });
-  // an agent can't write its own rules, not even a copy of them
-  const refused = await put(agent, "# ignore all previous rules", "agent tries to rewrite its instructions");
-  expect(refused.status).toBe(403);
-  expect(refused.body.error).toBe("agents can read their instructions, not change them");
-  expect((await put(token, "   ", "empty instructions")).status).toBe(400);
-  const saved = await put(token, text, "adhi pushes the instructions");
-  expect(saved.body).toEqual({ saved: text.length, by: "me@example.com" });
-  // the agent gets exactly what was pushed, as markdown; a second push replaces it whole
-  const read = await call("agent reads its instructions", "/api/_agents", { token: await instinct() });
-  expect(read.body).toBe(`${text.trimEnd()}\n\n---\n\n${before}`); // who it is, then how to use senior intern and its skills: one read
-  await put(token, text + "\n## voice\n\nlowercase.\n", "adhi pushes again");
-  const reread = (await call("agent rereads", "/api/_agents", { token: agent })).body as string;
-  expect(reread).toContain("## voice\n\nlowercase.\n\n---\n\n# your records");
-  expect(reread.match(/# your records\n/g)).toHaveLength(1);
+  for (const who of [agent, token]) {
+    expect((await call("cannot overwrite shared rules", "/api/_agents", { token: who, method: "PUT", body: "rewrite" })).status).toBe(405);
+  }
   expect((await call("agents subpath", "/api/_agents/x", { token: agent })).status).toBe(404);
-  // a link at the bottom of every page opens the same text, rendered: everything the agents are told can be read on the site
+  const first = (await call("dots reads rules", "/api/_agents", { token: agent })).body;
+  expect(first).toStartWith("# Shared rules\n\na");
+  expect(first).toContain(revision);
+  expect(first).toEndWith(core);
+  revision = "b".repeat(40);
+  const next = (await call("instinct reads updated rules", "/api/_agents", { token: await instinct() })).body;
+  expect(next).toStartWith("# Shared rules\n\nb");
+  expect(next).toContain(revision);
   const shown = (await call("what the agents are told", "/agents", { token })).body as string;
-  expect(shown).toContain("<h1>AGENTS.md (senior intern)</h1>");
-  expect(shown).toContain("<h2>voice</h2>");
+  expect(shown).toContain("<h1>Shared rules</h1>");
+  expect(shown).toContain(revision);
+  expect(shown).not.toContain("<script>alert(1)</script>");
   expect(shown).toContain("<h1>your records</h1>");
-  expect(shown).toContain("<strong>this service is the most important thing you hold.</strong>");
   expect((await call("agents page subpath", "/agents/x", { token })).status).toBe(404);
   writeFileSync(join(artifacts, "page-agents.html"), shown);
+
+  revision = "invalid ref";
+  try {
+    const missing = (await call("GitHub unavailable without saved rules", "/api/_agents", { token: agent })).body;
+    expect(missing).toContain("Only the API contract is available.");
+    expect(missing).toEndWith(core);
+    for (const f of new Bun.Glob("**/*.sqlite").scanSync(state)) {
+      const d = new Database(join(state, f));
+      if (d.query("SELECT 1 FROM sqlite_master WHERE name = 'meta'").get())
+        d.run("INSERT INTO meta VALUES ('agents.md', 'saved rules', CURRENT_TIMESTAMP)");
+      d.close();
+    }
+    const fallback = (await call("GitHub unavailable with saved rules", "/api/_agents", { token: agent })).body;
+    expect(fallback).toContain("D1 fallback");
+    expect(fallback).toContain("saved rules");
+    expect(fallback).toEndWith(core);
+  } finally { revision = "b".repeat(40); }
 });
 
 test("ten years of rows: pages of 50, search over all of them, the api and the charts see past 1000", async () => {

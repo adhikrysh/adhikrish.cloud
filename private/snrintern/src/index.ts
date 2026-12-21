@@ -9,7 +9,7 @@
 import base from "../../../design/base.css?raw";
 import list from "../../../design/list.css?raw";
 import { TRAINING } from "./activities.ts";
-import { handleApi } from "./api.ts";
+import { handleApi, instructions, type AgentConfig } from "./api.ts";
 import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
@@ -19,7 +19,7 @@ import { meetingsStatement, written } from "./meetings.ts";
 import type { Meeting } from "./day/model.ts";
 import { brainPage, agentsPage, coachPage, dailyPage, rowPage, skillPage, skillsPage, tabPage, type Site } from "./page.ts";
 
-type Env = { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
+type Env = AgentConfig & { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
 const design = { base, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
@@ -74,7 +74,7 @@ export default {
     if (!read) return html("not found", 404);
     const site: Site = { design, tabs: read.tabs, writers: read.writers };
     if (slug === "brain") return name || (id && !/^(?:new|graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id));
-    if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(site, env.DB)); // what every agent is told
+    if (slug === "agents") return id ? html("not found", 404) : html(await agentsPage(site, await instructions(env.DB, env))); // what every agent is told
     if (slug === "skills") {
       const found = !id ? skillsPage(site) : !name ? await coachPage(site, env.DB, id) : name === "skill" ? await skillPage(site, id) : null;
       return found ? html(found) : html("not found", 404);

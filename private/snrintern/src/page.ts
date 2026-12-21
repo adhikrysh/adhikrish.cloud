@@ -14,7 +14,6 @@ import * as db from "./db.ts";
 import type { Meeting } from "./day/model.ts";
 import { todayHere } from "./here.ts";
 import { NOTES } from "./memory.ts";
-import { instructions } from "./api.ts";
 import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
 import { parseLifts } from "./lifts.ts";
 import { people, PEOPLE_CSS } from "./people.ts";
@@ -360,8 +359,17 @@ ${rows.length ? `      <ul class="notes">\n${items.join("\n")}\n      </ul>` : `
 const rendered = async (md: string) => (await import("marked")).marked.parse(md, { async: false });
 
 /** What every agent is told, exactly as GET /api/_agents returns it (his AGENTS.md, then how to use senior intern), rendered. */
-export async function agentsPage(site: Site, database: D1Database): Promise<string> {
-  const body = `      <article class="skill">\n${await rendered(await instructions(database))}      </article>`;
+export async function agentsPage(site: Site, instructions: string): Promise<string> {
+  // Private repository Markdown must not run scripts in a signed-in browser.
+  const md = new (await import("marked")).Marked({ renderer: {
+    html: ({ text }) => escape(text),
+    image: ({ text }) => escape(text),
+    link({ href, tokens }) {
+      const label = this.parser.parseInline(tokens);
+      return /^https:\/\//i.test(href) ? `<a href="${escape(href)}" rel="noreferrer">${label}</a>` : label;
+    },
+  } });
+  const body = `      <article class="skill">\n${md.parse(instructions, { async: false })}      </article>`;
   return page(site, { title: "what the agents are told", here: "agents", body, css: SKILL_CSS });
 }
 

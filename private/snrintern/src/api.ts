@@ -13,10 +13,8 @@ import { brain } from "./brain.ts";
 //   DELETE /api/<tab>/<id>
 //   GET    /api/<tab>/<id>/series          a row's detail through time (a health day's heart rate, a run's track)
 //   GET    /api/<tab>/_views               what the tab's page opens on, as numbers (verdicts, load, limits, records)
-//   GET    /api/_agents                    everything an agent starts with: adhi's AGENTS.md (personal, so in d1, never in
-//                                          this public repo), then core.md (the api and the skills), joined per request
+//   GET    /api/_agents                    shared private instructions at one commit, then the deployed API contract
 //   GET    /api/_meetings?from=&to=        his meetings, read from his own calendars when asked (src/meetings.ts)
-//   PUT    /api/_agents                    replace the AGENTS.md part: adhi only, signed in through access; never an agent
 // the contract, bundled at deploy so it always matches the running code: core.md, then a page per tab and schema.md
 const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs/*.md", { query: "?raw", import: "default", eager: true }))
   .map(([path, text]) => [path.slice("../docs/".length, -".md".length), text]));
@@ -35,12 +33,36 @@ import { NOTES, overCap, report, usage } from "./memory.ts";
 import { checkDefinition, checkRow, SLUG } from "./schema.ts";
 import { computeViews } from "./views.ts";
 
-const AGENTS = "agents.md"; // the meta key holding the agent's instructions
-/** everything an agent starts with: who it is (adhi's AGENTS.md), then how to use senior intern. one read, so the api is part
- * of its instructions, not a lookup; /agents renders the same text, so what agents are told can always be seen */
-export async function instructions(database: D1Database): Promise<string> {
-  const mine = await db.getMeta(database, AGENTS);
-  return mine === null ? DOCS.core : `${mine.trimEnd()}\n\n---\n\n${DOCS.core}`;
+export type AgentConfig = { AI_CONFIGS_TOKEN?: string; AI_CONFIGS_URL?: string };
+
+/** Resolve main once per request. Both the agent and the page can see which revision they received. */
+export async function instructions(database: D1Database, { AI_CONFIGS_TOKEN, AI_CONFIGS_URL }: AgentConfig): Promise<string> {
+  if (AI_CONFIGS_TOKEN) {
+    const repo = (AI_CONFIGS_URL ?? "https://api.github.com") + "/repos/adhikrysh/ai-configs";
+    const signal = AbortSignal.timeout(5000);
+    const get = async (path: string, accept: string) => {
+      const response = await fetch(repo + path, {
+        headers: { authorization: `Bearer ${AI_CONFIGS_TOKEN}`, "user-agent": "senior-intern", accept },
+        signal, redirect: "manual", cache: "no-store",
+      });
+      if (!response.ok) throw new Error("GitHub read failed");
+      return response;
+    };
+    try {
+      const ref = await get("/git/ref/heads/main", "application/vnd.github+json");
+      const { object } = await ref.json<{ object: { sha: string } }>();
+      if (/^[a-f0-9]{40}$/.test(object.sha)) {
+        const file = await get("/contents/AGENTS.md?ref=" + object.sha, "application/vnd.github.raw+json");
+        const text = (await file.text()).trimEnd();
+        if (text) return `${text}\n\nShared instructions from ai-configs at \`${object.sha}\`.\n\n---\n\n${DOCS.core}`;
+      }
+    } catch {
+      // Never log the private response, token or request. Tell the caller when the live read failed.
+    }
+  }
+  const saved = await db.getMeta(database, "agents.md");
+  const warning = saved ? "D1 fallback. These saved instructions may be outdated." : "Only the API contract is available.";
+  return `**GitHub instructions unavailable.** ${warning}\n\n${saved ? saved.trimEnd() + "\n\n---\n\n" : ""}${DOCS.core}`;
 }
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
@@ -59,7 +81,8 @@ const API = {
     "load (field)", "limit (field, where, days, over)", "weeks (by, fields, zones, weeks)", "records (records: [{ label, field, best: max|min, where }], days)", "graph (label): rows as nodes, refs as edges"],
 };
 
-export async function handleApi(request: Request, database: D1Database, who: string, { BIRTHDAY: birthday, CALENDARS }: { BIRTHDAY?: string; CALENDARS?: string }): Promise<Response> {
+export async function handleApi(request: Request, database: D1Database, who: string, config: AgentConfig & { BIRTHDAY?: string; CALENDARS?: string }): Promise<Response> {
+  const { BIRTHDAY: birthday, CALENDARS } = config;
   const url = new URL(request.url);
   const [, , first, second, extra] = url.pathname.split("/"); // "", "api", first, second
   const body = () => request.json().catch(() => undefined);
@@ -87,19 +110,11 @@ export async function handleApi(request: Request, database: D1Database, who: str
   }
 
   if (first === "_agents") {
-    // the source of truth is adhi's drive (obsidian/ai-configs/built); scripts/push-agents.ts copies it here.
-    // an agent may read its instructions but never rewrite them, so only a signed-in person can PUT
     if (second !== undefined) return fail(404, "use /api/_agents");
-    if (request.method === "GET") {
-      return markdown(await instructions(database));
-    }
-    if (request.method !== "PUT") return fail(405, "use GET or PUT");
-    if (who.startsWith("service:")) return fail(403, "agents can read their instructions, not change them");
-    const text = await request.text();
-    if (!text.trim()) return fail(400, "send the instructions as the body, in markdown");
-    if (text.length > 100_000) return fail(400, "instructions must be under 100,000 characters");
-    await db.setMeta(database, AGENTS, text).run();
-    return json({ saved: text.length, by: who });
+    if (request.method !== "GET") return fail(405, "use GET");
+    const answer = markdown(await instructions(database, config));
+    answer.headers.set("cache-control", "private, no-store");
+    return answer;
   }
 
   if (first === "_meetings") {
