@@ -10,7 +10,7 @@ import base from "../../../design/base.css?raw";
 import list from "../../../design/list.css?raw";
 import { TRAINING } from "./activities.ts";
 import { handleApi, instructions } from "./api.ts";
-import { coaches, mainRevision, readSkill, type AgentConfig } from "./skills.ts";
+import { coaches, mainRevision, readSkill, skillDirectory, type AgentConfig } from "./skills.ts";
 import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
@@ -91,10 +91,11 @@ export default {
       if (id && (name !== "skill" || !coaches.includes(id))) return html("not found", 404);
       try {
         const revision = await mainRevision(env);
+        const directory = await skillDirectory(env, revision);
         const found = id
-          ? await skillPage(site, id, await readSkill(env, id, revision))
+          ? await skillPage(site, id, await readSkill(env, id, revision, directory))
           : skillsPage(site, new Map(await Promise.all(coaches.map(async coach =>
-              [coach, await readSkill(env, coach, revision)] as const))));
+              [coach, await readSkill(env, coach, revision, directory)] as const))));
         if (!found) return html("not found", 404);
         const response = html(found);
         response.headers.set("cache-control", "private, no-store");

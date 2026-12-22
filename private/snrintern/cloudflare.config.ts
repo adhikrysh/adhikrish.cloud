@@ -30,8 +30,8 @@ export default defineConfig(({ mode }) => ({
       // The seniorintern_app access application's audience tag (not a secret).
       ACCESS_AUD: bindings.text("e58f31f732ff5d00f7561ff36e3a9a23161176cdb806319370d50e6e2c0f387c"),
       // Service tokens allowed past /_health, by client id (comma-separated). Access also lets the admin prober in,
-      // but only for /_health: it must never read the data. Production: dots, then instinct (each agent has its own token).
-      AGENT_CLIENT_IDS: bindings.text(mode === "test" ? "dots-client-id,instinct-client-id" : "2fab0ff8670b9316e75907563e16eb75.access,008a5031cf05595c9ad91e5b42a10ffb.access"),
+      // but only for /_health: it must never read the data. Production: dots, instinct, codex (each agent has its own token).
+      AGENT_CLIENT_IDS: bindings.text(mode === "test" ? "dots-client-id,instinct-client-id,codex-client-id" : "2fab0ff8670b9316e75907563e16eb75.access,008a5031cf05595c9ad91e5b42a10ffb.access,6dafb0935987826b8f782d46000001d4.access"),
       ACCESS_CERTS_URL: mode === "test" && bindings.text(process.env.ACCESS_CERTS_URL ?? ""),
       // Read and write Contents access to ai-configs. Only tests can override the GitHub API origin.
       AI_CONFIGS_TOKEN: mode === "test" ? bindings.text("test-ai-configs") : bindings.secret(),

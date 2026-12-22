@@ -40,18 +40,21 @@ let jwks: ReturnType<typeof Bun.serve>;
 const garmin = startFakeGarmin();
 // Fake private repo. The branch moves independently of the AGENTS.md blob used for optimistic writes.
 const skillPaths = {
-  "brain-yeet": "skills/brain-yeet/SKILL.md",
-  coaching: "skills/senior-intern/services/coaching.md",
-  consolidate: "skills/brain-yeet/consolidate.md",
-  "daily-planner": "skills/senior-intern/services/daily-planner.md",
-  "diagnosing-bugs": "skills/diagnosing-bugs/SKILL.md",
-  "fitness-coach": "skills/senior-intern/services/fitness-coach.md",
-  forecaster: "skills/senior-intern/services/forecaster.md",
-  "grill-me": "skills/grill-me/SKILL.md",
-  "senior-intern": "skills/senior-intern/SKILL.md",
-  "write-like-a-human-for-petes-sake": "skills/write-like-a-human-for-petes-sake/SKILL.md",
+  "brain-yeet": "skills/personal/brain-yeet/SKILL.md",
+  coaching: "skills/personal/senior-intern/services/coaching.md",
+  consolidate: "skills/personal/brain-yeet/consolidate.md",
+  "daily-planner": "skills/personal/senior-intern/services/daily-planner.md",
+  "fitness-coach": "skills/personal/senior-intern/services/fitness-coach.md",
+  forecaster: "skills/personal/senior-intern/services/forecaster.md",
+  "senior-intern": "skills/personal/senior-intern/SKILL.md",
+  "write-like-a-human-for-petes-sake": "skills/personal/write-like-a-human-for-petes-sake/SKILL.md",
 };
 const initialCommit = "d".repeat(40), changedCommit = "e".repeat(40);
+const newSkills = {
+  "travel-notes": "skills/personal/travel-notes/SKILL.md",
+  "travel-notes~references~packing.md": "skills/personal/travel-notes/references/packing.md",
+};
+const filesAt = (ref: string) => ref === changedCommit ? {...skillPaths, ...newSkills} : skillPaths;
 let main = initialCommit, rulesSha = "a".repeat(40), rulesText = "# Shared rules\n", offline = false;
 const skillText = (name: string, ref: string) => {
   if (name === "forecaster") return "# forecaster\n\nCompare predictions with outcomes.\n";
@@ -67,12 +70,20 @@ const github = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
   const repo = "/repos/adhikrysh/ai-configs";
   if (request.method === "GET" && url.pathname === repo + "/git/ref/heads/main")
     return Response.json({ object: { sha: main } });
+  const trees = repo + "/git/trees/";
+  if (request.method === "GET" && url.pathname.startsWith(trees) && url.search === "?recursive=1") {
+    const ref = url.pathname.slice(trees.length);
+    const tree = [...Object.values(filesAt(ref)), "skills/coding/debug/SKILL.md", "skills/personal/orphan/notes.md", "AGENTS.md"]
+      .map(path => ({type: "blob", mode: "100644", path}));
+    tree.push({type: "blob", mode: "120000", path: "skills/personal/link/SKILL.md"});
+    return Response.json({truncated: ref === "f".repeat(40), tree});
+  }
   const contents = repo + "/contents/";
   if (request.method === "GET" && url.pathname.startsWith(contents)) {
     const path = url.pathname.slice(contents.length), ref = url.searchParams.get("ref");
     const file = (sha: string, text: string) => Response.json({ sha, encoding: "base64", content: Buffer.from(text).toString("base64") + "\n" });
     if (path === "AGENTS.md" && ref === main) return file(rulesSha, rulesText);
-    const skill = Object.entries(skillPaths).find(([, expected]) => path === expected);
+    const skill = Object.entries(filesAt(ref ?? "")).find(([, expected]) => path === expected);
     if (skill && ref && [initialCommit, changedCommit, main].includes(ref)) {
       const text = skillText(skill[0], ref);
       return file(new Bun.CryptoHasher("sha1").update(text).digest("hex"), text);
@@ -366,7 +377,7 @@ test("the contract is served by the api itself, split so an agent reads only wha
   expect(file("core").split(/\s+/).length).toBeLessThan(600);
 });
 
-test("agents discover only approved GitHub skills and can keep reading one commit after main moves", async () => {
+test("agents discover only personal GitHub skills and can keep reading one commit after main moves", async () => {
   const token = await dots(), names = Object.keys(skillPaths).sort();
   const list = (await call("skills", "/api/_skills", { token })).body;
   expect(list).toEqual({
@@ -381,12 +392,23 @@ test("agents discover only approved GitHub skills and can keep reading one commi
   const path = "/api/_skills/brain-yeet";
   expect((await call("current skill", path, { token })).body).toBe(skillText("brain-yeet", initialCommit));
   main = changedCommit;
-  expect((await call("updated skill list", "/api/_skills", { token })).body.revision).toBe(changedCommit);
+  const updated = (await call("updated skill list", "/api/_skills", { token })).body;
+  expect(updated.revision).toBe(changedCommit);
+  for (const [name, path] of Object.entries(newSkills)) {
+    const read = `GET /api/_skills/${name}?ref=${changedCommit}`;
+    expect(updated.skills).toContainEqual({name, path, read});
+    expect((await call("new personal file", read.slice(4), { token })).body).toBe(skillText(name, changedCommit));
+    expect((await call("absent in old revision", read.slice(4).replace(changedCommit, initialCommit), { token })).status).toBe(404);
+  }
+  expect((await call("truncated directory", "/api/_skills?ref=" + "f".repeat(40), { token })).status).toBe(503);
+  main = initialCommit;
+  expect((await call("removed personal skill", "/api/_skills/travel-notes", { token })).status).toBe(404);
+  main = changedCommit;
   expect((await call("updated skill", path, { token })).body).toBe(skillText("brain-yeet", changedCommit));
   expect((await call("pinned skill", path + "?ref=" + list.revision, { token })).body).toBe(skillText("brain-yeet", initialCommit));
   for (const ref of ["main", "a".repeat(39), "z".repeat(40)])
     expect((await call("invalid skill revision", path + "?ref=" + ref, { token })).status).toBe(400);
-  for (const name of ["nope", "constructor", "AGENTS.md"])
+  for (const name of ["nope", "constructor", "AGENTS.md", "debug", "link", "orphan~notes.md"])
     expect((await call("no such skill", "/api/_skills/" + name, { token })).status).toBe(404);
   expect((await call("skills are read-only", path, { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
 
@@ -484,6 +506,7 @@ test("agents read and commit only GitHub AGENTS.md, reject stale writes and fail
   });
   expect((await call("agents subpath", path+"/x", { token: agent })).status).toBe(404);
   const first = await call("dots reads rules", path, { token: agent });
+  expect((await call("codex reads rules", path, { token: await sign({ common_name: "codex-client-id" }) })).body).toBe(rulesText);
   expect(first.body).toBe(rulesText);
   expect(first.revision).toBe(main);
   expect((await call("directory for this conversation", "/api/_skills?ref="+first.revision, {token: agent})).body.revision).toBe(main);

@@ -22,7 +22,7 @@ const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs
 const markdown = (text: string) => new Response(text, { headers: { "content-type": "text/markdown; charset=utf-8" } });
 import { claim, TRAINING } from "./activities.ts";
 import { renamedGoal } from "./daily.ts";
-import { github, mainRevision, names, readFileAt, readSkill, SKILLS, validSha, type AgentConfig } from "./skills.ts";
+import { github, mainRevision, skillDirectory, readFileAt, readSkill, validSha, type AgentConfig } from "./skills.ts";
 import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
@@ -101,6 +101,9 @@ export async function handleApi(request: Request, database: D1Database, who: str
   if (!first) {
     if (request.method !== "GET") return fail(405, "use GET");
     const [tabs, counts, today] = await Promise.all([db.tabs(database), db.counts(database), todayHere(database)]);
+    // Records remain available even when GitHub is down. A null directory means discovery failed.
+    const names = await mainRevision(config).then(ref => skillDirectory(config, ref))
+      .then(directory => [...directory.keys()].sort()).catch(() => null);
     // each tab with its description as it reads today (a live one is worked out now); GET /api/_tabs/<slug> keeps the definition as written
     return json({ tabs: tabs.map((t) => ({ ...described(t, birthday, today), rows: counts.get(t.slug) ?? 0 })), skills: names, api: API });
   }
@@ -115,15 +118,16 @@ export async function handleApi(request: Request, database: D1Database, who: str
   if (first === "_brain") return extra === undefined ? brain(request, database, second) : fail(404, "unknown brain path");
   if (first === "_skills") {
     if (request.method !== "GET") return fail(405, "use GET");
-    if (extra !== undefined || (second !== undefined && !SKILLS.has(second)))
-      return fail(404, `no such skill; there are: ${names.join(", ")}`);
+    if (extra !== undefined) return fail(404, "no such skill");
     const ref = url.searchParams.get("ref");
     if (ref !== null && !validSha(ref)) return fail(400, "use a full commit SHA");
     try {
       const revision = ref ?? await mainRevision(config);
+      const directory = await skillDirectory(config, revision);
+      if (second !== undefined && !directory.has(second)) return fail(404, "no such skill");
       const response = second === undefined
-        ? json({revision, skills: names.map(name=>({name, path: SKILLS.get(name), read: `GET /api/_skills/${name}?ref=${revision}`}))})
-        : markdown(await readSkill(config, second, revision));
+        ? json({revision, skills: [...directory.keys()].sort().map(name=>({name, path: directory.get(name), read: `GET /api/_skills/${name}?ref=${revision}`}))})
+        : markdown(await readSkill(config, second, revision, directory));
       response.headers.set("X-AI-Configs-Revision", revision);
       response.headers.set("Cache-Control", "private, no-store");
       return response;

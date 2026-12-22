@@ -1,12 +1,34 @@
-// Only these paths can be read through the skill API. Never build a GitHub path from a request.
-export const SKILLS = new Map<string, string>();
-for (const name of ["brain-yeet", "diagnosing-bugs", "grill-me", "senior-intern", "write-like-a-human-for-petes-sake"])
-  SKILLS.set(name, `skills/${name}/SKILL.md`);
 export const coaches = ["daily-planner", "fitness-coach", "forecaster"];
-for (const name of [...coaches, "coaching"])
-  SKILLS.set(name, `skills/senior-intern/services/${name}.md`);
-SKILLS.set("consolidate", "skills/brain-yeet/consolidate.md");
-export const names = [...SKILLS.keys()].sort();
+
+// Existing coach and guide links have short public names. New guides use the
+// full relative path, so two skills can both ship a references/example.md.
+const aliases = new Map([...coaches, "coaching"].map(name => [`senior-intern/services/${name}.md`, name]));
+aliases.set("brain-yeet/consolidate.md", "consolidate");
+
+type TreeEntry = { type: string; mode: string; path: string };
+
+// Only regular files inside a personal package at the pinned commit are readable.
+// Never construct a GitHub contents path from a caller's input.
+export async function skillDirectory(config: AgentConfig, revision: string) {
+  if (!validSha(revision)) throw new Error("Invalid revision");
+  const response = await github(config, `/git/trees/${revision}?recursive=1`);
+  if (!response.ok) throw new Error("GitHub tree unavailable");
+  const {tree, truncated} = await response.json<{tree: TreeEntry[]; truncated: boolean}>();
+  if (truncated !== false) throw new Error("Incomplete GitHub tree");
+  const prefix = "skills/personal/";
+  const files = new Set(tree.filter(entry => entry.type === "blob" && /^100(644|755)$/.test(entry.mode)
+    && entry.path.startsWith(prefix) && entry.path.endsWith(".md")).map(entry => entry.path.slice(prefix.length)));
+  const skills = new Map<string, string>();
+  for (const file of files) {
+    const [owner, ...parts] = file.split("/");
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(owner) || !files.has(owner + "/SKILL.md")) continue;
+    if (!parts.every(part => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(part))) continue;
+    const name = file === owner + "/SKILL.md" ? owner : aliases.get(file) ?? file.replaceAll("/", "~");
+    if (skills.has(name)) throw new Error("Duplicate skill name");
+    skills.set(name, prefix + file);
+  }
+  return skills;
+}
 
 export type AgentConfig = { AI_CONFIGS_TOKEN?: string; AI_CONFIGS_URL?: string };
 export const validSha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
@@ -44,8 +66,8 @@ export async function readFileAt(config: AgentConfig, path: string, revision: st
   return {sha:file.sha, text};
 }
 
-export async function readSkill(config: AgentConfig, name: string, revision: string) {
-  const path = SKILLS.get(name);
+export async function readSkill(config: AgentConfig, name: string, revision: string, directory: Map<string, string>) {
+  const path = directory.get(name);
   if (!path) throw new Error("Unknown skill");
   return (await readFileAt(config, path, revision)).text;
 }
