@@ -8,8 +8,8 @@ import { brain } from "./brain.ts";
 //   POST   /api/<tab>                      GET    /api/_log?limit=       recent schema changes
 //   PATCH  /api/<tab>/<id>                 GET    /api/_docs             the core contract (docs/core.md), as markdown
 //                                          GET    /api/_docs/<name>      a tab's rules (docs/<tab>.md), or the schema's
-//                                          GET    /api/_skills           the skills: name and when to use each
-//                                          GET    /api/_skills/<name>    one skill (skills/<name>.md), as markdown
+//                                          GET    /api/_skills           skill names and paths at a single commit
+//                                          GET    /api/_skills/<name>    one approved GitHub file as markdown
 //   DELETE /api/<tab>/<id>
 //   GET    /api/<tab>/<id>/series          a row's detail through time (a health day's heart rate, a run's track)
 //   GET    /api/<tab>/_views               what the tab's page opens on, as numbers (verdicts, load, limits, records)
@@ -19,12 +19,10 @@ import { brain } from "./brain.ts";
 // the contract, bundled at deploy so it always matches the running code: core.md, then a page per tab and schema.md
 const DOCS = Object.fromEntries(Object.entries(import.meta.glob<string>("../docs/*.md", { query: "?raw", import: "default", eager: true }))
   .map(([path, text]) => [path.slice("../docs/".length, -".md".length), text]));
-// skills (src/skills.ts): core.md lists them by name and when to use each, so the agent knows they exist from its instructions;
-// a test fails if a skill is missing from that list
 const markdown = (text: string) => new Response(text, { headers: { "content-type": "text/markdown; charset=utf-8" } });
 import { claim, TRAINING } from "./activities.ts";
 import { renamedGoal } from "./daily.ts";
-import { SKILLS } from "./skills.ts";
+import { github, mainRevision, names, readFileAt, readSkill, SKILLS, validSha, type AgentConfig } from "./skills.ts";
 import * as db from "./db.ts";
 import { todayHere } from "./here.ts";
 import { described } from "./live.ts";
@@ -34,18 +32,10 @@ import { NOTES, overCap, report, usage } from "./memory.ts";
 import { checkDefinition, checkRow, SLUG } from "./schema.ts";
 import { computeViews } from "./views.ts";
 
-export type AgentConfig = { AI_CONFIGS_TOKEN?: string; AI_CONFIGS_URL?: string };
-
-// GitHub's Contents API returns the file and its blob SHA in one read.
-// Pass only that SHA back on writes so GitHub rejects concurrent edits.
+// The session uses a commit SHA. Only the file SHA goes in If-Match for edits.
 export async function instructions(config: AgentConfig, update?: Request): Promise<Response> {
   const unavailable = () => fail(503, "GitHub instructions unavailable. Read again before editing.");
   if (!config.AI_CONFIGS_TOKEN) return unavailable();
-  const url = (config.AI_CONFIGS_URL || "https://api.github.com") + "/repos/adhikrysh/ai-configs/contents/AGENTS.md";
-  const headers = {
-    authorization: `Bearer ${config.AI_CONFIGS_TOKEN}`, "user-agent": "senior-intern",
-    accept: "application/vnd.github+json", "content-type": "application/json",
-  };
   let body: string | undefined;
   if (update) {
     const match = update.headers.get("if-match");
@@ -60,26 +50,22 @@ export async function instructions(config: AgentConfig, update?: Request): Promi
     body = JSON.stringify({ branch: "main", message: "Update AGENTS.md through Senior Intern", content: btoa(binary), sha });
   }
   try {
-    const result = await fetch(url + (update ? "" : "?ref=main"), {
-      method: update ? "PUT" : "GET", headers, body, signal: AbortSignal.timeout(10000), redirect: "manual", cache: "no-store",
-    });
-    if (update && result.status === 409) return fail(409, "AGENTS.md changed. Read it again and reconcile your edits.");
-    if (result.status !== 200) return unavailable();
     let answer: Response, sha: string;
-    if (update) {
+    if (body !== undefined) {
+      const result = await github(config, "/contents/AGENTS.md", body);
+      if (result.status === 409) return fail(409, "AGENTS.md changed. Read it again and reconcile your edits.");
+      if (result.status !== 200) return unavailable();
       const saved = await result.json<{content: {sha: string}; commit: {sha: string}}>();
       sha = saved.content.sha;
       answer = json({ sha, commit: saved.commit.sha });
     } else {
-      const file = await result.json<{sha: string; encoding: string; content: string}>();
-      if (file.encoding !== "base64") return unavailable();
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-        Uint8Array.from(atob(file.content), c => c.charCodeAt(0)));
-      if (!text.trim()) return unavailable();
+      const revision = await mainRevision(config);
+      const file = await readFileAt(config, "AGENTS.md", revision);
       sha = file.sha;
-      answer = markdown(text);
+      answer = markdown(file.text);
+      answer.headers.set("X-AI-Configs-Revision", revision);
     }
-    if (!/^[a-f0-9]{40}$/.test(sha)) return unavailable();
+    if (!validSha(sha)) return unavailable();
     answer.headers.set("ETag", `"${sha}"`);
     answer.headers.set("Cache-Control", "private, no-store, no-transform");
     return answer;
@@ -91,9 +77,9 @@ export async function instructions(config: AgentConfig, update?: Request): Promi
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const API = {
-  brain: "GET /api/_brain?q=words, /api/_brain/<id>, /api/_brain/graph. See /api/_docs/brain.",
+  brain: "GET /api/_brain/topics, /api/_brain?q=words&topic=label, /api/_brain/<id>, /api/_brain/graph?local=<id>&depth=1. See /api/_docs/brain.",
   agents: "GET /api/_agents for AGENTS.md, then GET /api/_docs. PUT /api/_agents with Markdown and If-Match from GET only when authorized.",
-  skills: "GET /api/_skills (name and when to use each); GET /api/_skills/<name> (follow it when it applies)",
+  skills: "GET /api/_skills?ref=<commit> lists skills and their read URLs",
   docs: "GET /api/_docs/<tab> (that tab's rules: read before your first write to it); GET /api/_docs/schema (changing tabs)",
   data: ["GET /api", "GET /api/<tab>?q=&limit=&offset= (pages: next_offset is null on the last)", "GET /api/<tab>/_views (the page's views as numbers: start here)", "GET /api/<tab>/<id>", "POST /api/<tab>", "PATCH /api/<tab>/<id>", "DELETE /api/<tab>/<id>"],
   meetings: "GET /api/_meetings?from=&to= (his own calendars' meetings, read now; dates, today and a week on without them)",
@@ -116,7 +102,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
     if (request.method !== "GET") return fail(405, "use GET");
     const [tabs, counts, today] = await Promise.all([db.tabs(database), db.counts(database), todayHere(database)]);
     // each tab with its description as it reads today (a live one is worked out now); GET /api/_tabs/<slug> keeps the definition as written
-    return json({ tabs: tabs.map((t) => ({ ...described(t, birthday, today), rows: counts.get(t.slug) ?? 0 })), skills: Object.keys(SKILLS).sort(), api: API });
+    return json({ tabs: tabs.map((t) => ({ ...described(t, birthday, today), rows: counts.get(t.slug) ?? 0 })), skills: names, api: API });
   }
 
   if (first === "_docs") {
@@ -129,8 +115,21 @@ export async function handleApi(request: Request, database: D1Database, who: str
   if (first === "_brain") return extra === undefined ? brain(request, database, second) : fail(404, "unknown brain path");
   if (first === "_skills") {
     if (request.method !== "GET") return fail(405, "use GET");
-    if (second === undefined) return json({ skills: Object.keys(SKILLS).sort().map((name) => ({ name, read: `GET /api/_skills/${name}` })) });
-    return Object.hasOwn(SKILLS, second) && extra === undefined ? markdown(SKILLS[second]) : fail(404, `no such skill; there are: ${Object.keys(SKILLS).sort().join(", ")}`);
+    if (extra !== undefined || (second !== undefined && !SKILLS.has(second)))
+      return fail(404, `no such skill; there are: ${names.join(", ")}`);
+    const ref = url.searchParams.get("ref");
+    if (ref !== null && !validSha(ref)) return fail(400, "use a full commit SHA");
+    try {
+      const revision = ref ?? await mainRevision(config);
+      const response = second === undefined
+        ? json({revision, skills: names.map(name=>({name, path: SKILLS.get(name), read: `GET /api/_skills/${name}?ref=${revision}`}))})
+        : markdown(await readSkill(config, second, revision));
+      response.headers.set("X-AI-Configs-Revision", revision);
+      response.headers.set("Cache-Control", "private, no-store");
+      return response;
+    } catch {
+      return fail(503, "GitHub skills unavailable. Check access and the requested revision.");
+    }
   }
 
   if (first === "_agents") {

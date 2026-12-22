@@ -1,3 +1,5 @@
+import { directory, neighborhood } from "./brain/map.ts";
+
 // Wikilinks retain their spelling in Markdown. The name table resolves old names and forward references.
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const fail = (error: string, status = 400) => json({ error }, status);
@@ -12,12 +14,15 @@ export async function brain(request: Request, db: D1Database, path?: string) {
   const params = new URL(request.url).searchParams;
   const query = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
   const archived = Number(params.get("archive") === "1");
-  if (request.method === "GET" && path === "graph") {
-    const [nodes, edges, missing, files] = await db.batch([
+  if (request.method === "GET" && (path === "graph" || path === "topics")) {
+    const local = params.get("local"), depth = Number(params.get("depth") ?? 1);
+    if (local!==null && (!/^[1-9]\d*$/.test(local) || !Number.isInteger(depth) || depth<1 || depth>5))
+      return fail("use a note id and depth from 1 to 5");
+    const [notes, links, missing, files] = await db.batch([
       query("SELECT id,title,topic FROM brain WHERE archived=? ORDER BY topic,title", archived),
       query(`SELECT DISTINCT l.note AS a,n.note AS b FROM brain_links l JOIN brain_names n ON n.name=l.name
         JOIN brain a ON a.id=l.note JOIN brain b ON b.id=n.note WHERE a.archived=? AND b.archived=? AND a.id!=b.id`, archived, archived),
-      ...params.has("details") ? [
+      ...path==="graph" && params.has("details") ? [
         query(`SELECT l.note AS a,l.name FROM brain_links l JOIN brain b ON b.id=l.note
           LEFT JOIN brain_names n ON n.name=l.name WHERE b.archived=? AND n.note IS NULL`, archived),
         query(`SELECT id,body FROM brain WHERE archived=? AND
@@ -25,8 +30,22 @@ export async function brain(request: Request, db: D1Database, path?: string) {
            OR body GLOB '*#[^# 	]*')`, archived),
       ] : [],
     ]);
+    const all = notes.results as {id:number;title:string;topic:string}[];
+    const connections = links.results as {a:number;b:number}[];
+    if (path==="topics") return json({topics:directory(all,connections)});
+    const topic = params.get("topic");
+    let nodes = topic ? all.filter(n=>n.topic===topic) : all;
+    let ids = new Set(nodes.map(n=>n.id));
+    let edges = topic ? connections.filter(e=>ids.has(e.a)&&ids.has(e.b)) : connections;
+    if (local!==null) {
+      if (!ids.has(Number(local))) return fail("note missing in this graph",404);
+      ({nodes,edges}=neighborhood(nodes,edges,Number(local),depth));
+      ids = new Set(nodes.map(n=>n.id));
+    }
+    if (!missing) return json({nodes,edges});
     const attachments = [], tags = [];
     for (const {id,body} of files?.results as {id:number;body:string}[] ?? []) {
+      if (!ids.has(id)) continue;
       const prose = withoutCode(body);
       for (const [,name] of prose.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
         if (/\p{L}|_/u.test(name)) tags.push({a:id,name});
@@ -39,30 +58,38 @@ export async function brain(request: Request, db: D1Database, path?: string) {
         }
       }
     }
-    return json({ nodes: nodes.results, edges: edges.results, ...missing && {missing:missing.results,attachments,tags} });
+    const related = topic ? directory(all,connections).find(t=>t.topic===topic)?.related : undefined;
+    return json({nodes,edges,related,missing:(missing.results as {a:number;name:string}[]).filter(r=>ids.has(r.a)),attachments,tags});
   }
   if (path && !/^[1-9]\d*$/.test(path)) return fail("unknown note", 404);
   const id = Number(path);
   if (request.method === "GET" && !path) {
     const q = params.get("q")?.trim() ?? "";
     const terms = q.match(/[\p{L}\p{N}]+/gu)?.slice(0, 24).map(t => `"${t}"*`).join(" AND ");
-    if (q && !terms) return json({ notes: [], next_offset: null });
     const offset = Math.max(0, parseInt(params.get("offset") ?? "0") || 0);
     const topic = params.get("topic");
-    const filter = topic ? " AND b.topic=?" : "";
-    const list = await query(`SELECT b.id,b.title,b.topic,b.revision,b.changed,
-      ${terms ? "snippet(brain_search,1,'','','…',24)" : "substr(b.body,1,160)"} AS excerpt
-      FROM brain b ${terms ? "JOIN brain_search ON brain_search.rowid=b.id WHERE brain_search MATCH ? AND" : "WHERE"}
-      b.archived=?${filter} ORDER BY ${terms ? "bm25(brain_search,10,1)," : ""} b.changed DESC,b.id DESC LIMIT 41 OFFSET ?`,
-      ...terms ? [terms] : [], archived, ...topic ? [topic] : [], offset).all();
+    // Return an exact name (including a previous title) once, ahead of full-text hits.
+    const matches = q ? `WITH exact AS (SELECT note FROM brain_names WHERE name=?),
+      hits AS (
+        SELECT note AS id,0 AS priority,0 AS score,NULL AS excerpt FROM exact
+        ${terms ? `UNION ALL
+        SELECT rowid,1,bm25(brain_search,10,1),snippet(brain_search,1,'','','…',24)
+        FROM brain_search WHERE brain_search MATCH ? AND rowid NOT IN (SELECT note FROM exact)` : ""}
+      )` : "";
+    const list = await query(`${matches} SELECT b.id,b.title,b.topic,b.revision,b.changed,
+      ${q ? "coalesce(hits.excerpt,substr(b.body,1,160))" : "substr(b.body,1,160)"} AS excerpt
+      FROM brain b ${q ? "JOIN hits ON hits.id=b.id" : ""}
+      WHERE b.archived=?${topic ? " AND b.topic=?" : ""}
+      ORDER BY ${q ? "hits.priority,hits.score," : ""} b.changed DESC,b.id DESC LIMIT 41 OFFSET ?`,
+      ...q ? [q] : [], ...terms ? [terms] : [], archived, ...topic ? [topic] : [], offset).all();
     return json({ notes: list.results.slice(0,40), next_offset: list.results.length > 40 ? offset+40 : null });
   }
   if (request.method === "GET") {
     const [row, links, backlinks] = await db.batch([
       query("SELECT id,title,topic,body,source,revision,changed,archived FROM brain WHERE id=?", id),
-      query(`SELECT l.name,b.id,b.title FROM brain_links l JOIN brain_names n ON n.name=l.name
+      query(`SELECT l.name,b.id,b.title,b.topic FROM brain_links l JOIN brain_names n ON n.name=l.name
         JOIN brain b ON b.id=n.note WHERE l.note=? AND b.archived=0`, id),
-      query(`SELECT DISTINCT b.id,b.title FROM brain_names n JOIN brain_links l ON l.name=n.name
+      query(`SELECT DISTINCT b.id,b.title,b.topic FROM brain_names n JOIN brain_links l ON l.name=n.name
         JOIN brain b ON b.id=l.note WHERE n.note=? AND b.archived=0 AND b.id!=? ORDER BY b.title`, id,id)
     ]);
     return row.results.length ? json({ ...row.results[0] as object, links: links.results, backlinks: backlinks.results }) : fail("note missing",404);

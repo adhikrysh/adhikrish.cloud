@@ -2,7 +2,7 @@
 
 what is the fitness coach, why does it exist, and what has been decided about it so far?
 
-**the short answer.** the coach is a personal agent (any agent, through the api) that looks at your training and health and tells you what to do, so you don't have to read charts and work it out yourself. senior intern never reasons: it stores the data, merges garmin with what the agent logs, and computes a few honest numbers. the agent reads those numbers and does the thinking. all three layers are built: the coaching itself is a skill senior intern serves, [`private/snrintern/skills/fitness-coach.md`](../private/snrintern/skills/fitness-coach.md).
+**the short answer.** the coach is a personal agent (any agent, through the api) that looks at your training and health and tells you what to do, so you don't have to read charts and work it out yourself. senior intern never reasons: it stores the data, merges garmin with what the agent logs, and computes a few honest numbers. the agent reads those numbers and does the thinking. all three layers are built: the coaching itself is a skill senior intern serves, `GET /api/_skills/fitness-coach` from the private ai-configs repository.
 
 ## why it exists
 

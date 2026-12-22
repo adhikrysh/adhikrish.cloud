@@ -2,7 +2,7 @@
 
 how does senior intern hold adhi's life goals, weeks and days, and who does the planning?
 
-**the short answer.** one tab, `daily`, holds every plan as the same item at three levels: `life`, `week`, `day`. each item names the one it serves, one level up. senior intern stores and shows them, and adhi edits all three on the page; it never plans. the planning is a skill any agent follows, [`private/snrintern/skills/daily-planner.md`](../private/snrintern/skills/daily-planner.md), the same split as the [fitness coach](fitness-coach.md).
+**the short answer.** one tab, `daily`, holds every plan as the same item at three levels: `life`, `week`, `day`. each item names the one it serves, one level up. senior intern stores and shows them, and adhi edits all three on the page; it never plans. the planning is a skill any agent follows, `GET /api/_skills/daily-planner` from the private ai-configs repository, the same split as the [fitness coach](fitness-coach.md).
 
 ## one item, three levels
 

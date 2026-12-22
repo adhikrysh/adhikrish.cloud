@@ -1,3 +1,4 @@
+import { neighborhood } from "./map.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Network } from "./graph.tsx";
 
@@ -38,16 +39,9 @@ function filter(data:Network, local:number, options:typeof all): Network {
     (!options.existing || !n.missing) && (options.topics || n.kind!=="topic")
     && (options.tags || n.kind!=="tag") && (options.attachments || n.kind!=="attachment") && match(n)));
   const ids = new Set(nodes.map(n=>n.id));
-  let edges = data.edges.filter(({a,b})=>ids.has(a) && ids.has(b));
-  if (local) {
-    const seen = new Set([local]);
-    for (let step=0; step<options.depth; step++) {
-      const next = edges.filter(({a,b})=>seen.has(a) || seen.has(b));
-      for (const {a,b} of next) { seen.add(a); seen.add(b); }
-    }
-    nodes = nodes.filter(n=>seen.has(n.id));
-    edges = edges.filter(({a,b})=>seen.has(a) && seen.has(b));
-  } else if (!options.orphans) {
+  const edges = data.edges.filter(({a,b})=>ids.has(a) && ids.has(b));
+  if (local) return neighborhood(nodes,edges,local,options.depth);
+  if (!options.orphans) {
     const linked = new Set(edges.flatMap(({a,b})=>[a,b]));
     nodes = nodes.filter(n=>linked.has(n.id));
   }

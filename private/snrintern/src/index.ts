@@ -9,7 +9,8 @@
 import base from "../../../design/base.css?raw";
 import list from "../../../design/list.css?raw";
 import { TRAINING } from "./activities.ts";
-import { handleApi, instructions, type AgentConfig } from "./api.ts";
+import { handleApi, instructions } from "./api.ts";
+import { coaches, mainRevision, readSkill, type AgentConfig } from "./skills.ts";
 import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
@@ -73,7 +74,7 @@ export default {
     const read = await reading;
     if (!read) return html("not found", 404);
     const site: Site = { design, tabs: read.tabs, writers: read.writers };
-    if (slug === "brain") return name || (id && !/^(?:new|graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id));
+    if (slug === "brain") return name || (id && !/^(?:new|graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id || url.searchParams.get("topic") || undefined));
     if (slug === "agents") {
       if (id) return html("not found", 404);
       const rules = await instructions(env);
@@ -83,8 +84,24 @@ export default {
       return page;
     }
     if (slug === "skills") {
-      const found = !id ? skillsPage(site) : !name ? await coachPage(site, env.DB, id) : name === "skill" ? await skillPage(site, id) : null;
-      return found ? html(found) : html("not found", 404);
+      if (id && !name) {
+        const notes = await coachPage(site, env.DB, id);
+        return notes ? html(notes) : html("not found", 404);
+      }
+      if (id && (name !== "skill" || !coaches.includes(id))) return html("not found", 404);
+      try {
+        const revision = await mainRevision(env);
+        const found = id
+          ? await skillPage(site, id, await readSkill(env, id, revision))
+          : skillsPage(site, new Map(await Promise.all(coaches.map(async coach =>
+              [coach, await readSkill(env, coach, revision)] as const))));
+        if (!found) return html("not found", 404);
+        const response = html(found);
+        response.headers.set("cache-control", "private, no-store");
+        return response;
+      } catch {
+        return html("GitHub skills unavailable", 503);
+      }
     }
     const tab = read.tabs.find((t) => (slug ? t.slug === slug : !t.hidden));
     if (!tab) return html("not found", 404);

@@ -8,8 +8,9 @@
 @media (max-width:1060px) {
   #brain .top { display:flex; flex-direction:column; gap:4px; margin-bottom:12px; }
 }
-#brain .topics { margin-bottom:24px; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
-#brain .card p { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+#brain .topics { grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(var(--graph-min) * .6)),1fr)); }
+#brain .topics .card { min-height:var(--graph-hit); justify-content:center; }
+#brain .topics h3 { margin:0; }
 #brain .actions { display:flex; align-items:center; gap:18px; flex-wrap:wrap; font-size:var(--fs-small); color:var(--muted); }
 #brain button { font:inherit; border:0; color:var(--text); background:none; cursor:pointer; text-decoration:underline; }
 #brain button:hover, #brain button:focus { color:var(--hover); }
@@ -43,9 +44,9 @@
 }
 
 /* Fill the remaining viewport, including when the tab bar wraps or the address bar moves. */
-body:has(.graph-stage) { padding-bottom:max(var(--graph-gap),env(safe-area-inset-bottom)); height:100dvh; }
-body:has(.graph-stage) :is(.reading,main,.wide,#brain) { display:flex; flex-direction:column; min-height:0; flex:1; }
-body:has(.graph-stage) .reading { height:100%; }
+body:has(#brain > .graph-stage) { padding-bottom:max(var(--graph-gap),env(safe-area-inset-bottom)); height:100dvh; }
+body:has(#brain > .graph-stage) :is(.reading,main,.wide,#brain) { display:flex; flex-direction:column; min-height:0; flex:1; }
+body:has(#brain > .graph-stage) .reading { height:100%; }
 #brain:has(.graph-stage) .top { margin-bottom:var(--graph-gap); }
 #brain .graph-stage {
   position:relative; flex:1; min-height:var(--graph-min); overflow:hidden; isolation:isolate;
@@ -76,3 +77,20 @@ body:has(.graph-stage) .reading { height:100%; }
 #brain .graph-results .entry { display:flex; justify-content:space-between; gap:var(--graph-gap); margin-bottom:var(--graph-gap); }
 #brain .graph-results button { color:var(--muted); }
 #brain .empty-map { position:absolute; inset:50% 0 auto; text-align:center; pointer-events:none; color:var(--muted); }
+
+/* Keep the first row of topics in view. The dedicated graph still uses the full window. */
+#brain .overview .graph-stage, #brain .topic-view .graph-stage {
+  height:clamp(var(--graph-min), 56svh, calc(100svh - var(--graph-results)));
+  margin-bottom:var(--graph-round);
+}
+#brain .topic-index h1 { margin:0 0 var(--graph-gap); }
+#brain .topic-index .actions { margin-bottom:var(--graph-round); gap:var(--graph-space) var(--graph-gap); }
+#brain .topic-index .entry { margin-bottom:var(--graph-gap); }
+@media (min-width: 721px) {
+  #brain .topic-view { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,var(--graph-results)); gap:var(--graph-round); }
+  #brain .topic-view .graph-stage:not(.fullscreen) {
+    position:sticky; top:var(--graph-gap); height:calc(100dvh - var(--graph-min) / 2 - var(--graph-round));
+  }
+}
+#brain :is(.overview,.topic-view) .graph-stage.fullscreen { height:auto; margin:0; }
+body:has(.graph-stage.fullscreen) { overflow:hidden; }

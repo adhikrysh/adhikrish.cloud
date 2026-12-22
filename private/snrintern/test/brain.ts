@@ -57,13 +57,20 @@ for (const engine of [chromium, webkit]) {
     assert(await graph.isVisible());
     await search.press("Escape");
     await page.getByRole("link",{name:"all notes",exact:true}).click();
+    await page.locator(".entry a",{hasText:"Spacing"}).waitFor();
     const cards = page.locator(".topics .card");
+    assert.equal(await cards.count(),0);
+    await page.getByRole("link",{name:"graph",exact:true}).click();
     await cards.first().waitFor();
-    assert.deepEqual(await cards.locator("h3").allTextContents(),["decisions","engineering","learning","space"]);
+    assert.deepEqual(await cards.allTextContents(),["decisions","engineering","learning","space"]);
     await page.screenshot({path:out+"/topics-"+engine.name()+".png",fullPage:true});
     await cards.filter({hasText:"engineering"}).click();
     await page.locator(".entry a",{hasText:"Feedback loops"}).waitFor();
     assert.equal(await page.locator(".entry").count(),2);
+    assert(await graph.isVisible());
+    assert.deepEqual(await page.locator(".topic-index .entry a").allTextContents(),["Feedback loops","measurements"]);
+    assert.deepEqual(await page.locator(".topic-index .actions a").allTextContents(),["decisions","space"]);
+    await page.screenshot({path:out+"/topic-"+engine.name()+".png",fullPage:true});
     // Inspect only what the browser paints. No hooks into the force simulation.
     await page.addInitScript(() => {
       const frame: Window["drawing"] = window.drawing = {dots:[],titles:[]};
@@ -160,7 +167,7 @@ for (const engine of [chromium, webkit]) {
       await graph.hover();
       await page.mouse.wheel(0,-1200);
     } else {
-      for(let i=0;i<4;i++) await button("zoom in").tap();
+      for(let i=0;i<5;i++) await button("zoom in").tap();
     }
     await page.waitForFunction(()=> {
       const {dots,titles} = window.drawing;

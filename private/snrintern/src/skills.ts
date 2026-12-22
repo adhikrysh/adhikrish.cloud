@@ -1,9 +1,51 @@
-// skills: procedures an agent follows (the fitness coach, the daily planner), one markdown file each in ../skills, read when
-// one applies. the api serves them; the skills page lists each one's coach the moment its skill exists.
-export const SKILLS: Record<string, string> = Object.fromEntries(Object.entries(import.meta.glob<string>("../skills/*.md", { query: "?raw", import: "default", eager: true }))
-  .map(([path, text]) => [path.slice("../skills/".length, -".md".length), text]));
+// Only these paths can be read through the skill API. Never build a GitHub path from a request.
+export const SKILLS = new Map<string, string>();
+for (const name of ["brain-yeet", "diagnosing-bugs", "grill-me", "senior-intern", "write-like-a-human-for-petes-sake"])
+  SKILLS.set(name, `skills/${name}/SKILL.md`);
+export const coaches = ["daily-planner", "fitness-coach", "forecaster"];
+for (const name of [...coaches, "coaching"])
+  SKILLS.set(name, `skills/senior-intern/services/${name}.md`);
+SKILLS.set("consolidate", "skills/brain-yeet/consolidate.md");
+export const names = [...SKILLS.keys()].sort();
 
-/** each coach with a skill, as its heading names it ("# daily planner"), which is also how its notes name it, and its skill's name */
-export const SKILL_OF: Record<string, string> = Object.fromEntries(Object.entries(SKILLS)
-  .map(([name, text]) => [/^#\s+(.+)$/m.exec(text)?.[1].trim(), name]).filter((e): e is [string, string] => !!e[0]));
-export const SKILL_COACHES = Object.keys(SKILL_OF);
+export type AgentConfig = { AI_CONFIGS_TOKEN?: string; AI_CONFIGS_URL?: string };
+export const validSha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+
+export function github(config: AgentConfig, path: string, body?: string) {
+  if (!config.AI_CONFIGS_TOKEN) throw new Error("GitHub unavailable");
+  const repo = (config.AI_CONFIGS_URL || "https://api.github.com") + "/repos/adhikrysh/ai-configs";
+  return fetch(repo + path, {
+    method: body === undefined ? "GET" : "PUT", body,
+    headers: {
+      authorization: `Bearer ${config.AI_CONFIGS_TOKEN}`, "user-agent": "senior-intern",
+      accept: "application/vnd.github+json", "content-type": "application/json",
+    },
+    signal: AbortSignal.timeout(10000), redirect: "manual", cache: "no-store",
+  });
+}
+
+export async function mainRevision(config: AgentConfig) {
+  const response = await github(config, "/git/ref/heads/main");
+  if (!response.ok) throw new Error("GitHub unavailable");
+  const {object} = await response.json<{object:{sha:string}}>();
+  if (!validSha(object.sha)) throw new Error("Missing revision");
+  return object.sha;
+}
+
+export async function readFileAt(config: AgentConfig, path: string, revision: string) {
+  if (!validSha(revision)) throw new Error("Invalid revision");
+  const response = await github(config, `/contents/${path}?ref=${revision}`);
+  if (!response.ok) throw new Error("GitHub file unavailable");
+  const file = await response.json<{sha:string; encoding:string; content:string}>();
+  if (file.encoding !== "base64" || !validSha(file.sha)) throw new Error("Invalid GitHub file");
+  const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(
+    Uint8Array.from(atob(file.content), c=>c.charCodeAt(0)));
+  if (!text.trim()) throw new Error("Empty GitHub file");
+  return {sha:file.sha, text};
+}
+
+export async function readSkill(config: AgentConfig, name: string, revision: string) {
+  const path = SKILLS.get(name);
+  if (!path) throw new Error("Unknown skill");
+  return (await readFileAt(config, path, revision)).text;
+}

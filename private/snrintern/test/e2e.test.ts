@@ -38,21 +38,53 @@ mkdirSync(artifacts, { recursive: true }); // ignored by git, so a fresh checkou
 
 let jwks: ReturnType<typeof Bun.serve>;
 const garmin = startFakeGarmin();
-let revision = "a".repeat(40), rulesText = "# Shared rules\n", offline = false;
+// Fake private repo. The branch moves independently of the AGENTS.md blob used for optimistic writes.
+const skillPaths = {
+  "brain-yeet": "skills/brain-yeet/SKILL.md",
+  coaching: "skills/senior-intern/services/coaching.md",
+  consolidate: "skills/brain-yeet/consolidate.md",
+  "daily-planner": "skills/senior-intern/services/daily-planner.md",
+  "diagnosing-bugs": "skills/diagnosing-bugs/SKILL.md",
+  "fitness-coach": "skills/senior-intern/services/fitness-coach.md",
+  forecaster: "skills/senior-intern/services/forecaster.md",
+  "grill-me": "skills/grill-me/SKILL.md",
+  "senior-intern": "skills/senior-intern/SKILL.md",
+  "write-like-a-human-for-petes-sake": "skills/write-like-a-human-for-petes-sake/SKILL.md",
+};
+const initialCommit = "d".repeat(40), changedCommit = "e".repeat(40);
+let main = initialCommit, rulesSha = "a".repeat(40), rulesText = "# Shared rules\n", offline = false;
+const skillText = (name: string, ref: string) => {
+  if (name === "forecaster") return "# forecaster\n\nCompare predictions with outcomes.\n";
+  if (name === "daily-planner") return "# daily planner\n\n## the bottleneck\n\n**bets** are the forecaster's\n\n<script>alert(1)</script>\n";
+  if (name === "brain-yeet") return "GET /api/_docs/brain\n" + (ref === initialCommit ? "first version\n" : "new version → café\n");
+  return "# " + name.replaceAll("-", " ") + "\n";
+};
 const github = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
   const url = new URL(request.url);
   if (request.headers.get("authorization") !== "Bearer test-ai-configs" || request.headers.has("cf-access-jwt-assertion"))
     return new Response(null, { status: 401 });
   if (offline) return new Response("private GitHub error", { status: 403 });
-  if (url.pathname !== "/repos/adhikrysh/ai-configs/contents/AGENTS.md") return new Response(null, { status: 404 });
-  if (request.method === "GET" && url.search === "?ref=main")
-    return Response.json({ sha: revision, encoding: "base64", content: Buffer.from(rulesText).toString("base64") + "\n" });
-  if (request.method === "PUT" && !url.search) return request.json().then(({branch, content, sha, message}) => {
+  const repo = "/repos/adhikrysh/ai-configs";
+  if (request.method === "GET" && url.pathname === repo + "/git/ref/heads/main")
+    return Response.json({ object: { sha: main } });
+  const contents = repo + "/contents/";
+  if (request.method === "GET" && url.pathname.startsWith(contents)) {
+    const path = url.pathname.slice(contents.length), ref = url.searchParams.get("ref");
+    const file = (sha: string, text: string) => Response.json({ sha, encoding: "base64", content: Buffer.from(text).toString("base64") + "\n" });
+    if (path === "AGENTS.md" && ref === main) return file(rulesSha, rulesText);
+    const skill = Object.entries(skillPaths).find(([, expected]) => path === expected);
+    if (skill && ref && [initialCommit, changedCommit, main].includes(ref)) {
+      const text = skillText(skill[0], ref);
+      return file(new Bun.CryptoHasher("sha1").update(text).digest("hex"), text);
+    }
+  }
+  if (request.method === "PUT" && url.pathname === contents + "AGENTS.md" && !url.search) return request.json().then(({branch, content, sha, message}) => {
     if (branch !== "main" || !message) return new Response(null, { status: 422 });
-    if (sha !== revision) return new Response(null, { status: 409 });
+    if (sha !== rulesSha) return new Response(null, { status: 409 });
     rulesText = Buffer.from(content, "base64").toString("utf8");
-    revision = "b".repeat(40);
-    return Response.json({ content: { sha: revision }, commit: { sha: "c".repeat(40) } });
+    rulesSha = "b".repeat(40);
+    main = "c".repeat(40);
+    return Response.json({ content: { sha: rulesSha }, commit: { sha: main } });
   });
   return new Response(null, { status: 404 });
 } });
@@ -145,7 +177,7 @@ async function call(scenario: string, path: string, init: RequestInit & { token?
   const type = response.headers.get("content-type") ?? "";
   const body = type.includes("json") ? await response.json() : await response.text();
   report.push({ scenario, status: response.status, detail: typeof body === "string" ? undefined : body });
-  return { status: response.status, body: body as any, etag: response.headers.get("etag") };
+  return { status: response.status, body: body as any, etag: response.headers.get("etag"), revision: response.headers.get("X-AI-Configs-Revision") };
 }
 
 const me = () => sign({ email: "me@example.com" });
@@ -334,29 +366,38 @@ test("the contract is served by the api itself, split so an agent reads only wha
   expect(file("core").split(/\s+/).length).toBeLessThan(600);
 });
 
-test("skills are served by the api and named in the agent's instructions, so it finds them before it needs them", async () => {
-  const agent = await dots();
-  const file = readFileSync(join(import.meta.dir, "../skills/fitness-coach.md"), "utf8");
-  const list = (await call("skills", "/api/_skills", { token: agent })).body.skills;
-  expect(list).toEqual([{ name: "daily-planner", read: "GET /api/_skills/daily-planner" }, { name: "fitness-coach", read: "GET /api/_skills/fitness-coach" }, { name: "forecaster", read: "GET /api/_skills/forecaster" }]);
-  // every skill file is named in core.md, which every agent reads, so none is ever unfindable
-  const core = readFileSync(join(import.meta.dir, "../docs/core.md"), "utf8");
-  for (const f of readdirSync(join(import.meta.dir, "../skills"))) expect(core).toContain(`- **${f.replace(/\.md$/, "")}**: `);
-  expect((await call("fitness coach skill", "/api/_skills/fitness-coach", { token: agent })).body).toBe(file);
-  // the skill reads what senior intern computes, and the pages that point to it are served too
-  for (const path of ["/api/health/_views", "/api/training/_views", "/api/training", "/api/daily/_views", "/api/_skills/daily-planner"]) expect(file).toContain(path);
-  expect((await call("training rules", "/api/_docs/training", { token: agent })).body).toContain("GET /api/_skills/fitness-coach");
-  expect((await call("api lists skills", "/api", { token: agent })).body.skills).toEqual(["daily-planner", "fitness-coach", "forecaster"]);
-  // the planner is served as written, reads the tab's rules and every record it names, and owns the check-ins
-  const planner = readFileSync(join(import.meta.dir, "../skills/daily-planner.md"), "utf8");
-  expect((await call("daily planner skill", "/api/_skills/daily-planner", { token: agent })).body).toBe(planner);
-  for (const path of ["/api/_docs/daily", "/api/daily/_views", "/api/training/_views", "/api/health/_views", "/api/_skills/fitness-coach", "/api/notes?q=daily planner", "GET /api"]) expect(planner).toContain(path);
-  expect(core).toContain("- **daily-planner**: ");
-  expect(core).not.toMatch(/fitness-coach\*\*:[^\n]*check-ins/);
-  const missing = await call("no such skill", "/api/_skills/nope", { token: agent });
-  expect(missing.status).toBe(404);
-  expect(missing.body.error).toBe("no such skill; there are: daily-planner, fitness-coach, forecaster");
-  expect((await call("skills are read-only", "/api/_skills/fitness-coach", { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
+test("agents discover only approved GitHub skills and can keep reading one commit after main moves", async () => {
+  const token = await dots(), names = Object.keys(skillPaths).sort();
+  const list = (await call("skills", "/api/_skills", { token })).body;
+  expect(list).toEqual({
+    revision: initialCommit,
+    skills: Object.entries(skillPaths).map(([name, path]) => ({ name, path, read: `GET /api/_skills/${name}?ref=${initialCommit}` })),
+  });
+  expect((await call("api lists skills", "/api", { token })).body.skills).toEqual(names);
+  expect((await call("training rules", "/api/_docs/training", { token })).body).toContain("GET /api/_skills/fitness-coach");
+  for (const { name, read } of list.skills)
+    expect((await call("read " + name, read.slice(4), { token })).body).toBe(skillText(name, initialCommit));
+
+  const path = "/api/_skills/brain-yeet";
+  expect((await call("current skill", path, { token })).body).toBe(skillText("brain-yeet", initialCommit));
+  main = changedCommit;
+  expect((await call("updated skill list", "/api/_skills", { token })).body.revision).toBe(changedCommit);
+  expect((await call("updated skill", path, { token })).body).toBe(skillText("brain-yeet", changedCommit));
+  expect((await call("pinned skill", path + "?ref=" + list.revision, { token })).body).toBe(skillText("brain-yeet", initialCommit));
+  for (const ref of ["main", "a".repeat(39), "z".repeat(40)])
+    expect((await call("invalid skill revision", path + "?ref=" + ref, { token })).status).toBe(400);
+  for (const name of ["nope", "constructor", "AGENTS.md"])
+    expect((await call("no such skill", "/api/_skills/" + name, { token })).status).toBe(404);
+  expect((await call("skills are read-only", path, { method: "PUT", token: await me(), body: "x" })).status).toBe(405);
+
+  offline = true;
+  try {
+    for (const url of ["/api/_skills", path, path + "?ref=" + initialCommit, "/skills/daily-planner/skill"]) {
+      const result = await call("skills unavailable", url, { token });
+      expect(result.status).toBe(503);
+      expect(JSON.stringify(result.body)).not.toMatch(/private GitHub error|test-ai-configs/);
+    }
+  } finally { offline = false; }
 });
 
 test("a coach keeps its memory as notes; the skills page lists every coach, each with a page of its thoughts, newest first", async () => {
@@ -366,7 +407,7 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   const before = (await call("skills before notes", "/skills", { token })).body as string;
   const skilled = ["daily planner", "fitness coach", "forecaster"];
   expect(coachesOf(before)).toEqual(skilled);
-  expect(before).toContain('<p class="snippet">you help adhi get better at predicting');
+  expect(before).toContain('<p class="snippet">Compare predictions with outcomes.');
   expect(side(before)).toEqual([{ text: "skills", href: "/skills", on: true }, { text: "agents", href: "/agents", on: false }]);
   const empty = (await call("planner with no notes", "/skills/daily-planner", { token })).body as string;
   expect(empty).toContain("<h1>daily planner</h1>");
@@ -378,6 +419,7 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   expect(skill).toContain("<h1>daily planner</h1>");
   expect(skill).toContain("<h2>the bottleneck</h2>");
   expect(skill).toContain("<strong>bets</strong> are the forecaster&#39;s");
+  expect(skill).not.toContain("<script>alert(1)</script>");
   expect((await call("no skill page for a coach without one", "/skills/a-coach-with-no-skill/skill", { token })).status).toBe(404);
   writeFileSync(join(artifacts, "page-skill.html"), skill);
   const note = (at: string, coach: string, text: string) => send(agent, "/api/notes", { at, coach, note: text });
@@ -443,7 +485,9 @@ test("agents read and commit only GitHub AGENTS.md, reject stale writes and fail
   expect((await call("agents subpath", path+"/x", { token: agent })).status).toBe(404);
   const first = await call("dots reads rules", path, { token: agent });
   expect(first.body).toBe(rulesText);
-  expect(first.etag).toBe('"'+revision+'"');
+  expect(first.revision).toBe(main);
+  expect((await call("directory for this conversation", "/api/_skills?ref="+first.revision, {token: agent})).body.revision).toBe(main);
+  expect(first.etag).toBe('"'+rulesSha+'"');
   expect((await put(agent, "rewrite", "")).status).toBe(428);
   expect((await put(agent, "rewrite", "*")).status).toBe(400);
   expect((await put(agent, " ", first.etag!)).status).toBe(400);
@@ -1301,9 +1345,12 @@ test("brain links survive a rename, stale saves fail and archives leave search",
   const change = {...note,title:"trajectory",revision:1};
   expect((await send(token,api+path,change,"PUT")).status).toBe(200);
   expect((await send(token,api+path,change,"PUT")).status).toBe(409);
+  expect((await read("?q=ORBIT")).notes[0].title).toBe("trajectory");
+  expect((await read("?q=orbit&topic=space")).notes).toHaveLength(1);
   expect((await read("/"+first.body.id)).links[0].title).toBe("trajectory");
   expect((await read("/graph")).edges).toContainEqual({a:first.body.id,b:second.body.id});
   expect((await send(token,api+path,{...change,revision:2,archived:1},"PUT")).status).toBe(200);
+  expect((await read("?q=orbit&topic=physics")).notes).toHaveLength(0);
   expect((await read("?q=motion")).notes).toHaveLength(0);
   expect((await read("?archive=1&q=motion")).notes).toHaveLength(1);
   for (const [topic,title,body] of [
@@ -1315,3 +1362,46 @@ test("brain links survive a rename, stale saves fail and archives leave search",
   ]) expect((await send(token,api,{title,topic,body})).status).toBe(201);
 });
 test("brain reader, editor, PDF panel and graph on desktop and mobile", async () => { await inBrowser("brain.ts",artifacts); }, 45000);
+
+test("brain agent discovers brain-yeet, saves a learning note and checks links, scope and revisions", async () => {
+  const token = await dots(), api = "/api/_brain";
+  const get = async (path:string) => (await call("agent reads "+path,path,{token})).body;
+  expect(await get("/api/_docs")).toContain("GET /api/_skills/brain-yeet");
+  expect(await get("/api/_skills/brain-yeet")).toContain("GET /api/_docs/brain");
+  expect(await get("/api/_docs/brain")).toContain("GET /api/_brain/topics");
+  const read = (path:string)=>get(api+path);
+  const create = async (title:string,topic:string,body:string)=>{
+    const result=await send(token,api,{title,topic,body});
+    expect(result.status).toBe(201);
+    return result.body.id;
+  };
+  const target=await create("time constants","signals","measure the response to a step");
+  const bridge=await create("thermal lag","heat","compare [[time constants]]");
+  expect((await read("?q=thermometer")).notes).toEqual([]);
+  expect((await read("?q=thermal&topic=heat")).notes[0].id).toBe(bridge);
+  expect((await read("/"+bridge)).links[0].id).toBe(target);
+  const body="A thermometer takes time to settle because of [[thermal lag]].";
+  const id=await create("thermometer","heat",body);
+  const note=await read("/"+id);
+  expect(note.body).toBe(body);
+  expect(note.links[0].id).toBe(bridge);
+  expect((await read("/"+bridge)).backlinks[0].id).toBe(id);
+  expect((await read("/topics")).topics).toContainEqual({topic:"heat",related:["signals"]});
+  expect((await read("/graph?topic=heat")).edges).toEqual([{a:id,b:bridge}]);
+  expect((await read("/graph?local="+id)).nodes).toHaveLength(2);
+  expect((await read("/graph?local="+target+"&depth=2")).nodes).toHaveLength(3);
+  expect((await read("/graph?local="+id+"&depth=2&topic=heat")).nodes).toHaveLength(2);
+  expect((await call("outside topic",api+"/graph?topic=heat&local="+target,{token})).status).toBe(404);
+  expect((await call("invalid depth",api+"/graph?local="+id+"&depth=6",{token})).status).toBe(400);
+  const update={title:note.title,topic:note.topic,body:body+" Wait before reading.",revision:note.revision};
+  expect((await send(token,api+"/"+id,update,"PUT")).status).toBe(200);
+  expect((await send(token,api+"/"+id,{...update,body},"PUT")).status).toBe(409);
+  expect((await read("/"+id)).body).toBe(update.body);
+  expect((await read("?q=thermometer")).notes).toHaveLength(1);
+  for(let i=0;i<41;i++) await create("sample "+i,"samples","independent observation");
+  expect((await read("/topics")).topics).toContainEqual({topic:"samples",related:[]});
+  expect((await read("/graph?topic=samples")).nodes).toHaveLength(41);
+  const page=await read("?topic=samples&q=observation");
+  expect(page.notes).toHaveLength(40);
+  expect((await read("?topic=samples&q=observation&offset="+page.next_offset)).notes).toHaveLength(1);
+},15000);

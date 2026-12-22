@@ -19,6 +19,7 @@ export function renderGraph(canvas:HTMLCanvasElement, data:Network, select:(id:n
   const color = (key:string)=>css.getPropertyValue("--"+key).trim();
   const bg=color("surface"), text=color("text"), bright=color("bright"), muted=color("muted"), faint=color("faint");
   const font = parseFloat(css.fontSize);
+  const toolbar = parseFloat(color("graph-hit")) + parseFloat(color("graph-gap"));
   const widths = new Map<string,number>();
   const cache = new Map<number,Node>();
   let nodes:Node[] = [], edges:Edge[] = [];
@@ -122,7 +123,7 @@ export function renderGraph(canvas:HTMLCanvasElement, data:Network, select:(id:n
     for (const n of sorted) {
       const priority=n.id===active;
       if (!unrestricted && occupied.length>=budget) break;
-      const limit=Math.min(width-space,space*(priority?20:11));
+      const limit=Math.min(width-toolbar-space,space*(priority?20:11));
       let lines=[n.title];
       if (measure(n.title)>limit) {
         lines=[""];
@@ -133,7 +134,7 @@ export function renderGraph(canvas:HTMLCanvasElement, data:Network, select:(id:n
         }
       }
       const w=Math.min(limit,Math.max(...lines.map(measure)))+font, h=space*lines.length;
-      const x=Math.max(w/2,Math.min(width-w/2,n.sx));
+      const x=Math.max(w/2,Math.min(width-toolbar-w/2,n.sx));
       const offset=n.radius+h/2+font*0.25;
       let y=n.sy+offset;
       if (y+h/2>height) y=n.sy-offset;

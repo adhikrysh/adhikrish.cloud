@@ -7,6 +7,7 @@ import { matches } from "../shared/search.tsx";
 type Point = Link & {topic:string; missing?:boolean; kind?:"topic"|"attachment"|"tag"; href?:string};
 export type Network = {nodes:Point[]; edges:{a:number;b:number}[]};
 export type GraphData = Network & {
+  related?: string[];
   tags?: {a:number;name:string}[];
   missing?: {a:number;name:string}[];
   attachments?: {a:number;title:string;href:string}[];
@@ -76,6 +77,7 @@ function usePlayback(network:Network, playing:boolean, play:(value:boolean)=>voi
 }
 
 export function Graph({data,q,clear,archive,results}:{data:GraphData;q:string;clear:()=>void;archive:boolean;results?:Link[]}) {
+  const topic = new URLSearchParams(location.search).get("topic");
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<ReturnType<typeof renderGraph>|null>(null);
   const [focus,pick] = useState(0), [full,expandView] = useState(false);
@@ -136,7 +138,7 @@ export function Graph({data,q,clear,archive,results}:{data:GraphData;q:string;cl
       <Tool name="fit graph" run={()=>scene.current?.fit()}/>
       <Tool name={full?"exit full screen":"full screen"} run={()=>expandView(!full)}/>
     </div>
-    {root && <div className="local-root"><button onClick={()=>neighborhood(0)}>← all notes</button> <a href={"/brain/"+root.id}>{root.title}</a></div>}
+    {root && <div className="local-root"><button onClick={()=>neighborhood(0)}>← {topic||"all notes"}</button> <a href={"/brain/"+root.id}>{root.title}</a></div>}
     {playing && <button className="playback" onClick={()=>play(false)}>stop import order playback</button>}
     {!network.nodes.length && <p className="empty-map">{data.nodes.length?"no matching notes":"no notes yet"}</p>}
     {q.trim() && <div className="graph-results">
@@ -145,7 +147,7 @@ export function Graph({data,q,clear,archive,results}:{data:GraphData;q:string;cl
         <button onClick={()=>{clear();pick(n.id);scene.current?.center(n.id)}}>locate</button>
       </div>)}
       {!found.length && results && <p>no matching nodes</p>}
-      <a href={"/brain?q="+encodeURIComponent(q)+(archive?"&archive=1":"")}>search all notes →</a>
+      <a href={"/brain?q="+encodeURIComponent(q)+(archive?"&archive=1":"")+(topic?"&topic="+encodeURIComponent(topic):"")}>search {topic||"all notes"} →</a>
     </div>}
     {current && !playing && !q.trim() && <div className="selected" role="group" aria-label="note actions">
       <a href={current.href??"/brain/"+current.id} rel="noreferrer">{current.missing?"create ":""}{current.title}</a>

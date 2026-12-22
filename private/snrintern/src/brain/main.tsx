@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SearchBar } from "../shared/search.tsx";
 import { Graph, type GraphData } from "./graph.tsx";
 import { read, preview, type Note } from "./reader.ts";
@@ -8,7 +8,12 @@ const route = location.pathname.split("/")[2] || "";
 const params = new URLSearchParams(location.search);
 const archive = params.get("archive")==="1";
 const topic = params.get("topic");
-const graph = route==="graph" || (!route && !topic && !archive && !params.has("q") && !params.has("offset") && !params.has("list"));
+const browse = !route && !params.has("q") && !params.has("offset") && !params.has("list") && (!archive || !!topic);
+const graph = route==="graph" || browse;
+const scope = new URLSearchParams();
+if (archive) scope.set("archive","1");
+if (topic) scope.set("topic",topic);
+const topicUrl = (name:string)=>"/brain?"+new URLSearchParams({...Object.fromEntries(scope),topic:name});
 const fresh = route==="new";
 const empty: Note = {id:0,title:params.get("title")||"",topic:topic||"",body:"",links:[],backlinks:[],revision:0,archived:0};
 type Results = {notes: (Note & {excerpt:string})[];next_offset:number|null};
@@ -87,23 +92,43 @@ function NoteLink({name, href, active}: {name: keyof typeof icons; href: string;
   </a>;
 }
 
+function Boxes({topics}:{topics:string[]}) {
+  return <div className="cards topics" aria-label="topics">
+    {topics.map(topic=><a key={topic} className="card" href={topicUrl(topic)}>
+      <h3>{topic}</h3>
+    </a>)}
+  </div>;
+}
+
+function Explore({data,q,clear,hits}:{data:GraphData;q:string;clear:()=>void;hits?:Results}) {
+  const topics=useMemo(()=>browse&&!topic?[...new Set(data.nodes.map(n=>n.topic))]:[],[data]);
+  const map=<Graph data={data} q={q} clear={clear} archive={archive} results={hits?.notes}/>;
+  if (!browse) return map;
+  if (!topic) return <div className="overview">{map}<Boxes topics={topics}/></div>;
+  return <div className="topic-view">
+    {map}
+    <div className="topic-index">
+      <h1><span className="pill">{topic}</span></h1>
+      {!!data.related?.length && <div className="actions" aria-label="linked topics">
+        {data.related.map(name=><a key={name} href={topicUrl(name)}>{name}</a>)}
+      </div>}
+      {data.nodes.map(n=><div className="entry" key={n.id}><a href={"/brain/"+n.id}>{n.title}</a></div>)}
+    </div>
+  </div>;
+}
+
 function Brain() {
   const [q,type]=useState(params.get("q")||"");
   const [result,set]=useState<Note|GraphData|Results|undefined>(fresh?empty:undefined);
   const [error,report]=useState("");
   const [hits,setHits]=useState<Results>();
-  const [topics,setTopics]=useState<GraphData>();
-  useEffect(()=>{
-    if(!params.has("list")) return;
-    api("/graph").then(setTopics).catch(e=>report(e.message));
-  },[]);
   useEffect(()=>{
     if(!graph) return;
     const controller=new AbortController();
     setHits(undefined);
     if(!q.trim()) return;
     const timer=setTimeout(()=>{
-      api("?"+new URLSearchParams({q,archive:archive?"1":"0"}),{signal:controller.signal})
+      api("?"+new URLSearchParams({...Object.fromEntries(scope),q}),{signal:controller.signal})
         .then(setHits).catch(e=>{if(!controller.signal.aborted)report(e.message)});
     },140);
     return ()=>{clearTimeout(timer);controller.abort()};
@@ -113,7 +138,7 @@ function Brain() {
     const controller=new AbortController();
     report("");
     const timer=setTimeout(()=>{
-      const path=graph?"/graph?details=1"+(archive?"&archive=1":""):route?"/"+route:"?"+new URLSearchParams({...Object.fromEntries(params),q});
+      const path=graph?"/graph?details=1&"+scope:route?"/"+route:"?"+new URLSearchParams({...Object.fromEntries(params),q});
       api(path,{signal:controller.signal}).then(set).catch(e=>{if(!controller.signal.aborted)report(e.message)});
     },q?140:0);
     return ()=>{clearTimeout(timer);controller.abort()};
@@ -131,23 +156,17 @@ function Brain() {
     <div className="top">
       <SearchBar hint={graph?"find a node":"search notes"} value={q} type={search} onKeyDown={e=>{
         if(e.key==="Escape") search("");
-        if(e.key==="Enter" && (route || graph)) location.assign("/brain?q="+encodeURIComponent(q)+(archive?"&archive=1":""));
+        if(e.key==="Enter" && (route || graph)) location.assign("/brain?"+new URLSearchParams({...Object.fromEntries(scope),q}));
       }}/>
       <div className="note-tools" role="group" aria-label="notes">
-        {!graph && <NoteLink name="graph" href="/brain"/>}
+        {(!graph || topic) && <NoteLink name="graph" href="/brain"/>}
         <NoteLink name="all notes" href="/brain?list=1" active={params.has("list")}/>
         <NoteLink name="new note" href={"/brain/new"+(topic?"?topic="+encodeURIComponent(topic):"")} active={fresh}/>
         <NoteLink name="archived notes" href="/brain?archive=1" active={archive}/>
       </div>
     </div>
-    {error?<p role="alert">{error}</p>:!result?<p>loading…</p>:"nodes" in result?<Graph data={result} q={q} clear={()=>search("")} archive={archive} results={hits?.notes}/>:
+    {error?<p role="alert">{error}</p>:!result?<p>loading…</p>:"nodes" in result?<Explore data={result} q={q} clear={()=>search("")} hits={hits}/>:
       "notes" in result?<>
-      {topics && !q && !offset && <div className="cards topics" aria-label="topics">
-        {[...Map.groupBy(topics.nodes,n=>n.topic)].map(([topic,notes])=><a key={topic} className="card" href={"/brain?topic="+encodeURIComponent(topic)}>
-          <h3>{topic}</h3>
-          {notes.slice(0,3).map(n=><p key={n.id}>{n.title}</p>)}
-        </a>)}
-      </div>}
       <div className="column">
         {(topic||archive)&&<h2>{topic||"archive"}</h2>}
         {!result.notes.length&&<p>{q?"no matching notes":"no notes yet"}</p>}

@@ -14,7 +14,7 @@ import * as db from "./db.ts";
 import type { Meeting } from "./day/model.ts";
 import { todayHere } from "./here.ts";
 import { NOTES } from "./memory.ts";
-import { SKILL_COACHES, SKILL_OF, SKILLS } from "./skills.ts";
+import { coaches as coachSkills } from "./skills.ts";
 import { parseLifts } from "./lifts.ts";
 import { people, PEOPLE_CSS } from "./people.ts";
 import { graph } from "./refs.ts";
@@ -331,14 +331,14 @@ const titleOf = (tab: Tab, row: db.Row, where: "aside" | "detail") => {
 
 // ---- skills: each coach's procedure and its memory (the hidden notes tab), on their own pages. a coach reads many tabs, so it sits outside them ----
 const coachSlug = (coach: string) => coach.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-/** every coach: each skill's, the moment it exists, and any other that has written notes; alphabetical */
-const coaches = (site: Site) => [...new Set([...SKILL_COACHES, ...site.writers])].sort();
-/** what a skill is for: the first paragraph under its heading */
-const purpose = (coach: string) => SKILL_OF[coach] ? (SKILLS[SKILL_OF[coach]].split(/\n\s*\n/).find((p) => !p.startsWith("#")) ?? "").trim() : "";
+const coachNames = coachSkills.map(name=>name.replaceAll("-", " "));
+const coaches = (site: Site) => [...new Set([...coachNames, ...site.writers])].sort();
 
-/** Every coach, each linking to its page. */
-export function skillsPage(site: Site): string {
-  const items = coaches(site).map((c) => `        <li><a href="/skills/${coachSlug(c)}">${escape(c)}</a>${purpose(c) ? `<p class="snippet">${escape(purpose(c))}</p>` : ""}</li>`);
+export function skillsPage(site: Site, procedures: Map<string,string>): string {
+  const items = coaches(site).map(c => {
+    const purpose = procedures.get(coachSlug(c))?.split(/\n\s*\n/).find(p=>!p.startsWith("#"))?.trim();
+    return `        <li><a href="/skills/${coachSlug(c)}">${escape(c)}</a>${purpose ? `<p class="snippet">${escape(purpose)}</p>` : ""}</li>`;
+  });
   return page(site, { title: "skills", here: "skills", body: `      <ul class="project-list">\n${items.join("\n")}\n      </ul>` });
 }
 
@@ -350,16 +350,12 @@ export async function coachPage(site: Site, database: D1Database, slug: string):
   const when = (v: unknown) => { const p = parse(String(v ?? "")); return p ? `${day(p, "short")}${clock(p) ? `, ${clock(p)}` : ""}` : ""; };
   const items = rows.map((r) => `        <li><time>${escape(when(r.at))}</time><p>${escape(String(r.note ?? ""))}</p></li>`);
   // a coach with a skill links to it: the instructions it follows, rendered, so he can read what it was told
-  const body = `      <h1>${escape(coach)}</h1>${SKILL_OF[coach] ? `\n      <p class="links"><a href="/skills/${slug}/skill">skill</a></p>` : ""}
+  const body = `      <h1>${escape(coach)}</h1>${coachNames.includes(coach) ? `\n      <p class="links"><a href="/skills/${slug}/skill">skill</a></p>` : ""}
 ${rows.length ? `      <ul class="notes">\n${items.join("\n")}\n      </ul>` : `      <p class="empty">nothing remembered yet.</p>`}`;
   return page(site, { title: coach, here: "skills", back: { href: "/skills", label: "skills" }, body, css: NOTES_CSS });
 }
 
-/** Markdown as html. Loaded when a page needs it: reading the library took half of every fresh start of the worker. */
-const rendered = async (md: string) => (await import("marked")).marked.parse(md, { async: false });
-
-/** What every agent is told, exactly as GET /api/_agents returns it, rendered. */
-export async function agentsPage(site: Site, instructions: string): Promise<string> {
+async function rendered(text:string) {
   // Private repository Markdown must not run scripts in a signed-in browser.
   const md = new (await import("marked")).Marked({ renderer: {
     html: ({ text }) => escape(text),
@@ -369,15 +365,19 @@ export async function agentsPage(site: Site, instructions: string): Promise<stri
       return /^https:\/\//i.test(href) ? `<a href="${escape(href)}" rel="noreferrer">${label}</a>` : label;
     },
   } });
-  const body = `      <article class="skill">\n${md.parse(instructions, { async: false })}      </article>`;
+  return md.parse(text, { async: false });
+}
+
+export async function agentsPage(site: Site, instructions: string): Promise<string> {
+  const body = `      <article class="skill">\n${await rendered(instructions)}      </article>`;
   return page(site, { title: "what the agents are told", here: "agents", body, css: SKILL_CSS });
 }
 
 /** A coach's skill, the markdown file agents read at /api/_skills/<name>, rendered as a page; back goes to the coach. */
-export async function skillPage(site: Site, slug: string): Promise<string | null> {
-  const coach = SKILL_COACHES.find((c) => coachSlug(c) === slug);
+export async function skillPage(site: Site, slug: string, procedure: string): Promise<string | null> {
+  const coach = coachNames.find((c) => coachSlug(c) === slug);
   if (!coach) return null;
-  const body = `      <article class="skill">\n${await rendered(SKILLS[SKILL_OF[coach]])}      </article>`;
+  const body = `      <article class="skill">\n${await rendered(procedure)}      </article>`;
   return page(site, { title: `${coach}'s skill`, here: "skills", back: { href: `/skills/${slug}`, label: coach }, body, css: SKILL_CSS });
 }
 const SKILL_CSS = `
