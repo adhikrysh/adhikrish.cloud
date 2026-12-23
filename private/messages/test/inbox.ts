@@ -1,0 +1,471 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import { mkdirSync, readFileSync } from "node:fs";
+import { generateKeyPair, exportJWK, SignJWT } from "jose";
+import { chromium, webkit, devices } from "playwright";
+import { inbox } from "../server.ts";
+
+async function listen(server: Server) {
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const a = server.address();
+  if (!a || typeof a === "string") throw Error();
+  return "http://127.0.0.1:" + a.port;
+}
+
+for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + (mobile ? "iPhone" : "desktop"), async t => {
+  const {privateKey, publicKey} = await generateKeyPair("RS256");
+  const jwk = await exportJWK(publicKey);
+  const issuer = "https://example.invalid", audience = "inbox";
+  const sign = (claims: Record<string,string>, expiry = "5m") =>
+    new SignJWT(claims).setProtectedHeader({alg:"RS256", kid:"1"})
+      .setIssuer(issuer).setAudience(audience).setExpirationTime(expiry).sign(privateKey);
+  const owner = await sign({email:"owner"}), monitor = await sign({common_name:"monitor"});
+  const headers = (token: string) => ({"cf-access-jwt-assertion": token});
+  const first = "!chat0:messages.invalid", unrelated = "!other:messages.invalid";
+  const self = "@owner:messages.invalid", bot = "@whatsappbot:messages.invalid";
+  const now = Date.now();
+  function message(id: string, body: string, offset: number, mine = false, extra = {}) {
+    return {event_id:"$"+id, type:"m.room.message", room_id:first,
+      origin_server_ts:now + offset, sender:mine ? self : "@whatsapp_123:messages.invalid",
+      content:{msgtype:"m.text", body, ...extra}};
+  }
+  const hit = message("match","train tickets",-86400000);
+  const older = message("before","Packing list",-86401000);
+  const later = message("after","Check the departure board",-86399000);
+  const lines = ["Are we still on for Saturday?", "Definitely. What time should we leave?",
+    "There’s a train at 8:40 or another one at 10.", "Let’s take the early one. More time to wander around before lunch.",
+    "Perfect! Meet at the station around 8:15?", "Sounds good. I’ll bring the camera.", "Do you still have the tickets?"];
+  const files=new Map([
+    ["sticker",{name:"contact0.png",mime:"image/png"}],
+    ["photo",{name:"lake.jpg",mime:"image/jpeg"}],["voice",{name:"note.ogg",mime:"audio/ogg; codecs=opus"}],
+    ["clip",{name:"dusk.mp4",mime:"video/mp4"}]
+  ]);
+  const reads:string[]=[];
+  const history: (Omit<ReturnType<typeof message>,"content"> & {content:Record<string,any>})[] = [
+    ...Array.from({length:17},(_,i)=>message("earlier"+i,i===15?"I checked the forecast.":i===16?"Looks like clear skies.":"Earlier "+i,(i-30)*120000)),
+    ...lines.map((line,i)=>message(String(i),line,(i-6)*120000,i%2===1,
+      i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {})),
+    {...message("sticker","Sticker",0),type:"m.sticker",content:{body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
+    message("file","route.pdf",1,false,{msgtype:"m.file",url:"mxc://messages.invalid/route",info:{mimetype:"application/pdf",size:132000}}),
+    message("photo","This is the view from the trail.",2,false,{msgtype:"m.image",filename:"lake.jpg",url:"mxc://messages.invalid/photo",info:{w:800,h:450,mimetype:"image/jpeg"}}),
+    {...message("answer","Let’s get there before sunset.",3),sender:"@whatsapp_lid-42:messages.invalid"},
+    message("voice","note.ogg",4,false,{msgtype:"m.audio",url:"mxc://messages.invalid/voice",info:{mimetype:"audio/ogg; codecs=opus",duration:9000},
+      "org.matrix.msc3245.voice":{},"org.matrix.msc1767.audio":{waveform:Array.from({length:48},(_,i)=>Math.floor(960*Math.abs(Math.sin(i*.3)*Math.cos(i*.73))))}})
+  ];
+  const titles = ["Mira Shah","Sunday ride","Leo Chen","Studio","Old friends","Nina Ellis","Mason Park","Book club","Sofia Reyes"];
+  const joined:Record<string,unknown> = Object.fromEntries(titles.map((name,i)=>{
+    const id = "!chat"+i+":messages.invalid";
+    const timeline = i ? {...message("preview"+i,["","Meet by the lake at seven?","I’ll bring the camera.","The new proofs are ready.","Back in town.","Your verification code is 123456","You free for lunch tomorrow?","What did you think of the ending?","Let’s go with the second one."][i],-i*1320000),room_id:id} : history.at(-1);
+    return [id,{
+      state:{events:[
+        {type:"m.bridge",state_key:"fi.mau.whatsapp://whatsapp/"+i,sender:bot,
+          content:{"com.beeper.room_type.v2":[0,2,5].includes(i)?"dm":"group",bridgebot:bot,protocol:{id:"whatsapp"},channel:{displayname:name,id:i+"@s.whatsapp.net"}}},
+        {type:"m.room.name",state_key:"",sender:bot,content:{name:i===0?name+" (WA)":name}},
+        ...([0,1,2,5,6,8].includes(i)?[{type:"m.room.avatar",state_key:"",sender:bot,content:{url:"mxc://messages.invalid/contact"+i}}]:[])
+      ]},
+      account_data:{events:[{type:"m.tag",content:{tags:i===0||i===3?{"m.favourite":{}}:{}}}]},
+      unread_notifications:{notification_count:i===1?3:0},
+      timeline:{events:[timeline]}
+    }];
+  }));
+  joined[unrelated] = {state:{events:[{type:"m.room.name",content:{name:"Unrelated"}}]}};
+  const fakeBridge={type:"m.bridge",state_key:"whatsapp",sender:self,content:{protocol:{id:"whatsapp"},bridgebot:bot,channel:{id:"123",displayname:"Fake"}}};
+  joined["!spoof:messages.invalid"]={state:{events:[fakeBridge]}};
+  joined["!space:messages.invalid"]={state:{events:[{...fakeBridge,sender:bot},{type:"m.room.create",state_key:"",sender:bot,content:{type:"m.space"}}]}};
+  let online=false;
+  let revision=0, gaps=0, olderRequests=0, uploaded="", contextRequests=0;
+  let signalEvent:object|undefined, requestFailed=false;
+  let wake: (()=>void)|undefined;
+  const sent: Array<{body:string;url?:string;"m.relates_to"?:{"m.in_reply_to"?:{event_id:string}}}> = [];
+  const unexpected:string[]=[];
+  const transactions:string[]=[];
+  let redactions=0;
+  const fake = createServer(async(req,res)=>{
+    const url = new URL(req.url!,"http://localhost");
+    const path = decodeURIComponent(url.pathname).replace(/^\/_matrix\/client\/v3/,"");
+    const json = (value: unknown) => res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(value));
+    if (path==="/keys") return json({keys:[{...jwk,kid:"1"}]});
+    if(path==="/_matrix/provision/v4/whoami") {
+      assert.equal(req.headers.authorization,"Bearer bridge");
+      assert.equal(url.searchParams.get("user_id"),self);
+      return json({logins:[{state:{state_event:online?"CONNECTED":"BAD_CREDENTIALS"}}]});
+    }
+    assert.equal(req.headers.authorization,"Bearer matrix");
+    let body="";
+    for await(const part of req) body+=part;
+    if(path.includes("/thumbnail/messages.invalid/contact")) {
+      const num=path.slice(-1);
+      const photo=readFileSync("test/fixtures/"+(num==="1"?"lake.jpg":"contact"+num+".png"));
+      return res.writeHead(200,{"Content-Type":num==="1"?"image/jpeg":"image/png","Content-Length":photo.length}).end(photo);
+    }
+    if (path==="/sync") {
+      const since=url.searchParams.get("since");
+      if (!since) return json({next_batch:"s0", rooms:{join:joined}});
+      if (since==="s"+revision) {
+        await new Promise<void>(resolve=>{
+          const timeout=setTimeout(resolve,3000);
+          wake=()=>{clearTimeout(timeout);resolve();};
+          res.once("close",wake);
+        });
+      }
+      const changes = since==="s"+revision ? {} : {[first]:{timeline:{events:signalEvent?[signalEvent]:history.slice(-1)}}};
+      return json({next_batch:"s"+revision, rooms:{join:changes}});
+    }
+    if (path==="/rooms/"+first+"/joined_members") return json({joined:{
+      [self]:{},[bot]:{},["@whatsapp_123:messages.invalid"]:{display_name:"Mira Shah"}
+    }});
+    if (path==="/rooms/"+first+"/messages") {
+      assert.equal(url.searchParams.get("dir"),"b");
+      const cursor=url.searchParams.get("from");
+      if(cursor==="gap") { gaps++; return json({chunk:[],end:"older"}); }
+      if(cursor==="older") {
+        if(!requestFailed) {requestFailed=true;return res.writeHead(503).end();}
+        olderRequests++;
+        return json({chunk:[later,hit,older]});
+      }
+      const before=cursor?Number(cursor):history.length;
+      const start=Math.max(0,before-29);
+      return json({chunk:history.slice(start,before).reverse(),end:start?String(start):"gap"});
+    }
+    if (path==="/rooms/!chat1:messages.invalid/messages") return json({chunk:[]});
+    if (path==="/search") {
+      assert.equal(req.method,"POST");
+      const search=JSON.parse(body).search_categories.room_events;
+      assert.equal(search.search_term,"tickets");
+      assert.ok(search.filter.rooms.includes(first) && !search.filter.rooms.includes(unrelated));
+      return json({search_categories:{room_events:{results:[{result:hit,rank:1}],count:1}}});
+    }
+    if(path==="/rooms/"+first+"/context/$match") {
+      contextRequests++;
+      return json({events_before:[older],event:hit,events_after:[later],state:[]});
+    }
+    if(path==="/rooms/"+first+"/event/$remote") return json(message("remote","remote.pdf",2,false,
+      {msgtype:"m.file",url:"mxc://other.invalid/route"}));
+    if(path.endsWith("/read_markers")) {
+      const read=JSON.parse(body);
+      assert.equal(read["m.read"],undefined);
+      assert.equal(read["m.read.private"],read["m.fully_read"]);
+      reads.push(read["m.read.private"]);
+      return json({});
+    }
+    if(path.endsWith("/account_data/m.marked_unread")) return json({});
+    for(const [id,file] of files) {
+      if(path==="/rooms/"+first+"/event/$"+id) return json(history.find(m=>m.event_id==="$"+id));
+      if(path.endsWith("/download/messages.invalid/"+id)) {
+        const bytes=readFileSync("test/fixtures/"+file.name);
+        return res.writeHead(200,{"Content-Type":file.mime,"Content-Length":bytes.length}).end(bytes);
+      }
+    }
+    if(path==="/rooms/"+first+"/event/$file") return json(history.find(m=>m.event_id==="$file"));
+    if(path.endsWith("/download/messages.invalid/route")) return res.end("example pdf");
+    if(path==="/_matrix/media/v3/upload") {
+      uploaded=body;
+      return json({content_uri:"mxc://messages.invalid/demo"});
+    }
+    if(path==="/rooms/"+first+"/event/$mine" || path==="/rooms/"+first+"/event/$burst60")
+      return json(history.find(m=>path.endsWith("/"+m.event_id)));
+    if(path.startsWith("/rooms/"+first+"/redact/$mine/")) {
+      assert.equal(req.method,"PUT");
+      redactions++;
+      history.splice(history.findIndex(m=>m.event_id==="$mine"),1);
+      return json({event_id:"$deleted"});
+    }
+    if(path.startsWith("/rooms/"+first+"/send/m.room.message/")) {
+      assert.equal(req.method,"PUT");
+      const content=JSON.parse(body);
+      if(content["m.relates_to"]?.rel_type==="m.replace") {
+        assert.equal(content["m.relates_to"].event_id,"$mine");
+        const mine=history.find(item=>item.event_id==="$mine")!;
+        mine.content.body=content["m.new_content"].body;
+        return json({event_id:"$edited"});
+      }
+      transactions.push(path);
+      if (transactions.length===1) return res.writeHead(502).end();
+      sent.push(content);
+      return json({event_id:"$sent"+sent.length});
+    }
+    unexpected.push(req.method+" "+path);
+    res.writeHead(404).end();
+  });
+  const upstream=await listen(fake);
+  const config={whatsappSelf:["@whatsapp_lid-42:messages.invalid"],origin:"",issuer,audience,owner:"owner",prober:"monitor",certs:upstream+"/keys",upstream,token:"matrix",bridge:{origin:upstream,key:"bridge"}};
+  const server=inbox(config);
+  const origin=config.origin=await listen(server);
+  t.after(()=>{
+    server.close(); server.closeAllConnections();
+    fake.close(); fake.closeAllConnections();
+  });
+  const post=(path:string,token:string,data:unknown,site=origin)=>fetch(origin+path,{
+    method:"POST",headers:{...headers(token),origin:site,"content-type":"application/json"},body:JSON.stringify(data)
+  });
+  assert.equal((await fetch(origin)).status,403);
+  assert.equal((await fetch(origin,{headers:headers(await sign({email:"owner"},"-5s"))})).status,403);
+  assert.equal((await fetch(origin+"/events",{headers:headers(monitor)})).status,403);
+  const health=()=>fetch(origin+"/health",{headers:headers(monitor)});
+  assert.equal((await health()).status,503);
+  online=true;
+  assert.equal((await health()).status,200);
+  assert.equal((await post("/attachment",owner,{chat:first,message:"$remote",index:0})).status,400);
+  assert.equal((await post("/search",monitor,{query:"tickets"})).status,403);
+  assert.equal((await post("/send",owner,{chat:first,text:"x"},"https://evil.invalid")).status,403);
+  assert.equal((await post("/send",owner,{chat:unrelated,text:"x",transactionID:crypto.randomUUID()})).status,400);
+  assert.equal((await post("/messages",owner,{chat:unrelated})).status,400);
+  assert.equal(sent.length,0);
+  assert.deepEqual(unexpected,[]);
+
+  mkdirSync("test/artifacts",{recursive:true});
+  const browser=await (mobile ? webkit : chromium).launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(mobile ? devices["iPhone 13"] : {viewport:{width:1280,height:840}});
+  const errors:string[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(7000);
+  await page.route("**/*",route=>{
+    if(route.request().url().startsWith("blob:")) return route.continue();
+    if(route.request().url().startsWith(origin+"/")) return route.continue({headers:{...route.request().headers(),...headers(owner)}});
+    if(route.request().url().endsWith("woff2")) return route.fulfill({path:"../../public/site/assets/inter-latin-c940764593d0.woff2",headers:{"access-control-allow-origin":"*"}});
+    return route.abort();
+  });
+  const action=(name:string)=>page.getByRole("button",{name,exact:true})[mobile?"tap":"click"]();
+  const select=(name:string)=>page.locator(".row").filter({hasText:name}).first()[mobile?"tap":"click"]();
+  const back=async()=>{ if(mobile) await action("Back to chats"); };
+  const article=(id:string)=>page.locator('article[data-id="$'+id+'"]');
+  const menu=async(id:string)=>{
+    const row=article(id);
+    const bubble=row.locator(".bubble");
+    if(!mobile) await bubble.click({button:"right"});
+    else {
+      await bubble.scrollIntoViewIfNeeded();
+      await bubble.evaluate(b=>b.dispatchEvent(new PointerEvent("pointerdown",{pointerType:"touch",isPrimary:true,bubbles:true})));
+      await page.getByRole("dialog").waitFor();
+      await bubble.dispatchEvent("pointerup",{pointerType:"touch",isPrimary:true});
+    }
+  };
+  // Don't let an upstream login check delay the first useful paint.
+  const status=Promise.withResolvers<void>();
+  await page.route("**/accounts",async route=>{await status.promise;await route.fallback();});
+  await page.goto(origin,{timeout:30000});
+  await page.locator(".row").first().waitFor();
+  status.resolve();
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),[titles[0],titles[3],titles[1],titles[2],...titles.slice(4)]);
+  assert.equal(await page.locator('.row [aria-label="Pinned"]').count(),2);
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".row .avatar img")?.naturalWidth);
+  await page.locator("#accounts .good").waitFor({state:"attached"});
+  if(mobile) await page.screenshot({path:"test/artifacts/list.png",scale:"css"});
+  await action("Accounts");
+  await page.locator("#accounts .good").waitFor();
+  await page.screenshot({path:"test/artifacts/accounts-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  await action("Accounts");
+  assert.equal(reads.length,0,"previewing the first chat should not mark it read");
+  await action("Priority");
+  await page.locator(".row").filter({hasText:"Sunday ride"}).waitFor({state:"detached"});
+  await page.locator(".row").filter({hasText:"Leo Chen"}).waitFor();
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Leo Chen"]);
+  await action("Unread");
+  await select("Sunday ride");
+  await back();
+  await action("All");
+  await select("Mira Shah");
+  await article("file").waitFor();
+  assert.equal(await article("sticker").count(),1);
+  await article("sticker").scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);
+  await article("voice").scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const shot=(name:string)=>page.screenshot({path:"test/artifacts/"+name+(mobile?"-phone":"-desktop")+".png",scale:"css"});
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".photo img")?.naturalWidth &&
+    document.querySelector<HTMLImageElement>("#identity .avatar img")?.naturalWidth);
+  assert.ok(await article("answer").evaluate(el=>el.classList.contains("mine")));
+  await page.evaluate(()=>document.fonts.ready);
+  await page.mouse.move(1,1);
+  await page.screenshot({path:"test/artifacts/"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  await action("Open photo");
+  await action("Zoom in");
+  await page.locator(".stage.enlarged").waitFor();
+  await action("Zoom out");
+  await shot("viewer");
+  await action("Close");
+  await action("Play audio");
+  await page.waitForFunction(()=>document.querySelector("audio")!.currentTime>0);
+  await action("Playback speed");
+  assert.equal(await page.locator("audio").evaluate((a:HTMLAudioElement)=>a.playbackRate),1.5);
+  await action("Pause audio");
+  await page.locator(".track input").evaluate((input:HTMLInputElement)=>{
+    input.value="4";
+    input.dispatchEvent(new Event("input"));
+  });
+  await page.waitForFunction(()=>document.querySelector("audio")!.currentTime>=3.9);
+  assert.deepEqual(reads,[],"opening a chat or playing media must not mark read");
+  assert.ok(await page.evaluate(()=>{
+    const center=(s:string)=>{ const r=document.querySelector(s)!.getBoundingClientRect();return r.top+r.height/2; };
+    const title=center("#identity strong");
+    return ["#identity .avatar","#actions button"].every(s=>Math.abs(center(s)-title)<2);
+  }),"header controls must share one center line");
+  await page.locator("#file").setInputFiles({name:"lake.jpg",mimeType:"image/jpeg",buffer:readFileSync("test/fixtures/lake.jpg")});
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>("#attached img")?.naturalWidth);
+  await page.locator("textarea").fill("Here’s the original");
+  await shot("preview");
+  await action("Remove attachment");
+  await page.locator("textarea").fill("");
+  await action("Go to original message");
+  assert.ok(await article("2").evaluate(row=>row.classList.contains("match")));
+  await shot("reply");
+  await article("voice").scrollIntoViewIfNeeded();
+  await action("Conversation details");
+  await page.getByRole("dialog").getByText("Mira Shah",{exact:true}).last().waitFor();
+  await page.getByRole("dialog").locator("p").filter({hasText:"Mira Shah"}).waitFor();
+  await action("Close");
+  const download=page.waitForEvent("download");
+  await action("route.pdf");
+  assert.equal((await download).suggestedFilename(),"route.pdf");
+  const log=page.locator("#history");
+  await page.getByRole("button",{name:"Load earlier messages"}).waitFor({state:"attached"});
+  const y=await log.evaluate(node=>{
+    node.scrollTop=12;
+    const top=node.querySelector("article")!.getBoundingClientRect().top;
+    for(let i=0;i<3;i++) node.dispatchEvent(new Event("scroll"));
+    return top;
+  });
+  await page.getByRole("button",{name:"Retry loading earlier messages"}).waitFor();
+  await shot("history-retry");
+  await action("Retry loading earlier messages");
+  await article("before").waitFor({state:"attached"});
+  await page.getByText("Start of synced history").waitFor({state:"attached"});
+  const after=await article("earlier0").evaluate(node=>node.getBoundingClientRect().top);
+  assert.ok(Math.abs(y-after)<=1,"reading position moved");
+  assert.equal(olderRequests,1);
+  assert.equal(gaps,1);
+  await article("voice").scrollIntoViewIfNeeded();
+  await action("Play audio");
+  const playing=await page.locator("audio").elementHandle();
+  history.push(message("clip","dusk.mp4",5,true,{msgtype:"m.video",url:"mxc://messages.invalid/clip",info:{mimetype:"video/mp4",w:480,h:270,duration:6000}}));
+  revision++; wake?.();
+  await article("clip").scrollIntoViewIfNeeded();
+  assert.ok(await playing!.evaluate(el=>el.isConnected && !(el as HTMLAudioElement).paused));
+  await action("Pause audio");
+  await page.waitForFunction(()=>(document.querySelector("video")?.readyState ?? 0)>=2 && !document.querySelector("video")?.seeking);
+  await page.mouse.move(1,1);
+  await page.evaluate(()=>{if(document.activeElement instanceof HTMLElement) document.activeElement.blur();});
+  await shot("video");
+  await page.locator(".connection:visible").first()[mobile?"tap":"click"]();
+  await page.locator("#latency-split dd").first().waitFor();
+  await shot("connection");
+  await action("Close connection details");
+  await action("Play video");
+  await page.waitForFunction(()=>document.querySelector("video")!.currentTime>0.05);
+  await page.locator("video").evaluate((v:HTMLVideoElement)=>{v.pause();v.currentTime=3;});
+  await page.waitForFunction(()=>document.querySelector("video")!.currentTime>=3);
+  for(let i=1;i<=60;i++) history.push(message("burst"+i,"New "+i,10*i));
+  revision++;
+  wake?.();
+  await article("burst60").waitFor({state:"attached"});
+  assert.deepEqual(await page.locator('article[data-id^="$burst"]').evaluateAll(rows=>rows.map(row=>row.dataset.id)),
+    Array.from({length:60},(_,i)=>"$burst"+(i+1)));
+  await menu("burst60");
+  await page.screenshot({path:"test/artifacts/"+(mobile?"actions":"menu")+".png"});
+  await action("Reply");
+  await page.locator("textarea").fill("hello");
+  await back(); await select("Sunday ride");
+  assert.equal(await page.locator("textarea").inputValue(),"");
+  await back(); await select("Mira Shah");
+  assert.equal(await page.locator("textarea").inputValue(),"hello");
+  await action("Send");
+  await page.getByText(/Send unconfirmed/).waitFor();
+  assert.equal(await page.locator("textarea").inputValue(),"hello");
+  const send=page.waitForResponse(origin+"/send");
+  await action("Send");
+  assert.ok((await send).ok());
+  assert.equal(transactions[0],transactions[1]);
+  await page.waitForFunction(()=>!(document.querySelector("#compose textarea") as HTMLTextAreaElement).disabled);
+  assert.equal(await page.locator("#receipt").textContent(),"");
+  assert.deepEqual(reads,[],"typing, an unsuccessful send and local acceptance must not mark read");
+  const readConfirmed=page.waitForResponse(origin+"/state");
+  signalEvent={type:"com.beeper.message_send_status",sender:bot,content:{status:"SUCCESS","m.relates_to":{event_id:"$sent1"}}};
+  revision++;wake?.();
+  await page.locator(".connection:visible").first()[mobile?"tap":"click"]();
+  await page.locator("#diagnostics:popover-open dd").first().waitFor();
+  await page.locator("#diagnostics summary")[mobile?"tap":"click"]();
+  await page.waitForFunction(()=>/Send confirmation\s*<?\d/.test(document.querySelector<HTMLElement>("#diagnostics")!.innerText));
+  signalEvent=undefined;
+  assert.ok((await readConfirmed).ok());
+  assert.deepEqual(reads,["$sent1"]);
+  const diagnostics=await page.locator("#diagnostics").innerText();
+  assert.doesNotMatch(diagnostics,/ThinkPad/i);
+  assert.ok(await page.locator("#diagnostics").evaluate(p=>p.scrollWidth<=p.clientWidth && p.getBoundingClientRect().right<=innerWidth));
+  for(const name of ["Inbox latency","Internal node","First inbox load","Open conversation","Pending sends"]) assert.match(diagnostics,new RegExp(name+"\\s+<?\\d"));
+  await shot("connection-details");
+  await action("Close connection details");
+  assert.ok(sent[0].body.endsWith("hello"));
+  assert.equal(sent[0]["m.relates_to"]?.["m.in_reply_to"]?.event_id,"$burst60");
+  await page.locator("textarea").fill("A caption");
+  await page.locator("#file").setInputFiles({name:"demo.txt",mimeType:"text/plain",buffer:Buffer.from("example")});
+  const upload=page.waitForResponse(origin+"/send");
+  await action("Send");
+  assert.ok((await upload).ok());
+  assert.notEqual(transactions[1],transactions[2]);
+  assert.equal(uploaded,"example");
+  assert.equal(sent[1].body,"A caption");
+  assert.equal(sent[1].url,"mxc://messages.invalid/demo");
+  signalEvent={type:"com.beeper.message_send_status",sender:bot,content:{status:"FAIL_RETRIABLE",reason:"m.bridge_unavailable","m.relates_to":{event_id:"$sent2"}}};
+  revision++;wake?.();
+  await page.locator(".connection:visible").first()[mobile?"tap":"click"]();
+  await page.locator("#diagnostics summary")[mobile?"tap":"click"]();
+  await page.waitForFunction(()=>/Failed sends\s*1/.test(document.querySelector<HTMLElement>("#diagnostics")!.innerText));
+  await action("Close connection details");
+  signalEvent=undefined;
+  assert.deepEqual(reads,["$sent1"],"failed attachment must not advance read state");
+  await action("Search conversation");
+  await page.locator("#find input").fill("tickets");
+  await page.locator("#results mark").waitFor();
+  await action("Close search");
+  await back();
+  await page.locator("aside input").fill("tickets");
+  await select("train tickets");
+  await page.locator(".match").waitFor();
+  await article("before").waitFor();
+  await article("after").waitFor();
+  assert.equal(contextRequests,1);
+  await action("Jump to latest");
+  await article("burst60").waitFor();
+  history.push(message("mine","I’ll meet you at the station.",0,true));
+  // Use a distinct recent timestamp so the new text sorts after the burst.
+  history.at(-1)!.origin_server_ts=Date.now()-1;
+  revision++; wake?.();
+  await article("mine").waitFor();
+  const attempt={chat:first,transactionID:crypto.randomUUID(),message:"$mine"};
+  assert.equal((await post("/delete",owner,attempt)).status,400);
+  assert.equal((await post("/delete",owner,{...attempt,confirm:true,message:"$burst60"})).status,400);
+  assert.equal((await post("/delete",monitor,{...attempt,confirm:true})).status,403);
+  await menu("mine");
+  await action("Edit");
+  await page.getByLabel("Edit text").fill("I’ll meet you at the station at eight.");
+  await action("Save edit");
+  await article("mine").getByText(/station at eight/).waitFor();
+  await menu("mine");
+  await shot("own-actions");
+  await action("Delete");
+  await shot("confirm");
+  await action("Cancel");
+  assert.equal(redactions,0);
+  await menu("mine");
+  await action("Delete");
+  await action("Delete for everyone");
+  await article("mine").waitFor({state:"detached"});
+  assert.equal(redactions,1);
+  await page.getByText(/WhatsApp deletion is unconfirmed/).waitFor();
+  const failed=message("failed","I’ll bring the tickets.",0,true);
+  failed.origin_server_ts=Date.now();
+  history.push(failed);
+  const failEvent={type:"com.beeper.message_send_status",sender:bot,content:{status:"FAIL_RETRIABLE",reason:"m.bridge_unavailable",internal_error:"never display this","m.relates_to":{event_id:failed.event_id}}};
+  history.push({...failed,...failEvent,event_id:"$problem"});
+  revision++;wake?.();
+  await page.getByRole("button",{name:"Send failed. Show details"}).waitFor();
+  await shot("failed-send");
+  await action("Send failed. Show details");
+  await page.getByText(/WhatsApp connection on the internal node/).waitFor();
+  assert.equal(await page.getByText(/never display this/).count(),0);
+  await shot("failure-details");
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(unexpected,[]);
+});

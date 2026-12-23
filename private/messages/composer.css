@@ -1,0 +1,8 @@
+#attached { flex-direction:column; max-height:25dvh; overflow-y:auto; align-items:stretch }
+.draft-file { display:flex; align-items:center; gap:var(--fs-tiny); min-width:0 }
+.draft-file small { min-width:0 }
+.draft-file button[title^=Move] svg { transform:rotate(90deg) }
+#outbox { max-height:25dvh; overflow-y:auto }
+#outbox .bubble { max-height:20dvh; overflow-y:auto }
+#outbox small { color:inherit; display:block }
+#compose [aria-label="Stop recording"] { color:var(--bad) }

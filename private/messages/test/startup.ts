@@ -1,0 +1,91 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createServer,type ServerResponse} from "node:http";
+import {mkdirSync,writeFileSync} from "node:fs";
+import {chromium,webkit,devices} from "playwright";
+import {assets,csp} from "../page.ts";
+
+for(const mobile of [false,true]) test("cold start, update and reconnect on "+(mobile?"phone":"desktop"),async t=>{
+  const browser=await (mobile?webkit:chromium).launch();
+  const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
+  page.setDefaultTimeout(5000);
+  const release=Promise.withResolvers<void>();
+  let events:ServerResponse|undefined, title="Ridge", chats=0, connections=0;
+  const openLate=Promise.withResolvers<void>();
+  const requests:string[]=[];
+  const server=createServer(async(req,res)=>{
+    const path=req.url!;
+    requests.push(path);
+    const asset=assets.get(path);
+    if(asset) return res.writeHead(200,{"Content-Type":asset[1],"Content-Security-Policy":csp}).end(asset[0]);
+    if(path==="/events") {
+      events=res;
+      connections++;
+      if(connections===3) await openLate.promise;
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.write("retry: 100\nevent: ready\ndata: "+title+"\n\n");
+      return;
+    }
+    const json=(data:unknown)=>res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(data));
+    if(path==="/accounts") return json([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]);
+    if(path==="/chats") {
+      chats++;
+      await release.promise;
+      return json({revision:title,items:[{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true}]});
+    }
+    if(path==="/messages") return json({items:[{id:"$1",chatID:"ridge",text:title,timestamp:new Date().toISOString()}]});
+    res.writeHead(404).end();
+  });
+  t.after(async()=>{
+    release.resolve();
+    openLate.resolve();
+    server.close();
+    server.closeAllConnections();
+    await browser.close();
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const a=server.address();
+  assert.ok(a && typeof a!=="string");
+  await page.route("https://adhikrish.cloud/**",r=>r.abort());
+  // Hold the first list until the real EventSource connection has opened.
+  await page.addInitScript(()=>{
+    window.EventSource=class extends EventSource {
+      constructor(path:string|URL) {
+        super(path);
+        this.addEventListener("ready",()=>document.body.dataset.open="true");
+      }
+    };
+  });
+  await page.goto("http://127.0.0.1:"+a.port,{waitUntil:"domcontentloaded"});
+  await page.locator("body[data-open]").waitFor({state:"attached"});
+  release.resolve();
+  const list=page.locator("#list .row");
+  await list.filter({hasText:"Ridge"}).waitFor();
+  if(!mobile) await page.locator("article").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.equal(chats,1,"opening the event stream duplicated the initial list");
+  const scripts=requests.filter(k=>k.endsWith(".js"));
+  const preloaded=await page.locator("link[rel=modulepreload]").evaluateAll(links=>links.map(l=>l.getAttribute("href")));
+  for(const script of scripts) if(script!=="/client.js") assert.ok(preloaded.includes(script),script);
+  assert.equal(new Set(scripts).size,scripts.length);
+  assert.ok(!scripts.includes("/voice.js"));
+  title="Trail";
+  events!.write("data: refresh\n\n");
+  await list.filter({hasText:"Trail"}).waitFor();
+  title="Summit";
+  events!.end();
+  await list.filter({hasText:"Summit"}).waitFor();
+  assert.equal(connections,2);
+  assert.equal(chats,3);
+  // A later visit gets a snapshot first. A change in the gap before the
+  // stream opens must cause a refresh even though no live event was sent.
+  await page.reload({waitUntil:"domcontentloaded"});
+  await list.filter({hasText:"Summit"}).waitFor();
+  assert.equal(chats,4);
+  title="Base camp";
+  openLate.resolve();
+  await list.filter({hasText:"Base camp"}).waitFor();
+  assert.equal(chats,5);
+  mkdirSync("test/artifacts",{recursive:true});
+  writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
+});

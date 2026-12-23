@@ -1,0 +1,43 @@
+# Only browser assets go to Cloudflare. The gateway stays on the ThinkPad.
+name: messages
+on:
+  push:
+    branches: [main]
+    paths:
+      - private/messages/**
+      - private/infra/scripts/messages-contacts.ts
+      - private/infra/scripts/messages-test.sh
+      - design/**
+      - .github/workflows/messages.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: messages
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: private/messages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run check
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm test
+      - run: bash ../infra/scripts/messages-test.sh
+      - run: npm run build
+      - uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: op://adhikrish.cloud-ci/cloudflare-deploy/credential
+      - run: ./node_modules/.bin/cf deploy site

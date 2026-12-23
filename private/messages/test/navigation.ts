@@ -1,0 +1,125 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdirSync} from "node:fs";
+import {chromium,webkit,devices} from "playwright";
+import {assets,csp} from "../page.ts";
+
+for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phone":"desktop"),async t=>{
+  const browser=await (mobile?webkit:chromium).launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
+  page.setDefaultTimeout(5000);
+  const errors:string[]=[], reads:string[]=[];
+  const release=Promise.withResolvers<void>();
+  const history=Array.from({length:76},(_,i)=>({
+    id:"$"+i,chatID:"notes",text:"Field report "+i+(i===29?" from the ridge":""),
+    timestamp:new Date(Date.UTC(2026,1,12,10,i)).toISOString()
+  }));
+  let title="Expedition", current=false, paused=false, forward=0, expired=false;
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+    const req=route.request(), path=new URL(req.url()).pathname;
+    if(path.endsWith(".woff2")) return route.fulfill({path:"../../public/site/assets/inter-latin-c940764593d0.woff2",headers:{"access-control-allow-origin":"*"}});
+    const asset=assets.get(path);
+    if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return route.fulfill({status:204});
+    if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/chats") {
+      if(expired) return route.fulfill({status:403});
+      const contact={accountID:"wa",network:"WhatsApp",direct:true};
+      const activeChat={...contact,id:"notes",title,unreadCount:current?0:55,lastReadID:current?"$75":"$20",preview:history.at(-1)};
+      if(req.postDataJSON().query) return route.fulfill({json:{items:Array.from({length:30},(_,i)=>({...contact,id:String(i),title:"Report "+i}))}});
+      return route.fulfill({json:{items:[
+        {...contact,id:"other",title:"Other"},
+        activeChat
+      ],activeChat}});
+    }
+    if(req.method()!=="POST") return route.abort();
+    const data=req.postDataJSON();
+    if(path==="/chat" && data.chat==="notes") return route.fulfill({json:{participants:{items:[]}}});
+    if(path==="/state") {
+      reads.push(data.message);
+      current=true;
+      return route.fulfill({json:{}});
+    }
+    if(path==="/context" && data.message==="$20") {
+      return route.fulfill({json:{items:history.slice(0,49),newestCursor:"later"}});
+    }
+    if(path==="/messages") {
+      if(data.chat==="other") return route.fulfill({json:{items:[]}});
+      if(data.direction==="forward" && data.cursor==="later") {
+        forward++;
+        return route.fulfill({json:{items:history.slice(48)}});
+      }
+      if(paused) await release.promise;
+      return route.fulfill({json:{items:history}});
+    }
+    if(path==="/search" && data.query==="ridge") return route.fulfill({json:{items:[history[29]]}});
+    if(path==="/search" && data.query==="report") return route.fulfill({json:{items:[]}});
+    errors.push(path);
+    return route.abort();
+  });
+  await page.goto("https://messages.invalid/");
+  const log=page.locator("#history");
+  const open=()=>page.locator("#list .row").filter({hasText:"Expedition"})[mobile?"tap":"click"]();
+  const position=()=>page.locator('article[data-id="$32"]').evaluate(node=>node.getBoundingClientRect().top);
+  await open();
+  await page.locator(".unread-divider").waitFor();
+  assert.ok(await page.locator(".unread-divider").evaluate(n=>Math.abs(n.getBoundingClientRect().top-n.parentElement!.getBoundingClientRect().top-parseFloat(getComputedStyle(n).scrollMarginTop))<2));
+  assert.deepEqual(reads,[]);
+  await log.evaluate(n=>{n.scrollTop=n.scrollHeight;});
+  await page.locator('article[data-id="$75"]').waitFor({state:"attached"});
+  assert.equal(forward,1);
+  assert.deepEqual(reads,[]);
+  await page.getByRole("button",{name:"Jump to latest"})[mobile?"tap":"click"]();
+  assert.equal(await log.evaluate(node=>getComputedStyle(node).maskImage),"none");
+  assert.equal(await page.locator("#actions button").count(),1);
+  assert.equal(await page.locator("#actions").getByRole("button",{name:"Search conversation"}).count(),1);
+  assert.deepEqual(reads,[]);
+  await page.getByRole("button",{name:"Conversation details"})[mobile?"tap":"click"]();
+  await page.getByRole("button",{name:"Archive chat"}).waitFor();
+  await page.screenshot({path:"test/artifacts/chat-menu-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  const state=page.waitForResponse("https://messages.invalid/state");
+  await page.getByRole("button",{name:"Mark read"})[mobile?"tap":"click"]();
+  await state;
+  await page.locator(".unread-divider").waitFor({state:"detached"});
+  assert.deepEqual(reads,["$75"]);
+  await page.locator('article[data-id="$32"]').evaluate(n=>n.scrollIntoView({block:"center"}));
+  const y=await position();
+  await page.keyboard.press("Control+f");
+  await page.locator("#find input").fill("ridge");
+  await page.locator("#results mark").waitFor();
+  assert.equal(await log.locator("article").count(),76);
+  mkdirSync("test/artifacts",{recursive:true});
+  await page.screenshot({path:"test/artifacts/navigation-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  await page.keyboard.press("Escape");
+  assert.ok(Math.abs(await position()-y)<=1);
+  await page.goBack();
+  await page.locator("#thread").waitFor({state:"hidden"});
+  paused=true;
+  await open();
+  const restored=await position();
+  assert.ok(Math.abs(restored-y)<=1,"restore before network");
+  history[10].text="A longer update ".repeat(50);
+  release.resolve();
+  await page.locator('article[data-id="$10"]').filter({hasText:"longer update"}).waitFor({state:"attached"});
+  assert.ok(Math.abs(await position()-restored)<=1,"anchor through reflow");
+  title="Expedition group";
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#identity").getByText(title).waitFor();
+  if(!mobile) {
+    await page.locator("aside input").fill("report");
+    await page.locator("#list .row").nth(29).waitFor();
+    const offset=await page.locator("#list").evaluate(n=>n.scrollTop=300);
+    title="Updated while searching";
+    await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+    await page.locator("#identity").getByText(title).waitFor();
+    assert.equal(await page.locator("#list").evaluate(n=>n.scrollTop),offset);
+    assert.equal(await page.locator("aside input").inputValue(),"report");
+  }
+  expired=true;
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByText("Session expired").waitFor();
+  assert.equal(await page.locator("article,.row").count(),0);
+  assert.deepEqual(errors,[]);
+});
