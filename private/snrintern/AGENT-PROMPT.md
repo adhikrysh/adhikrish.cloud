@@ -2,7 +2,7 @@
 
 every personal agent uses the same startup prompt. the Worker reads the shared instructions and skills from private GitHub. it serves the API guide from the deployed code.
 
-fill in the two access values from 1password (each agent has its own token: `adhikrish.cloud-ci › snrintern dots token`, `› snrintern instinct token`). store them as the agent's secrets where its harness allows; never in a message, file or page.
+fill in the two access values from 1password (each agent has its own token: `agents › snrintern dots token`, `agents › snrintern instinct token`, `codex › snrintern codex token`). store them as the agent's secrets where its harness allows; never in a message, file or page.
 
 the Worker reads approved skills and AGENTS.md and writes only AGENTS.md on main in the private adhikrysh/ai-configs repository. keep AI_CONFIGS_TOKEN in 1Password and Cloudflare, scoped to this repository with Contents read and write. never give this token to the agents.
 

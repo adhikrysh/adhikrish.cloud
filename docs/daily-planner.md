@@ -54,7 +54,7 @@ after:  start ─┬► check the signature, keys from the cache ─┬─► th
 
 ## how his meetings get here
 
-each calendar has a private link that answers with the whole calendar as a file. the links are one worker secret, `CALENDARS` (`{"<name>": "<link>"}`), kept in 1password as `calendar links` (vault `Personal`). whoever has a link can read that calendar, so treat one like a password: if it leaks, make a new one at the provider and set the secret again. another calendar is another name in the secret, with no code. with none (`{}`), the page shows no meetings and the agents are told to read his calendars through their own access.
+each calendar has a private link that answers with the whole calendar as a file. the links are one worker secret, `CALENDARS` (`{"<name>": "<link>"}`), with an intended backup in 1password as `calendar links` (vault `Personal`). that item was missing at the last check, so verify the backup before replacing the worker secret. whoever has a link can read that calendar, so treat one like a password: if it leaks, make a new one at the provider and set the secret again. another calendar is another name in the secret, with no code. with none (`{}`), the page shows no meetings and the agents are told to read his calendars through their own access.
 
 a meeting moved in his calendar while the page was closed:
 
