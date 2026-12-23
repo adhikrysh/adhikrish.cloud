@@ -139,19 +139,22 @@ async function open(browser: import("playwright").Browser, context: object) {
   await stored("the lamp planned for today", async () => (await named("fix the lamp")).find((r) => r.id !== lamp)!, { status: "open", start: today });
   await column(page, "to do").locator(".card", { hasText: "fix the lamp" }).waitFor();
 
-  // opened: tick a line, change the words and what it feeds, push it to tomorrow
-  const ticket = await plan({ title: "plan the launch", start: today, description: "two parts.\n[ ] write it\n[ ] send it", serves: "finish chapter 3" });
+  // opened: tick a line, change the words and keep the goal, push it to tomorrow
+  const ticket = await plan({ title: "plan the launch", start: today, description: "two parts.\n[ ] write it\n[ ] send it", serves: "finish chapter 3", done_when: "it's scheduled </script><b>" });
   await page.reload();
   await card(page, "plan the launch").click();
   await sheet.getByLabel("write it").click();
   await stored("ticked", () => row(ticket), { description: "two parts.\n[x] write it\n[ ] send it" });
   await page.screenshot({ path: join(out, "desktop-sheet.png") });
   await sheet.getByRole("button", { name: "edit" }).click();
+  assert.equal(await sheet.locator("details, summary, select").count(), 0);
+  assert.equal(await sheet.getByRole("textbox").count(), 2);
+  assert.ok((await sheet.getByLabel("notes").boundingBox())!.height > 150);
+  assert.equal(await sheet.getByRole("button", { name: "save" }).evaluate(b => getComputedStyle(b).textDecorationLine), "none");
+  await sheet.screenshot({ path: join(out, "desktop-editor.png") });
   await sheet.getByLabel("title").fill("plan the launch post");
-  await sheet.getByLabel("feeds").selectOption("4 zone 2 runs");
-  await sheet.getByLabel("done when").fill("it's scheduled </script><b>");
   await page.mouse.click(4, 4); // clicking away keeps the words, like save
-  await stored("reworded", () => row(ticket), { title: "plan the launch post", serves: "4 zone 2 runs", done_when: "it's scheduled </script><b>", description: "two parts.\n[x] write it\n[ ] send it" });
+  await stored("reworded", () => row(ticket), { title: "plan the launch post", serves: "finish chapter 3", done_when: "it's scheduled </script><b>", description: "two parts.\n[x] write it\n[ ] send it" });
   await card(page, "plan the launch post").click();
   await sheet.getByLabel("day").fill(shift(1));
   await stored("pushed to tomorrow", () => row(ticket), { start: shift(1), status: "open" });
@@ -246,20 +249,19 @@ async function open(browser: import("playwright").Browser, context: object) {
   assert.deepEqual((await tasksOf("ship the billing page")).sort(), ["billing sketch", "billing stub"]);
   assert.match(await page.locator(".wk.now .loose").innerText(), /tasks that feed no goal[\s\S]*post the parcel/);
   await page.screenshot({ path: join(out, "desktop-weeks.png"), fullPage: true });
-  // a task opened feeds another goal
+  // writing notes keeps the task linked to its goal
   await page.locator(".wk.now .gt li", { hasText: "long run" }).getByRole("button", { name: "long run", exact: true }).click();
   await sheet.getByRole("button", { name: "edit" }).click();
-  await sheet.getByLabel("feeds").selectOption("ship the billing page");
+  await sheet.getByLabel("notes").fill("easy pace");
   await sheet.getByRole("button", { name: "save" }).click();
-  await stored("a task given another goal", () => row(other2), { start: today, serves: "ship the billing page" });
+  await stored("task kept its goal", () => row(other2), { start: today, serves: "4 zone 2 runs", description: "easy pace" });
   await page.keyboard.press("Escape");
   // a goal opened: a new title takes its tasks along, and the bottleneck moves
   await line("ship the billing page").getByRole("button", { name: "ship the billing page", exact: true }).click();
   await sheet.getByRole("button", { name: "edit" }).click();
   await sheet.getByLabel("title").fill("ship billing");
-  await sheet.getByLabel("feeds").selectOption("triathlons");
   await sheet.getByRole("button", { name: "save" }).click();
-  await stored("the goal reworded", () => row(goal), { title: "ship billing", serves: "triathlons" });
+  await stored("the goal reworded", () => row(goal), { title: "ship billing", serves: "founding a decacorn" });
   await stored("its task followed", () => row(stub), { serves: "ship billing" });
   await sheet.getByRole("button", { name: "make it the bottleneck" }).click();
   await stored("the new bottleneck", () => row(goal), { bottleneck: "yes" });
@@ -267,7 +269,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await stored("the old one isn't any more", () => row(limit.id), { bottleneck: undefined });
   await page.screenshot({ path: join(out, "desktop-goal.png") });
   await page.keyboard.press("Escape");
-  assert.deepEqual((await tasksOf("ship billing")).sort(), ["billing sketch", "billing stub", "long run"]); // nothing was left behind
+  assert.deepEqual((await tasksOf("ship billing")).sort(), ["billing sketch", "billing stub"]); // nothing was left behind
   // add a goal; finish one from its circle; take a carried one along
   await page.getByPlaceholder("add a goal").first().fill("sleep by eleven");
   await page.keyboard.press("Enter");
@@ -305,9 +307,9 @@ async function open(browser: import("playwright").Browser, context: object) {
   await stored("its last age, kept as a year", () => row(tri.id), { start: "2031-01-01", end: "2042-12-31" });
   await page.screenshot({ path: join(out, "desktop-vision.png") });
   await sheet.getByRole("button", { name: "edit" }).click();
-  await sheet.getByLabel("title").fill("long triathlons"); await sheet.getByLabel("why").fill("the long ones");
+  await sheet.getByLabel("title").fill("long triathlons"); await sheet.getByLabel("notes").fill("the long ones");
   await sheet.getByRole("button", { name: "save" }).click();
-  await stored("reworded", () => row(tri.id), { title: "long triathlons", why: "the long ones" });
+  await stored("reworded", () => row(tri.id), { title: "long triathlons", description: "the long ones" });
   await stored("its goals followed", async () => (await named("4 zone 2 runs"))[0], { serves: "long triathlons" });
   await page.keyboard.press("Escape");
   // its years are green, and in the list; a second vision, then pointing at one leaves only its weeks green
@@ -391,7 +393,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.locator(".full1").waitFor(); await page.waitForTimeout(200);
   await page.screenshot({ path: join(out, "phone-week.png") });
   // the weeks fit the phone: a goal, its vision and its tasks, and a finger opens a task
-  await plan({ title: "flex the ankles", start: today, serves: "4 zone 2 runs" });
+  const ankleId = await plan({ title: "flex the ankles", why: "mobility", start: today, serves: "4 zone 2 runs" });
   await page.goto(`${origin}/daily/week`);
   const ankles = page.locator(".wk.now .gt li", { hasText: "flex the ankles" });
   await ankles.waitFor();
@@ -399,6 +401,13 @@ async function open(browser: import("playwright").Browser, context: object) {
   await ankles.getByRole("button", { name: "flex the ankles", exact: true }).tap(); await page.locator(".pop").waitFor();
   await page.locator(".away").tap({ position: { x: 5, y: 5 } });
   await page.screenshot({ path: join(out, "phone-weeks.png"), fullPage: true });
+  await ankles.getByRole("button", { name: "flex the ankles", exact: true }).tap();
+  const editor = page.getByRole("dialog");
+  await editor.getByRole("button", { name: "edit" }).tap();
+  await editor.getByLabel("notes").fill("Before the run\n[ ] warm up");
+  await editor.screenshot({ path: join(out, "phone-editor.png") });
+  await editor.getByRole("button", { name: "save" }).tap();
+  await stored("notes preserve agent fields", () => row(ankleId), { description: "Before the run\n[ ] warm up", why: "mobility", serves: "4 zone 2 runs" });
   // the life fits the phone, and a vision opens with a finger
   await page.goto(`${origin}/daily/visions`);
   const grid = (await page.locator(".life-weeks").boundingBox())!;

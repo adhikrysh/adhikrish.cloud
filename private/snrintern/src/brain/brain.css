@@ -12,7 +12,7 @@
 #brain .topics .card { min-height:var(--graph-hit); justify-content:center; }
 #brain .topics h3 { margin:0; }
 #brain .actions { display:flex; align-items:center; gap:18px; flex-wrap:wrap; font-size:var(--fs-small); color:var(--muted); }
-#brain button { font:inherit; border:0; color:var(--text); background:none; cursor:pointer; text-decoration:underline; }
+#brain button { font:inherit; border:0; color:var(--text); background:none; cursor:pointer; }
 #brain button:hover, #brain button:focus { color:var(--hover); }
 #brain h1 { margin:18px 0; font-size:var(--fs-title); line-height:1.3; }
 #brain h2 { margin:32px 0 12px; font-size:var(--fs-heading); }

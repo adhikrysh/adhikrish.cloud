@@ -121,6 +121,19 @@ const CSS = `
   :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --block: #262624; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
   body { padding: 0 var(--edge) 64px; }
   .reading { max-width: none; }
+  :is(#day .acts, #brain .actions, #brain .selected, #brain .local-root, #brain .graph-results, #people .about, #graph-options) button {
+    padding: var(--graph-inset) var(--graph-gap);
+    border-radius: var(--action-radius);
+    min-height: var(--graph-row);
+    font-size: var(--fs-small);
+    background: var(--block);
+    color: var(--bright);
+    text-decoration: none;
+  }
+  :is(#day .acts, #brain .actions) button:is([type=submit], :not([type])) { background: var(--bright); color: var(--bg); }
+  @media (pointer: coarse) {
+    :is(#day .acts, #brain .actions, #people .about) button { min-height: var(--graph-hit); }
+  }
   /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
      its links go without underlines */
   nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: calc(16px + env(safe-area-inset-top)) 0 12px; }

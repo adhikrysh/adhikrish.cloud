@@ -20,21 +20,12 @@ function Words({ t }: { t: Task }) {
     {t.result && <p><em>result</em> {t.result}</p>}
   </div>;
 }
-const AREAS = [["description", "what to do"], ["done_when", "done when"], ["links", "links, one per line"], ["why", "why"], ["result", "result"]] as const;
-/** What an item may feed: a task the goals of its week, a goal the visions and its week's bottleneck, a vision nothing. */
-function useChoices(t: Task): string[] | null {
-  const { store, items } = useUi(), { weeks } = store.state.model, week = weeks.find((w) => inWeek(t, w)) ?? weeks.at(-1);
-  if (t.level === "life" || !week) return null;
-  const goals = items.filter((g) => g.level === "week" && inWeek(g, week) && g.id !== t.id);
-  const named = t.level === "day" ? goals : [...goals.filter((g) => g.bottleneck === "yes"), ...items.filter((v) => v.level === "life" && statusOf(v) !== "dropped")];
-  return [...new Set([...(t.serves ? [t.serves] : []), ...named.map((g) => g.title)])];
-}
 function Edit({ t, form, close }: { t: Task; form: React.RefObject<HTMLFormElement | null>; close: () => void }) {
-  const { store } = useUi(), choices = useChoices(t), areas = AREAS.filter(([f]) => t.level !== "life" || f === "description" || f === "why");
+  const { store } = useUi();
   const save = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget), change: Change = {};
-    for (const f of ["title", "serves", ...AREAS.map(([n]) => n)] as const) {
+    for (const f of ["title", "description"] as const) {
       if (!form.has(f)) continue;
       const now = String(form.get(f)).replaceAll("\r\n", "\n").trim();
       if (now !== (t[f] ?? "").trim() && (now || f !== "title")) change[f] = now || null; // an emptied field is removed; an item keeps its title
@@ -43,10 +34,9 @@ function Edit({ t, form, close }: { t: Task; form: React.RefObject<HTMLFormEleme
     close();
   };
   return <form ref={form} className="words" onSubmit={save}>
-    <label>title<input name="title" defaultValue={t.title} required /></label>
-    {choices && <label>feeds<select name="serves" defaultValue={t.serves ?? ""}><option value="">nothing</option>{choices.map((g) => <option key={g}>{g}</option>)}</select></label>}
-    {areas.map(([f, label]) => <label key={f}>{label}<textarea name={f} rows={f === "description" ? 4 : 1} defaultValue={t[f] ?? ""} /></label>)}
-    <p className="acts"><button>save</button><button type="button" onClick={close}>cancel</button></p>
+    <input aria-label="title" name="title" defaultValue={t.title} required placeholder="title" />
+    <textarea aria-label="notes" name="description" rows={7} defaultValue={t.description ?? ""} placeholder="write notes here…" />
+    <p className="acts"><button type="submit">save</button><button type="button" onClick={close}>cancel</button></p>
   </form>;
 }
 const Pick = ({ names, on, pick }: { names: Record<string, string>; on: string; pick: (s: string) => void }) =>

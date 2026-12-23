@@ -24,7 +24,7 @@
 #people .open .name { font-size: var(--fs-heading); line-height: 1.3; letter-spacing: -.022em; color: var(--bright); }
 #people .remove { padding: 8px 4px 8px 12px; color: var(--faint); } #people .remove:hover { color: var(--bright); }
 .about { grid-column: 1 / -1; display: grid; gap: 14px; padding: 4px 0 24px; font-size: var(--fs-small); line-height: 1.55; } .about h3 { font-size: var(--fs-tiny); font-weight: 400; color: var(--faint); }
-.about p { white-space: pre-wrap; } #people .about button { display: block; padding: 2px 0; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.about p { white-space: pre-wrap; } #people .about button { display: block; margin-block: var(--graph-inset); text-align: left; }
 .side .empty { margin-top: 0; font-size: var(--fs-small); }
 @media (prefers-reduced-motion: reduce) { .content :is(button, h2, path) { transition: none; } }
 
