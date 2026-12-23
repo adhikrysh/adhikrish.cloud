@@ -146,7 +146,13 @@ async function open(browser: import("playwright").Browser, context: object) {
   await sheet.getByLabel("write it").click();
   await stored("ticked", () => row(ticket), { description: "two parts.\n[x] write it\n[ ] send it" });
   await page.screenshot({ path: join(out, "desktop-sheet.png") });
-  await sheet.getByRole("button", { name: "edit" }).click();
+  assert.equal(await sheet.getByRole("button", { name: "edit", exact: true }).count(), 0);
+  await sheet.getByRole("button", { name: "send it" }).click({ position: { x: 1, y: 8 } });
+  assert.ok(await sheet.getByLabel("notes").evaluate(el => el === document.activeElement));
+  assert.equal(await sheet.getByLabel("notes").evaluate(el => (el as HTMLTextAreaElement).selectionStart), "two parts.\n[x] write it\n[ ] ".length);
+  await sheet.getByRole("button", { name: "cancel" }).click();
+  await sheet.getByRole("button", { name: "plan the launch", exact: true }).click();
+  assert.ok(await sheet.getByLabel("title").evaluate(el => el === document.activeElement));
   assert.equal(await sheet.locator("details, summary, select").count(), 0);
   assert.equal(await sheet.getByRole("textbox").count(), 2);
   assert.ok((await sheet.getByLabel("notes").boundingBox())!.height > 150);
@@ -251,14 +257,14 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.screenshot({ path: join(out, "desktop-weeks.png"), fullPage: true });
   // writing notes keeps the task linked to its goal
   await page.locator(".wk.now .gt li", { hasText: "long run" }).getByRole("button", { name: "long run", exact: true }).click();
-  await sheet.getByRole("button", { name: "edit" }).click();
+  await sheet.getByRole("button", { name: "write notes here…", exact: true }).click();
   await sheet.getByLabel("notes").fill("easy pace");
   await sheet.getByRole("button", { name: "save" }).click();
   await stored("task kept its goal", () => row(other2), { start: today, serves: "4 zone 2 runs", description: "easy pace" });
   await page.keyboard.press("Escape");
   // a goal opened: a new title takes its tasks along, and the bottleneck moves
   await line("ship the billing page").getByRole("button", { name: "ship the billing page", exact: true }).click();
-  await sheet.getByRole("button", { name: "edit" }).click();
+  await sheet.getByRole("button", { name: "ship the billing page", exact: true }).click();
   await sheet.getByLabel("title").fill("ship billing");
   await sheet.getByRole("button", { name: "save" }).click();
   await stored("the goal reworded", () => row(goal), { title: "ship billing", serves: "founding a decacorn" });
@@ -306,7 +312,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await sheet.getByLabel("to age").fill("52"); await sheet.getByLabel("to age").blur();
   await stored("its last age, kept as a year", () => row(tri.id), { start: "2031-01-01", end: "2042-12-31" });
   await page.screenshot({ path: join(out, "desktop-vision.png") });
-  await sheet.getByRole("button", { name: "edit" }).click();
+  await sheet.getByRole("button", { name: "triathlons", exact: true }).click();
   await sheet.getByLabel("title").fill("long triathlons"); await sheet.getByLabel("notes").fill("the long ones");
   await sheet.getByRole("button", { name: "save" }).click();
   await stored("reworded", () => row(tri.id), { title: "long triathlons", description: "the long ones" });
@@ -403,7 +409,8 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.screenshot({ path: join(out, "phone-weeks.png"), fullPage: true });
   await ankles.getByRole("button", { name: "flex the ankles", exact: true }).tap();
   const editor = page.getByRole("dialog");
-  await editor.getByRole("button", { name: "edit" }).tap();
+  await editor.getByRole("button", { name: "write notes here…" }).tap();
+  assert.ok(await editor.getByLabel("notes").evaluate(el => el === document.activeElement));
   await editor.getByLabel("notes").fill("Before the run\n[ ] warm up");
   await editor.screenshot({ path: join(out, "phone-editor.png") });
   await editor.getByRole("button", { name: "save" }).tap();

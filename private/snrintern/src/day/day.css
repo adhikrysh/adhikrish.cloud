@@ -60,6 +60,10 @@
   .tray h2 { line-height: 1.6; margin-bottom: 8px; } .tray > div { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
   .vchip { padding: 4px 11px; border-radius: 6px; background: var(--ghost); color: var(--bright); font-size: var(--fs-small); text-align: left; }
 
+  .sheet .editable { display: block; width: 100%; padding: 0; text-align: left; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .sheet .editable.empty { color: var(--muted); }
+  .sheet .chk.ok .editable { text-decoration: line-through; }
+  .sheet .editable:is(:hover, :focus-visible) { background: var(--line); border-radius: var(--graph-inset); }
   .sheet h2 { overflow-wrap: anywhere; } .sheet .when { margin-top: 6px; font-size: var(--fs-small); color: var(--muted); } .sheet .feeds { font-size: var(--fs-tiny); } .sheet .more { white-space: pre-line; }
   .join { display: block; margin-top: 16px; padding: 9px; border-radius: 10px; background: var(--bright); color: var(--bg); font-size: var(--fs-small); text-align: center; text-decoration: none; }
   .more { margin-top: 10px; display: grid; gap: 4px; font-size: var(--fs-small); overflow-wrap: anywhere; } .more em { font-style: normal; font-size: var(--fs-tiny); color: var(--faint); margin-right: 4px; } .more a { margin-right: 10px; }

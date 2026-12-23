@@ -1,6 +1,6 @@
 // A task, a goal, a vision or a meeting, opened beside what was clicked: everything written on it, and the ways to change it. What
 // you pick saves as you pick it and a checklist line as you tick it; the words save together, also when you leave by clicking away.
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Pop } from "../shared/pop.tsx";
 import { NAMES, statusClass, statusOf, useUi, type Opened } from "./bits.tsx";
 import { clockOf, dateOf, dayMonth, feeds, inWeek, isBacklog, isLate, latelyFed, nice, spanOf, visionOf, weekEnd, yearsOf, type Meeting, type Task } from "./model.ts";
@@ -9,19 +9,46 @@ import type { Change } from "./store.ts";
 import { clock, lengthOf, partsOf, startOf } from "./time.ts";
 
 const CHECK = /^\s*\[( |x|X)\]\s*(.*)$/;
-function Words({ t }: { t: Task }) {
-  const { store } = useUi(), lines = (t.description ?? "").split("\n");
-  const tick = (i: number) => store.edit(t.id, { description: lines.map((l, n) => (n === i ? l.replace(/\[( |x|X)\]/, (m) => (m === "[ ]" ? "[x]" : "[ ]")) : l)).join("\n") });
+type Cursor = { field: "title" | "description"; offset: number };
+function EditableText({ text, edit, start }: { text: string; edit: (cursor: Cursor) => void; start?: number }) {
+  return <button type="button" className={text ? "editable" : "editable empty"} onClick={(event) => {
+    const { clientX, clientY, currentTarget } = event;
+    const caret = event.detail && document.caretPositionFromPoint?.(clientX, clientY);
+    const offset = caret && caret.offsetNode === currentTarget.firstChild ? caret.offset : text.length;
+    edit({ field: start === undefined ? "title" : "description", offset: (start ?? 0) + offset });
+  }}>{text || "write notes here…"}</button>;
+}
+function Words({ t, edit }: { t: Task; edit: (cursor: Cursor) => void }) {
+  const { store } = useUi(), lines = [...(t.description ?? "").matchAll(/[^\n]+/g)];
+  const tick = (start: number) => {
+    const notes = t.description ?? "";
+    store.edit(t.id, { description: notes.slice(0, start) + notes.slice(start).replace(/\[( |x|X)\]/, m => m === "[ ]" ? "[x]" : "[ ]") });
+  };
   const urls = (t.links ?? "").split("\n").map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
   return <div className="more">
-    {lines.map((l, i) => { const m = CHECK.exec(l); return m ? <label key={i} className={`chk${m[1] === " " ? "" : " ok"}`}><input type="checkbox" checked={m[1] !== " "} onChange={() => tick(i)} />{m[2]}</label> : l.trim() ? <p key={i}>{l}</p> : null; })}
+    {!(t.description ?? "").trim() && <EditableText text="" edit={edit} start={0} />}
+    {lines.map(({ 0: line, index }) => {
+      const match = CHECK.exec(line);
+      if (!match) return line.trim() ? <EditableText key={index} text={line} edit={edit} start={index} /> : null;
+      return <div key={index} className={`chk${match[1] === " " ? "" : " ok"}`}>
+        <input type="checkbox" aria-label={match[2] || "checklist item"} checked={match[1] !== " "} onChange={() => tick(index)} />
+        <EditableText text={match[2]} edit={edit} start={index + line.length - match[2].length} />
+      </div>;
+    })}
     {t.done_when && <p><em>done when</em> {t.done_when}</p>}{t.why && <p><em>why</em> {t.why}</p>}
     {urls.length > 0 && <p><em>links</em> {urls.map((u) => <a key={u} href={u} target="_blank" rel="noopener noreferrer">{u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a>)}</p>}
     {t.result && <p><em>result</em> {t.result}</p>}
   </div>;
 }
-function Edit({ t, form, close }: { t: Task; form: React.RefObject<HTMLFormElement | null>; close: () => void }) {
+function Edit({ t, cursor, form, close }: { t: Task; cursor: Cursor; form: React.RefObject<HTMLFormElement | null>; close: () => void }) {
   const { store } = useUi();
+  useLayoutEffect(() => {
+    const field = form.current?.elements.namedItem(cursor.field);
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      field.focus();
+      field.setSelectionRange(cursor.offset, cursor.offset);
+    }
+  }, [cursor, form]);
   const save = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget), change: Change = {};
@@ -95,13 +122,12 @@ export function AboutMeeting({ m }: { m: Meeting }) {
     {place && <p className="more">{place}</p>}{url && <a className="join" href={url} target="_blank" rel="noopener noreferrer">join</a>}</>;
 }
 function AboutItem({ t, show, form }: { t: Task; show: (id: number) => void; form: React.RefObject<HTMLFormElement | null> }) {
-  const { titles } = useUi(), [editing, edit] = useState(false), up = feeds(t, titles), vision = visionOf(t, titles), life = t.level === "life";
-  if (editing) return <Edit t={t} form={form} close={() => edit(false)} />;
-  return <><h2>{t.title}</h2>
+  const { titles } = useUi(), [cursor, edit] = useState<Cursor>(), up = feeds(t, titles), vision = visionOf(t, titles), life = t.level === "life";
+  if (cursor) return <Edit t={t} cursor={cursor} form={form} close={() => edit(undefined)} />;
+  return <><h2><EditableText text={t.title} edit={edit} /></h2>
     {!life && <><p className="when"><When t={t} /></p><p className="feeds">{t.serves ? <>{t.serves}{vision && vision !== up && <><i>›</i>{vision.title}</>}</> : "feeds nothing"}</p></>}
     {life ? <VisionFields t={t} /> : t.level === "week" ? <GoalFields t={t} show={show} /> : <TaskFields t={t} show={show} />}
-    <Words t={t} />
-    <p className="acts"><button type="button" onClick={() => edit(true)}>edit</button></p></>;
+    <Words t={t} edit={edit} /></>;
 }
 export function Sheet({ what, at, show, close }: { what: Opened; at: DOMRect; show: (id: number) => void; close: () => void }) {
   const { store } = useUi(), form = useRef<HTMLFormElement>(null), t = "id" in what ? store.find(what.id) : undefined;
