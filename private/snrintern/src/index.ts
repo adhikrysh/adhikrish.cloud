@@ -74,7 +74,7 @@ export default {
     const read = await reading;
     if (!read) return html("not found", 404);
     const site: Site = { design, tabs: read.tabs, writers: read.writers };
-    if (slug === "brain") return name || (id && !/^(?:new|graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id || url.searchParams.get("topic") || undefined));
+    if (slug === "brain") return name || (id && !/^(?:graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id || url.searchParams.get("topic") || undefined));
     if (slug === "agents") {
       if (id) return html("not found", 404);
       const rules = await instructions(env);

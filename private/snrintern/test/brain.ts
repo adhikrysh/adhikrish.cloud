@@ -20,11 +20,13 @@ for (const engine of [chromium, webkit]) {
     const errors:string[]=[];
     page.on("pageerror",e=>errors.push(e.message));
     const title = "observations " + engine.name();
-    await page.goto(origin + "/brain/new");
-    await page.getByLabel("title").fill(title);
-    await page.getByLabel("topic").fill("space");
-    await page.getByLabel("Markdown").fill("[[navigation]] and [paper](https://example.org/paper.pdf)\n\n<script>window.bad=true</script>");
-    await page.getByText("save",{exact:true}).click();
+    assert.equal((await page.goto(origin + "/brain/new"))?.status(),404);
+    const created = await page.request.post(origin + "/api/_brain", {
+      headers:{"cf-access-jwt-assertion":jwt},
+      data:{title,topic:"space",body:"[[navigation]] and [paper](https://example.org/paper.pdf)\n\n<script>window.bad=true</script>"}
+    });
+    assert.equal(created.status(),201);
+    await page.goto(origin + "/brain/" + (await created.json()).id);
     await page.getByRole("heading",{name:title}).waitFor();
     assert.equal(await page.locator(".prose script").count(),0);
     await page.getByText("paper",{exact:true}).click();
@@ -32,6 +34,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.locator("aside.expanded").count(),1);
     await page.getByText("close",{exact:true}).click();
     await page.getByText("edit",{exact:true}).click();
+    assert.deepEqual(await page.locator("select[aria-label=topic] option").allTextContents(),["ai","software","space","thoughts","work"]);
     await page.getByLabel("Markdown").fill("[[navigation]] and **measurements**");
     await page.getByText("save",{exact:true}).click();
     await page.locator(".prose strong").waitFor();
@@ -42,7 +45,8 @@ for (const engine of [chromium, webkit]) {
     const graph = page.locator("canvas.network");
     await graph.waitFor();
     assert.equal(await page.locator("nav .tabs a.on").innerText(),"brain");
-    for (const name of ["all notes","new note","archived notes"]) {
+    assert.equal(await page.getByRole("link",{name:"new note"}).count(),0);
+    for (const name of ["all notes","archived notes"]) {
       const link = page.getByRole("link",{name,exact:true});
       await link.locator("svg").waitFor();
       assert.equal(await link.getAttribute("title"),name);
@@ -62,14 +66,14 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await cards.count(),0);
     await page.getByRole("link",{name:"graph",exact:true}).click();
     await cards.first().waitFor();
-    assert.deepEqual(await cards.allTextContents(),["decisions","engineering","learning","space"]);
+    assert.deepEqual(await cards.allTextContents(),["ai","software","space","thoughts"]);
     await page.screenshot({path:out+"/topics-"+engine.name()+".png",fullPage:true});
-    await cards.filter({hasText:"engineering"}).click();
+    await cards.filter({hasText:"software"}).click();
     await page.locator(".entry a",{hasText:"Feedback loops"}).waitFor();
     assert.equal(await page.locator(".entry").count(),2);
     assert(await graph.isVisible());
     assert.deepEqual(await page.locator(".topic-index .entry a").allTextContents(),["Feedback loops","measurements"]);
-    assert.deepEqual(await page.locator(".topic-index .actions a").allTextContents(),["decisions","space"]);
+    assert.deepEqual(await page.locator(".topic-index .actions a").allTextContents(),["ai","space"]);
     await page.screenshot({path:out+"/topic-"+engine.name()+".png",fullPage:true});
     // Inspect only what the browser paints. No hooks into the force simulation.
     await page.addInitScript(() => {

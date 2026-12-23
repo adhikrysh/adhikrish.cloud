@@ -11,7 +11,7 @@ Brain is one collection of Markdown notes. A note has one topic and can link to 
 
 ## Write and connect
 
-Search before writing. Read the existing note and update it when the idea is already covered. Reuse the best fitting topic from the directory. Give a reader the question, why it matters, an example and what remains uncertain. Keep original reasoning and corrections. Never store credentials.
+Search before writing. Read the existing note and update it when the idea is already covered. Choose one of the five topics. Use software for engineering, ai for agents and machine learning, space for Cyclops and satellite systems, work for projects, meetings and startups, and thoughts for essays, questions, practice and reflections. Ask Adhi before adding a topic. Give a reader the question, why it matters, an example and what remains uncertain. Keep original reasoning and corrections. Never store credentials.
 
 Link an existing note by its exact current title where the reader needs a definition, example, source, prerequisite or counterargument. Explain the relationship in the sentence. A backlink appears automatically. Leave a standalone note unlinked if there is no useful connection. Never bulk-link a topic or invent a source to make the graph denser.
 

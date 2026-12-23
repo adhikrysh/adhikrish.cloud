@@ -1,4 +1,4 @@
-import { directory, neighborhood } from "./brain/map.ts";
+import { brainTopics, directory, neighborhood } from "./brain/map.ts";
 
 // Wikilinks retain their spelling in Markdown. The name table resolves old names and forward references.
 const json = (value: unknown, status = 200) => Response.json(value, { status });
@@ -99,6 +99,7 @@ export async function brain(request: Request, db: D1Database, path?: string) {
   if (!input || typeof input.title !== "string" || !input.title.trim() || input.title.length > 500 ||
     typeof input.body !== "string" || typeof input.topic !== "string" || !input.topic.trim() || input.topic.length > 200 ||
     (input.archived !== undefined && ![0,1].includes(Number(input.archived)))) return fail("provide title, topic and Markdown body");
+  if (!brainTopics.includes(input.topic.trim())) return fail("choose a topic from " + brainTopics.join(", "));
   if (new TextEncoder().encode(input.body).length > 500000) return fail("note too large",413);
   if (path && !Number.isInteger(input.revision)) return fail("provide the revision you read");
   const source = input.source ?? null;

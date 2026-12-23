@@ -34,7 +34,7 @@ function expand(data:GraphData, archive:boolean):Network {
     kind:"tag",topic:"",title:"#"+name,href:"/brain?q="+encodeURIComponent(name)+(archive?"&archive=1":"")
   });
   for (const {a,name} of data.missing ?? []) connect(a,"missing:"+name.toLowerCase(),{
-    missing:true,topic:"",title:name,href:"/brain/new?title="+encodeURIComponent(name)
+    missing:true,topic:"",title:name,href:"/brain?q="+encodeURIComponent(name)+(archive?"&archive=1":"")
   });
   for (const {a,title,href} of data.attachments ?? []) connect(a,href,{kind:"attachment",topic:"",title,href});
   return {nodes,edges};

@@ -1354,13 +1354,15 @@ test("brain links survive a rename, stale saves fail and archives leave search",
   const token = await dots(), api = "/api/_brain";
   const read = async (path: string) => (await call("read brain",api+path,{token})).body;
   const source = { title:"navigation",topic:"space",body:"[[orbit|path]] and `[[example]]` with [paper](https://example.org/paper.pdf) #science `#ignore`" };
+  expect((await send(token,api,{...source,topic:"satellites"})).status).toBe(400);
   const first = await send(token,api,source);
+  expect((await send(token,api+"/"+first.body.id,{...source,topic:"satellites",revision:1},"PUT")).status).toBe(400);
   expect(first.status).toBe(201);
   const details = await read("/graph?details");
   expect(details.tags).toEqual([{a:first.body.id,name:"science"}]);
   expect(details.missing).toEqual([{a:first.body.id,name:"orbit"}]);
   expect(details.attachments).toEqual([{a:first.body.id,href:"https://example.org/paper.pdf",title:"paper"}]);
-  const note = {title:"orbit",topic:"physics",body:"motion"};
+  const note = {title:"orbit",topic:"work",body:"motion"};
   const second = await send(token,api,note);
   const path = "/"+second.body.id;
   expect((await read("?q=orbit")).notes[0].title).toBe("orbit");
@@ -1373,15 +1375,15 @@ test("brain links survive a rename, stale saves fail and archives leave search",
   expect((await read("/"+first.body.id)).links[0].title).toBe("trajectory");
   expect((await read("/graph")).edges).toContainEqual({a:first.body.id,b:second.body.id});
   expect((await send(token,api+path,{...change,revision:2,archived:1},"PUT")).status).toBe(200);
-  expect((await read("?q=orbit&topic=physics")).notes).toHaveLength(0);
+  expect((await read("?q=orbit&topic=work")).notes).toHaveLength(0);
   expect((await read("?q=motion")).notes).toHaveLength(0);
   expect((await read("?archive=1&q=motion")).notes).toHaveLength(1);
   for (const [topic,title,body] of [
-    ["learning","Retrieval practice","Recall the route from memory before checking [[navigation]]."],
-    ["learning","Spacing","Repeat [[Retrieval practice]] after a delay."],
-    ["engineering","Feedback loops","Use [[measurements]] to revise a model."],
-    ["engineering","measurements","Check the scale before using it for [[navigation]]."],
-    ["decisions","Forecast calibration","Compare predictions with [[measurements]]."],
+    ["thoughts","Retrieval practice","Recall the route from memory before checking [[navigation]]."],
+    ["thoughts","Spacing","Repeat [[Retrieval practice]] after a delay."],
+    ["software","Feedback loops","Use [[measurements]] to revise a model."],
+    ["software","measurements","Check the scale before using it for [[navigation]]."],
+    ["ai","Forecast calibration","Compare predictions with [[measurements]]."],
   ]) expect((await send(token,api,{title,topic,body})).status).toBe(201);
 });
 test("brain reader, editor, PDF panel and graph on desktop and mobile", async () => { await inBrowser("brain.ts",artifacts); }, 45000);
@@ -1398,33 +1400,33 @@ test("brain agent discovers brain-yeet, saves a learning note and checks links, 
     expect(result.status).toBe(201);
     return result.body.id;
   };
-  const target=await create("time constants","signals","measure the response to a step");
-  const bridge=await create("thermal lag","heat","compare [[time constants]]");
+  const target=await create("time constants","thoughts","measure the response to a step");
+  const bridge=await create("thermal lag","work","compare [[time constants]]");
   expect((await read("?q=thermometer")).notes).toEqual([]);
-  expect((await read("?q=thermal&topic=heat")).notes[0].id).toBe(bridge);
+  expect((await read("?q=thermal&topic=work")).notes[0].id).toBe(bridge);
   expect((await read("/"+bridge)).links[0].id).toBe(target);
   const body="A thermometer takes time to settle because of [[thermal lag]].";
-  const id=await create("thermometer","heat",body);
+  const id=await create("thermometer","work",body);
   const note=await read("/"+id);
   expect(note.body).toBe(body);
   expect(note.links[0].id).toBe(bridge);
   expect((await read("/"+bridge)).backlinks[0].id).toBe(id);
-  expect((await read("/topics")).topics).toContainEqual({topic:"heat",related:["signals"]});
-  expect((await read("/graph?topic=heat")).edges).toEqual([{a:id,b:bridge}]);
+  expect((await read("/topics")).topics).toContainEqual({topic:"work",related:["thoughts"]});
+  expect((await read("/graph?topic=work")).edges).toEqual([{a:id,b:bridge}]);
   expect((await read("/graph?local="+id)).nodes).toHaveLength(2);
   expect((await read("/graph?local="+target+"&depth=2")).nodes).toHaveLength(3);
-  expect((await read("/graph?local="+id+"&depth=2&topic=heat")).nodes).toHaveLength(2);
-  expect((await call("outside topic",api+"/graph?topic=heat&local="+target,{token})).status).toBe(404);
+  expect((await read("/graph?local="+id+"&depth=2&topic=work")).nodes).toHaveLength(2);
+  expect((await call("outside topic",api+"/graph?topic=work&local="+target,{token})).status).toBe(404);
   expect((await call("invalid depth",api+"/graph?local="+id+"&depth=6",{token})).status).toBe(400);
   const update={title:note.title,topic:note.topic,body:body+" Wait before reading.",revision:note.revision};
   expect((await send(token,api+"/"+id,update,"PUT")).status).toBe(200);
   expect((await send(token,api+"/"+id,{...update,body},"PUT")).status).toBe(409);
   expect((await read("/"+id)).body).toBe(update.body);
   expect((await read("?q=thermometer")).notes).toHaveLength(1);
-  for(let i=0;i<41;i++) await create("sample "+i,"samples","independent observation");
-  expect((await read("/topics")).topics).toContainEqual({topic:"samples",related:[]});
-  expect((await read("/graph?topic=samples")).nodes).toHaveLength(41);
-  const page=await read("?topic=samples&q=observation");
+  for(let i=0;i<41;i++) await create("sample "+i,"ai","independent observation");
+  expect((await read("/topics")).topics).toContainEqual({topic:"ai",related:["software"]});
+  expect((await read("/graph?topic=ai")).nodes).toHaveLength(42);
+  const page=await read("?topic=ai&q=observation");
   expect(page.notes).toHaveLength(40);
-  expect((await read("?topic=samples&q=observation&offset="+page.next_offset)).notes).toHaveLength(1);
+  expect((await read("?topic=ai&q=observation&offset="+page.next_offset)).notes).toHaveLength(1);
 },15000);

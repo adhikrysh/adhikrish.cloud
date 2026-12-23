@@ -1,3 +1,4 @@
+import { brainTopics } from "./map.ts";
 import { createRoot } from "react-dom/client";
 import { useEffect, useMemo, useState } from "react";
 import { SearchBar } from "../shared/search.tsx";
@@ -14,8 +15,6 @@ const scope = new URLSearchParams();
 if (archive) scope.set("archive","1");
 if (topic) scope.set("topic",topic);
 const topicUrl = (name:string)=>"/brain?"+new URLSearchParams({...Object.fromEntries(scope),topic:name});
-const fresh = route==="new";
-const empty: Note = {id:0,title:params.get("title")||"",topic:topic||"",body:"",links:[],backlinks:[],revision:0,archived:0};
 type Results = {notes: (Note & {excerpt:string})[];next_offset:number|null};
 
 async function api(path:string,options?:RequestInit) {
@@ -27,7 +26,7 @@ async function api(path:string,options?:RequestInit) {
 }
 
 function Reader({note}:{note:Note}) {
-  const [edit,setEdit]=useState(fresh), [draft,change]=useState(note), [saving,save]=useState(false);
+  const [edit,setEdit]=useState(false), [draft,change]=useState(note), [saving,save]=useState(false);
   const [error,report]=useState(""), [pdf,open]=useState(""), [full,expand]=useState(false);
   useEffect(()=>{
     const guard=(e:BeforeUnloadEvent)=>{if(edit && draft!==note && !saving)e.preventDefault()};
@@ -40,16 +39,18 @@ function Reader({note}:{note:Note}) {
     e.preventDefault(); save(true);
     try {
       const {title,topic,body,revision,archived}=draft;
-      const result=await api(fresh?"":"/"+note.id,{method:fresh?"POST":"PUT",headers:{"content-type":"application/json"},
+      const result=await api("/"+note.id,{method:"PUT",headers:{"content-type":"application/json"},
         body:JSON.stringify({title,topic,body,revision,archived})});
       location.replace("/brain/"+result.id);
     } catch(e){ report((e as Error).message);save(false); }
   }}>
     <input required aria-label="title" placeholder="title" value={draft.title} onChange={e=>change({...draft,title:e.target.value})}/>
-    <input required aria-label="topic" placeholder="topic" value={draft.topic} onChange={e=>change({...draft,topic:e.target.value})}/>
+    <select aria-label="topic" value={draft.topic} onChange={e=>change({...draft,topic:e.target.value})}>
+      {brainTopics.map(name=><option key={name}>{name}</option>)}
+    </select>
     <textarea aria-label="Markdown" placeholder="write in Markdown. link with [[note title]]." value={draft.body} onChange={e=>change({...draft,body:e.target.value})}/>
     <div className="actions"><button disabled={saving}>save</button>
-      {fresh?<a href="/brain">cancel</a>:<button type="button" onClick={()=>{change(note);setEdit(false)}}>cancel</button>}
+      <button type="button" onClick={()=>{change(note);setEdit(false)}}>cancel</button>
       <label><input type="checkbox" checked={!!draft.archived} onChange={e=>change({...draft,archived:+e.target.checked})}/> archived</label>
     </div>{error && <p role="alert">{error}</p>}
   </form>;
@@ -82,7 +83,6 @@ function excerpt(text:string) {
 const icons = {
   graph: <><circle cx="6" cy="6" r="3"/><circle cx="18" cy="10" r="3"/><circle cx="8" cy="19" r="3"/><path d="m9 7 6 2m-5 8 6-5M6.5 9l1 7"/></>,
   "all notes": <><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
-  "new note": <path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M16 5l3 3M9 12l9-9a2.12 2.12 0 0 1 3 3l-9 9-4 1z"/>,
   "archived notes": <><rect x="2.5" y="4" width="19" height="4.5" rx="1.2"/><path d="M4.5 9v9a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V9M10 13h4"/></>,
 };
 
@@ -119,7 +119,7 @@ function Explore({data,q,clear,hits}:{data:GraphData;q:string;clear:()=>void;hit
 
 function Brain() {
   const [q,type]=useState(params.get("q")||"");
-  const [result,set]=useState<Note|GraphData|Results|undefined>(fresh?empty:undefined);
+  const [result,set]=useState<Note|GraphData|Results|undefined>();
   const [error,report]=useState("");
   const [hits,setHits]=useState<Results>();
   useEffect(()=>{
@@ -134,7 +134,6 @@ function Brain() {
     return ()=>{clearTimeout(timer);controller.abort()};
   },[q]);
   useEffect(()=>{
-    if(fresh)return;
     const controller=new AbortController();
     report("");
     const timer=setTimeout(()=>{
@@ -161,7 +160,6 @@ function Brain() {
       <div className="note-tools" role="group" aria-label="notes">
         {(!graph || topic) && <NoteLink name="graph" href="/brain"/>}
         <NoteLink name="all notes" href="/brain?list=1" active={params.has("list")}/>
-        <NoteLink name="new note" href={"/brain/new"+(topic?"?topic="+encodeURIComponent(topic):"")} active={fresh}/>
         <NoteLink name="archived notes" href="/brain?archive=1" active={archive}/>
       </div>
     </div>

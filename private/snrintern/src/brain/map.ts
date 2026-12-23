@@ -1,3 +1,5 @@
+export const brainTopics = ["ai","software","space","thoughts","work"];
+
 // Both the directory and the visual graph use only resolved note-to-note links.
 type Note = { id:number; topic:string };
 type Edge = { a:number; b:number };

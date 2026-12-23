@@ -8,7 +8,7 @@
 @media (max-width:1060px) {
   #brain .top { display:flex; flex-direction:column; gap:4px; margin-bottom:12px; }
 }
-#brain .topics { grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(var(--graph-min) * .6)),1fr)); }
+#brain .topics { grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--graph-min) * .6)),1fr)); }
 #brain .topics .card { min-height:var(--graph-hit); justify-content:center; }
 #brain .topics h3 { margin:0; }
 #brain .actions { display:flex; align-items:center; gap:18px; flex-wrap:wrap; font-size:var(--fs-small); color:var(--muted); }
@@ -30,8 +30,8 @@
 #brain :is(th,td) { text-align:left; padding:6px 12px 6px 0; }
 #brain img { max-width:100%; height:auto; }
 #brain .editor { display:grid; gap:16px; }
-#brain :is(.editor input:not([type=checkbox]),textarea,pre) { width:100%; padding:12px; border:none; background:var(--surface); color:var(--text); border-radius:8px; }
-#brain .editor input { font:inherit; }
+#brain :is(.editor input:not([type=checkbox]),.editor select,textarea,pre) { width:100%; padding:12px; border:none; background:var(--surface); color:var(--text); border-radius:8px; }
+#brain .editor :is(input,select) { font:inherit; }
 #brain textarea { min-height:55svh; resize:vertical; font:var(--fs-body)/1.6 monospace; }
 #brain .split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; }
 #brain aside { position:sticky; top:0; background:var(--bg); display:flex; flex-direction:column; height:100dvh; padding:16px; gap:16px; z-index:5; }
