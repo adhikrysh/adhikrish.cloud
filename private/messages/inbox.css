@@ -92,11 +92,21 @@ textarea { font-size:var(--fs-body); resize:none; padding:6px 0; max-height:140p
   body.open aside, #empty { display:none }
   #back { display:flex; margin-left:-8px }
   #thread header, #actions { gap:0 }
-  #thread header { padding:0 10px }
+  #thread { --chat-bar:calc(var(--chat-hit) + 8px); --chat-pad:10px }
+  #thread header { padding:0 var(--chat-pad); flex:none }
+  #thread :is(#back,#actions button), #compose button { min-width:var(--chat-hit); min-height:var(--chat-hit) }
+  #thread #identity .avatar { width:calc(var(--chat-hit) - 10px); height:calc(var(--chat-hit) - 10px) }
+  #thread #history { padding-bottom:6px }
+  #history article:last-child { margin-bottom:0 }
+  #thread #compose { padding:0 2px; gap:0; border-radius:calc(var(--chat-hit) / 2) }
+  #thread #compose textarea { padding-inline:2px; max-height:min(6em,25dvh); font-size:max(16px,var(--fs-body)) }
+  #thread #send { box-shadow:inset 0 0 0 4px var(--surface) }
+  #compose:focus-within #send { box-shadow:inset 0 0 0 4px var(--raised) }
   #identity { font-size:var(--fs-body) }
   #actions button { padding:8px }
   .bubble { max-width:85% }
-  footer { padding-bottom:calc(12px + env(safe-area-inset-bottom)) }
+  footer { padding-block:4px max(6px,env(safe-area-inset-bottom)) }
+  main.keyboard footer { padding-bottom:4px }
 }
 .mine time { color:var(--faint) }
 .mine blockquote { background:var(--chat-inset) }

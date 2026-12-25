@@ -415,7 +415,8 @@ latest.id="latest";
 latest.hidden=true;
 get("footer").prepend(latest);
 function updateLatest() {
-  latest.hidden=!active || (!target && !newer && remaining()<log.clientHeight/2);
+  const hide=!active || (!target && !newer && remaining()<log.clientHeight/2);
+  if(latest.hidden!==hide) latest.hidden=hide;
 }
 function jumpLatest() {
   if(target || newer) openChat(active,undefined,true,true);
@@ -456,6 +457,8 @@ document.addEventListener("replysent",async event=>{
 // against an actual bubble, including when dates or quoted messages change height.
 let paging=false, lastTop=0, queuedScroll=false, queuedForward=false, queuedRefresh=false;
 const loadedCursors=new Set<string>();
+// Start fetching a screen ahead on phones so a flick can keep moving.
+function historyLead() { return phone.matches ? log.clientHeight : log.clientHeight/3; }
 function fillHistory() {
   updateLatest();
   if(paging || !log.clientHeight) return;
@@ -465,11 +468,11 @@ function fillHistory() {
 new ResizeObserver(fillHistory).observe(log);
 log.addEventListener("scroll",()=>{
   const top=log.scrollTop;
-  if (older && top<lastTop && top<=log.clientHeight/3) {
+  if (older && top<lastTop && top<=historyLead()) {
     if (paging) queuedScroll=true;
     else void historyPage("older");
   }
-  if(newer && top>lastTop && remaining()<=log.clientHeight/3) {
+  if(newer && top>lastTop && remaining()<=historyLead()) {
     if(paging) queuedForward=true;
     else void historyPage("forward");
   }
@@ -582,8 +585,8 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   } finally {
     if (version===threadVersion) {
       paging=false;
-      const resume=queuedScroll && older && log.scrollTop<=log.clientHeight/3;
-      const forward=queuedForward && newer && remaining()<=log.clientHeight/3;
+      const resume=queuedScroll && older && log.scrollTop<=historyLead();
+      const forward=queuedForward && newer && remaining()<=historyLead();
       queuedScroll=queuedForward=false;
       if(forward) void historyPage("forward");
       else if (resume) void historyPage("older");
@@ -827,23 +830,36 @@ let lastSync=0;
 setInterval(()=>{
   if(events.readyState!==EventSource.OPEN || Date.now()-lastSync>=60000) sync();
 },8000);
-// The iOS keyboard changes the visual viewport without resizing the layout viewport.
+// iOS sends resize and scroll together during keyboard animations. Read the
+// final visible area once per frame, without interfering with native scrolling.
+const viewport=window.visualViewport, main=get("main");
+let viewportFrame=0;
 function fitKeyboard() {
-  if(expired) return;
-  const viewport=window.visualViewport;
-  const main=get("main");
-  if(!viewport || !phone.matches || viewport.scale!==1) {
+  viewportFrame=0;
+  if(expired || !viewport) return;
+  if(!phone.matches || viewport.scale!==1) {
     main.style.removeProperty("height");
     main.style.removeProperty("transform");
+    main.classList.remove("keyboard");
     return;
   }
-  const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<24;
-  main.style.height=viewport.height+"px";
-  main.style.transform="translateY("+viewport.offsetTop+"px)";
-  if(bottom) log.scrollTop=log.scrollHeight;
+  const height=viewport.height+"px";
+  const offset=viewport.offsetTop ? "translateY("+viewport.offsetTop+"px)" : "";
+  const keyboard=window.innerHeight-viewport.height>100;
+  if(main.style.transform!==offset) main.style.transform=offset;
+  if(main.style.height===height && main.classList.contains("keyboard")===keyboard) return;
+  const follow=active && remaining()<24;
+  main.style.height=height;
+  main.classList.toggle("keyboard",keyboard);
+  if(follow) log.scrollTop=log.scrollHeight;
 }
-window.visualViewport?.addEventListener("resize",fitKeyboard);
-window.visualViewport?.addEventListener("scroll",fitKeyboard);
+function scheduleViewport() {
+  if(!viewportFrame) viewportFrame=requestAnimationFrame(fitKeyboard);
+}
+viewport?.addEventListener("resize",scheduleViewport);
+viewport?.addEventListener("scroll",scheduleViewport);
+phone.addEventListener("change",scheduleViewport);
+scheduleViewport();
 const events=new EventSource("/events");
 events.addEventListener("open",()=>connection.live(true));
 events.addEventListener("error",()=>{connection.live(false);typingChat="";showTyping();});
