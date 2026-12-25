@@ -124,7 +124,7 @@ test("linked phone names, group senders and owner-only avatar changes", {timeout
   assert.equal(chats.items[0].id,group);
   assert.equal(chats.items.find((c:any)=>c.id==="!unknown:messages.invalid").title,"Unknown user");
   assert.equal(direct.isPinned,false);
-  assert.deepEqual((await post("/chats",{view:"priority"})).items.map((c:any)=>c.title),["+444","Ali Home","Unknown user"]);
+  assert.deepEqual((await post("/chats",{view:"priority"})).items.map((c:any)=>c.title),["Family","Tagged","+444","Ali Home","Unknown user"]);
   db.exec("INSERT INTO whatsmeow_contacts VALUES ('111:1@s.whatsapp.net','123@lid','Saved by ID','Saved')");
   assert.equal((await post("/chats",{query:"Saved by ID"})).items[0].id,"!unknown:messages.invalid");
   assert.equal(direct.title,"Ali Home");

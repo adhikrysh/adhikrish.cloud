@@ -8,7 +8,7 @@ type Message = {
   text?:string; linkedMessageID?:string; attachments?:{fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];
 };
 type Chat = {
-  isPinned?:boolean;
+  isPinned?:boolean; directed?:boolean;
   avatar?:string; lastReadID?:string; canRedactOthers?:boolean; direct?:boolean; isReadOnly?:boolean; id:string; title:string; network:string; accountID:string; preview?:Message;
   lastActivity?:string; unreadCount?:number; isMarkedUnread?:boolean; isArchived?:boolean; participants?:{items:{fullName?:string;username?:string;id:string}[]};
 };
@@ -23,7 +23,9 @@ const today = () => date(new Date().toISOString());
 const unread = (c:Chat) => !!(c.unreadCount || c.isMarkedUnread);
 // Priority only affects this view. Keep uncertain senders, including unknown numbers.
 export function priority(chat:Chat) {
-  if (!chat.direct || !["whatsapp","telegram","slack","x","twitter"].includes(chat.network.toLowerCase())) return false;
+  if (chat.isArchived) return false;
+  if (!chat.direct) return !!(chat.isPinned || chat.directed);
+  if (!["whatsapp","telegram","slack","x","twitter"].includes(chat.network.toLowerCase())) return false;
   const last=chat.preview;
   if (!last || last.isSender) return true;
   const text=last.text?.trim() ?? "";

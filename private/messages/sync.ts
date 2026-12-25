@@ -24,7 +24,7 @@ type Event = {
 type Room = {
   ephemeral?: {events: Event[]};
   state?: {events: Event[]}; timeline?: {events: Event[]}; account_data?: {events: Event[]};
-  unread_notifications?: {notification_count?: number};
+  unread_notifications?: {notification_count?: number; directed?: boolean};
 };
 type Batch = {
   next_batch: string;
@@ -96,7 +96,7 @@ export function sync(
       for (const client of clients) if (!client.writableEnded) client.write(frame);
     }
     const chat: Chat = previous ?? {id, title:"WhatsApp", network:"WhatsApp", accountID:"whatsapp"};
-    const unread = chat.unreadCount;
+    const unread = chat.unreadCount, directed = chat.directed;
     const info = events.findLast(e => bridgeTypes.includes(e.type))?.content;
     if (info) chat.direct = info["com.beeper.room_type.v2"] === "dm";
     const name = events.findLast(e => e.type === "m.room.name")?.content.name ||
@@ -155,8 +155,9 @@ export function sync(
     // can still fail, so wait for the private marker for web replies.
     const phoneReply = chat.preview?.isSender && previewSender.get(chat)!==owner;
     chat.unreadCount = phoneReply ? 0 : room.unread_notifications?.notification_count ?? chat.unreadCount;
+    if (room.unread_notifications) chat.directed = room.unread_notifications.directed === true;
     rooms.set(id, chat);
-    return !!events.length || !!room.account_data?.events.length || unread !== chat.unreadCount;
+    return !!events.length || !!room.account_data?.events.length || unread !== chat.unreadCount || directed !== chat.directed;
   }
 
   // A first WhatsApp sync can invite the owner to hundreds of portals.
