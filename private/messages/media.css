@@ -64,3 +64,15 @@ dialog.lightbox[open] {
 
 .attachment.visual.sticker { width:calc(3 * var(--chat-hit)); background:transparent }
 .bubble:has(> .sticker) { background:transparent; padding:0 }
+
+/* The inline frame is reserved before decoding. Keep the original in the viewer. */
+@media (max-width:720px) {
+  .bubble:has(> .visual:not(.sticker)) { padding:2px; overflow:hidden }
+  .attachment.visual:not(.sticker) {
+    width:min(var(--chat-media),74vw); max-height:88vw;
+    border-radius:calc(var(--chat-corner) - 2px)
+  }
+  .visual:not(.sticker) .photo img, .visual video:not([controls]) { object-fit:cover }
+  .bubble:has(> .visual) > p:not(.captioned) { bottom:8px; right:8px }
+  .lightbox header { min-height:var(--chat-hit) }
+}

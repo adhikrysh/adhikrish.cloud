@@ -89,6 +89,10 @@ The ThinkPad runs the gateway separately. Roll out any required gateway changes 
 
 ## operations
 
+- [mobile checks](test/mobile.ts) simulate keyboard movement in WebKit.
+  verify on iPhone that opening the keyboard keeps your place, older
+  messages load without a jump and tapping a cropped photo shows it in full.
+
 initialize (`../infra/scripts/messages-init.sh`) only on a fresh install.
 preserve both databases and registrations. pair privately (`../infra/scripts/messages-link.sh`).
 WhatsApp encryption ends on the node. local files are readable and Cloudflare
