@@ -248,6 +248,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.goto(origin,{timeout:30000});
   await page.locator(".row").first().waitFor();
   status.resolve();
+  assert.equal(await page.locator('[data-view="priority"]').getAttribute("aria-pressed"),"true");
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Leo Chen"]);
+  await action("All");
+  await page.locator(".row").filter({hasText:"Sunday ride"}).waitFor();
   assert.deepEqual(await page.locator(".row strong").allTextContents(),[titles[0],titles[3],titles[1],titles[2],...titles.slice(4)]);
   assert.equal(await page.locator('.row [aria-label="Pinned"]').count(),2);
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".row .avatar img")?.naturalWidth);
