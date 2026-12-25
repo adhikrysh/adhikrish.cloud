@@ -53,6 +53,11 @@ stays text. the inbox reuses unchanged rows in the current tab.
 when `/chats` returns `serverReadMarkers: true`, the gateway handles
 confirmed replies and the browser skips the duplicate read update.
 
+priority keeps pinned groups and groups with unread personal mentions or
+replies to the owner. archive wins. the adapter supplies `directed` from
+unread history so later messages cannot bury a mention. room-wide tags
+and plain text do not count. see [the filter](ui.ts).
+
 background inbox updates can reuse [contact names and pins](sync.ts) for
 30 seconds. opening, resuming, searching and manual refresh check immediately.
 [session timings](connection.ts) split inbox time into gateway processing,

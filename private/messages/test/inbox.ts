@@ -68,10 +68,15 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
         ...([0,1,2,5,6,8].includes(i)?[{type:"m.room.avatar",state_key:"",sender:bot,content:{url:"mxc://messages.invalid/contact"+i}}]:[])
       ]},
       account_data:{events:[{type:"m.tag",content:{tags:i===0||i===3?{"m.favourite":{}}:{}}}]},
-      unread_notifications:{notification_count:i===1?3:0},
+      unread_notifications:{notification_count:i===1?3:0,directed:i===1},
       timeline:{events:[timeline]}
     }];
   }));
+  joined["!hidden:messages.invalid"]={
+    ...joined["!chat3:messages.invalid"] as object,
+    account_data:{events:[{type:"m.tag",content:{tags:{"m.favourite":{},"com.adhikrish.archive":{}}}}]},
+    unread_notifications:{notification_count:1,directed:true}
+  };
   joined[unrelated] = {state:{events:[{type:"m.room.name",content:{name:"Unrelated"}}]}};
   const fakeBridge={type:"m.bridge",state_key:"whatsapp",sender:self,content:{protocol:{id:"whatsapp"},bridgebot:bot,channel:{id:"123",displayname:"Fake"}}};
   joined["!spoof:messages.invalid"]={state:{events:[fakeBridge]}};
@@ -131,7 +136,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
       const start=Math.max(0,before-29);
       return json({chunk:history.slice(start,before).reverse(),end:start?String(start):"gap"});
     }
-    if (path==="/rooms/!chat1:messages.invalid/messages") return json({chunk:[]});
+    if (path==="/rooms/!chat1:messages.invalid/messages" || path==="/rooms/!hidden:messages.invalid/messages") return json({chunk:[]});
     if (path==="/search") {
       assert.equal(req.method,"POST");
       const search=JSON.parse(body).search_categories.room_events;
@@ -252,7 +257,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.locator(".row").first().waitFor();
   status.resolve();
   assert.equal(await page.locator('[data-view="priority"]').getAttribute("aria-pressed"),"true");
-  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Leo Chen"]);
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Studio","Sunday ride","Leo Chen"]);
+  await action("Archive");
+  await page.locator(".row").filter({hasText:"Studio"}).waitFor();
+  assert.equal(await page.locator(".row").count(),1);
   await action("All");
   await page.locator(".row").filter({hasText:"Sunday ride"}).waitFor();
   assert.deepEqual(await page.locator(".row strong").allTextContents(),[titles[0],titles[3],titles[1],titles[2],...titles.slice(4)]);
@@ -266,9 +274,9 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await action("Accounts");
   assert.equal(reads.length,0,"previewing the first chat should not mark it read");
   await action("Priority");
-  await page.locator(".row").filter({hasText:"Sunday ride"}).waitFor({state:"detached"});
+  await page.locator(".row").filter({hasText:"Old friends"}).waitFor({state:"detached"});
   await page.locator(".row").filter({hasText:"Leo Chen"}).waitFor();
-  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Leo Chen"]);
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Studio","Sunday ride","Leo Chen"]);
   if(mobile) {
     await page.screenshot({path:"test/artifacts/priority.png",scale:"css"});
     await page.setViewportSize({width:320,height:568});
