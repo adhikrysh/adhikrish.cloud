@@ -1,4 +1,5 @@
 type Message = {
+  callType?:"voice"|"video"|"unknown";
   id:string; chatID:string; timestamp:string; senderName?:string; isSender?:boolean;
   editedTimestamp?:string; canEdit?:boolean; canDelete?:boolean;
   reactions?:{key:string; count:number; mine?:string}[];
@@ -14,8 +15,10 @@ type Chat = {
 type Account = {accountID:string; bridge:{type:string}; status:string; user?:{id?:string;fullName?:string; username?:string}};
 type Page<T> = {items:T[]; hasMore:boolean; oldestCursor?:string; newestCursor?:string; contactsAvailable?:boolean; activeChat?:Chat; chats?:Record<string,Chat>};
 const get = <T extends HTMLElement = HTMLElement>(selector:string) => document.querySelector<T>(selector)!;
-const clock = (s:string) => new Date(s).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
-const date = (s:string) => new Date(s).toLocaleDateString([], {month:"short", day:"numeric", year:"numeric"});
+const timeFormat = new Intl.DateTimeFormat([], {hour:"numeric", minute:"2-digit"});
+const dayFormat = new Intl.DateTimeFormat([], {month:"short", day:"numeric", year:"numeric"});
+const clock = (s:string) => timeFormat.format(new Date(s));
+const date = (s:string) => dayFormat.format(new Date(s));
 const today = () => date(new Date().toISOString());
 const unread = (c:Chat) => !!(c.unreadCount || c.isMarkedUnread);
 // Priority only affects this view. Keep uncertain senders, including unknown numbers.
@@ -27,6 +30,7 @@ export function priority(chat:Chat) {
   return !/^(?:your .{0,40}(?:verification|login|security) code (?:is|:)|(?:this is a )?security alert from |we (?:locked|suspended) your .{1,40} account|you(?:'ve| have) won .{0,40}(?:prize|gift card))|\b(?:reply stop to (?:unsubscribe|opt out)|do not share (?:this|your) code)\b/i.test(text);
 }
 function preview(m:Message) {
+  if(m.callType) return (m.isSender?"Outgoing ":"Incoming ")+(m.callType==="unknown"?"call":m.callType+" call");
   if(m.text) return m.text;
   const file=m.attachments?.[0];
   if(file?.type==="sticker") return "Sticker";

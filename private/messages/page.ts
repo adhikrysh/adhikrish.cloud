@@ -11,6 +11,8 @@ export const script = browserModule("client");
 export const ui = browserModule("ui");
 export const actions = browserModule("actions");
 const icons = {
+  voiceCall:"M6 3h3l2 5-2.5 2.5a15 15 0 0 0 5 5L16 13l5 2v3a3 3 0 0 1-3 3A18 18 0 0 1 3 6a3 3 0 0 1 3-3Z",
+  videoCall:"M5 5h9q2 0 2 2v10q0 2-2 2H5q-3 0-3-3V8q0-3 3-3ZM16 10l6-4v12l-6-4",
   pin:"M15 3l6 6-3 1-4 5-1 5-9-9 5-1 5-4 1-3ZM8 16l-6 6",
   down:"M12 4v16M5 13l7 7 7-7",
   mic:"M9 5a3 3 0 1 1 6 0v7a3 3 0 1 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6",
@@ -89,17 +91,19 @@ export const html = page({
     <p id="connection-note" role="status"></p>
     <dl class="latency">
       <dt>Inbox latency</dt>
-      <dd><strong id="latency-value"></strong><span id="sync-age"></span></dd>
+      <dd id="latency-value"></dd>
     </dl>
     <div id="latency-split" hidden>
-      <div aria-hidden="true"><i></i></div>
       <dl><dt>Internal node</dt><dd id="node-time"></dd>
           <dt>Network &amp; browser</dt><dd id="outside-time"></dd></dl>
     </div>
+    <p id="sync-age"></p>
     <details>
       <summary>Session details${icon("down")}</summary>
       <dl id="measurements">
         <dt>Live updates</dt><dd id="stream-state"></dd>
+        <dt>Before headers</dt><dd id="header-time"></dd>
+        <dt>Transfer &amp; decode</dt><dd id="body-time"></dd>
         <dt>First inbox load</dt><dd id="first-load"></dd>
         <dt>Open conversation</dt><dd id="chat-time"></dd>
         <dt>Send confirmation</dt><dd id="send-time"></dd>

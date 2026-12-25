@@ -64,6 +64,7 @@ function audioPlayer(root:HTMLElement,file:FileInfo,src:string,failed:()=>void) 
   const track=el("div","","track"), wave=el("div","","wave"), elapsed=el("small");
   const play=button("",()=>{
     if(!audio.paused) return audio.pause();
+    if(audio.ended) audio.currentTime=0;
     void audio.play().catch(error=>{if(error.name==="NotSupportedError") failed();});
   });
   play.className="play";
@@ -94,7 +95,7 @@ function audioPlayer(root:HTMLElement,file:FileInfo,src:string,failed:()=>void) 
     seek.value=String(position);
     seek.setAttribute("aria-valuetext",duration(position)+" of "+duration(total));
     wave.style.setProperty("--played",(total?100*position/total:0)+"%");
-    elapsed.textContent=position ? duration(position)+" / "+duration(total) : total?duration(total):"";
+    elapsed.textContent=position && position<total ? duration(position)+" / "+duration(total) : total?duration(total):"";
   };
   audio.onloadedmetadata=()=>{
     if(pending!==undefined) audio.currentTime=pending;
@@ -168,7 +169,11 @@ export function attachment(m:Message,index:number):HTMLElement {
       poster.setAttribute("aria-label","Play video");
       poster.append(playbackIcon(false),length);
       video.onplay=()=>{video.controls=true; poster.hidden=true;};
-      video.onended=()=>{video.controls=false; poster.hidden=false;};
+      video.onended=()=>{
+        video.controls=false;
+        poster.hidden=false;
+        poster.setAttribute("aria-label","Replay video");
+      };
       root.append(video,poster);
       // Ask for a frame just after zero so iOS shows the first frame before play.
       const load=()=>{
@@ -181,8 +186,9 @@ export function attachment(m:Message,index:number):HTMLElement {
       observer.observe(video);
     }
   } else root.append(documentButton(m,index));
-  const player=root.querySelector("audio,video");
+  const player=root.querySelector<HTMLMediaElement>("audio,video");
   player?.addEventListener("play",()=>{
+    if(!player.isConnected) { player.pause(); return; }
     for(const other of document.querySelectorAll<HTMLMediaElement>(".attachment audio,.attachment video"))
       if(other!==player && !other.paused) other.pause();
   });

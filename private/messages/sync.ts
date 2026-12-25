@@ -75,8 +75,11 @@ export function sync(
     if (sender && chat.preview) chat.preview.senderName=names.sender(sender);
   }
 
-  async function refreshNames() {
+  let namesAsOf=-Infinity;
+  async function refreshNames(background=false) {
+    if(background && names.available && performance.now()-namesAsOf<30_000) return;
     await names.refresh();
+    namesAsOf=performance.now();
     for (const chat of rooms.values()) applyNames(chat);
   }
 

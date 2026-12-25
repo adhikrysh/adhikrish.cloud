@@ -47,6 +47,18 @@ the gateway checks the signed Access token. the browser never gets Matrix creden
 | `POST /upload`, `GET /media` | upload up to 16 MiB or stream an attachment |
 | `GET /health` | checks Matrix sync and WhatsApp connection. says nothing about history coverage |
 
+[call cards](client.ts) use only structured voice and video events from the
+[gateway](matrix.ts). a call start gives no outcome or duration. plain text
+stays text. the inbox reuses unchanged rows in the current tab.
+when `/chats` returns `serverReadMarkers: true`, the gateway handles
+confirmed replies and the browser skips the duplicate read update.
+
+background inbox updates can reuse [contact names and pins](sync.ts) for
+30 seconds. opening, resuming, searching and manual refresh check immediately.
+[session timings](connection.ts) split inbox time into gateway processing,
+waiting for headers outside the gateway, and transfer plus decoding. these
+cannot isolate the tunnel from the rest of the network.
+
 ## data model
 
 ```text

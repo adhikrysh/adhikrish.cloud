@@ -86,6 +86,8 @@ export function matrix(config: {upstream:string;token:string;whatsappSelf?:strin
     const info = content.info ?? {};
     const audio = content["org.matrix.msc1767.audio"];
     const waveform = audio?.waveform;
+    const action = content["com.beeper.action_message"];
+    const callType = !attachment && action?.type==="call" ? action.call_type || "unknown" : undefined;
     const number = (n:unknown) => typeof n==="number" && Number.isFinite(n) && n>=0 ? n : undefined;
     return {
       id: event.event_id, chatID: room, isSender: self.has(event.sender),
@@ -94,6 +96,7 @@ export function matrix(config: {upstream:string;token:string;whatsappSelf?:strin
       status:event.sender===owner?"accepted":undefined,
       timestamp: new Date(event.origin_server_ts).toISOString(),
       editedTimestamp: edit?.origin_server_ts ? new Date(edit.origin_server_ts).toISOString() : undefined,
+      callType: callType==="voice" || callType==="video" || callType==="unknown" ? callType : undefined,
       text: attachment && text === fileName ? "" : text, linkedMessageID,
       attachments: attachment ? [{type:sticker?"sticker":content.msgtype.slice(2), fileName, mimeType:info.mimetype,
         size:number(info.size),width:number(info.w),height:number(info.h),duration:number(audio?.duration ?? info.duration),
@@ -165,7 +168,7 @@ export function matrix(config: {upstream:string;token:string;whatsappSelf?:strin
     const query = typeof input.query==="string" ? input.query.trim() : "";
     if (input.account && input.account !== "whatsapp") throw new Invalid();
     if (route==="/chats") {
-      if(!cursor) await index.refreshNames();
+      if(!cursor) await index.refreshNames(input.background===true && !query);
       const offset=Number(cursor);
       if (!Number.isSafeInteger(offset) || offset<0) throw new Invalid();
       const rooms = [...index.rooms.values()].filter(c=>{
