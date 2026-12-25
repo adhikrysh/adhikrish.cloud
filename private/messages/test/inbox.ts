@@ -43,7 +43,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   ]);
   const reads:string[]=[];
   const history: (Omit<ReturnType<typeof message>,"content"> & {content:Record<string,any>})[] = [
-    ...Array.from({length:17},(_,i)=>message("earlier"+i,i===15?"I checked the forecast.":i===16?"Looks like clear skies.":"Earlier "+i,(i-30)*120000)),
+    ...Array.from({length:14},(_,i)=>message("earlier"+i,i===12?"I checked the forecast.":i===13?"Looks like clear skies.":"Earlier "+i,(i-30)*120000)),
+    message("voiceCall","Incoming voice call. Use the WhatsApp app to answer.",-1470000,false,{"com.beeper.action_message":{type:"call",call_type:"voice"}}),
+    message("plain","Can we switch to video?",-1390000),
+    message("videoCall","Incoming video call. Use the WhatsApp app to answer.",-1100000,false,{"com.beeper.action_message":{type:"call",call_type:"video"}}),
     ...lines.map((line,i)=>message(String(i),line,(i-6)*120000,i%2===1,
       i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {})),
     {...message("sticker","Sticker",0),type:"m.sticker",content:{body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
@@ -266,12 +269,25 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.locator(".row").filter({hasText:"Sunday ride"}).waitFor({state:"detached"});
   await page.locator(".row").filter({hasText:"Leo Chen"}).waitFor();
   assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Leo Chen"]);
+  if(mobile) {
+    await page.screenshot({path:"test/artifacts/priority.png",scale:"css"});
+    await page.setViewportSize({width:320,height:568});
+    assert.ok(await page.locator("nav button").evaluateAll(tabs=>tabs.every(b=>b.scrollWidth<=b.clientWidth && b.getBoundingClientRect().right<=innerWidth)));
+    await page.setViewportSize(devices["iPhone 13"].viewport);
+  }
   await action("Unread");
   await select("Sunday ride");
   await back();
   await action("All");
   await select("Mira Shah");
   await article("file").waitFor();
+  assert.equal(await article("plain").locator(".call").count(),0);
+  for(const kind of ["voice","video"]) {
+    const card=article(kind+"Call").locator(".call");
+    assert.equal(await card.count(),1);
+    assert.match(await card.innerText(),new RegExp("Incoming "+kind+" call","i"));
+    assert.doesNotMatch(await card.innerText(),/answer|missed/i);
+  }
   assert.equal(await article("sticker").count(),1);
   await article("sticker").scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);
@@ -340,6 +356,9 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   assert.ok(Math.abs(y-after)<=1,"reading position moved");
   assert.equal(olderRequests,1);
   assert.equal(gaps,1);
+  await article("videoCall").evaluate(el=>el.scrollIntoView({block:"center"}));
+  await page.screenshot({path:"test/artifacts/calls-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+
   await article("voice").scrollIntoViewIfNeeded();
   await action("Play audio");
   const playing=await page.locator("audio").elementHandle();
@@ -352,12 +371,34 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.mouse.move(1,1);
   await page.evaluate(()=>{if(document.activeElement instanceof HTMLElement) document.activeElement.blur();});
   await shot("video");
+  await menu("photo");
+  await shot("photo-actions");
+  if(mobile) {
+    await page.evaluate(()=>{
+      Object.defineProperty(visualViewport!,"height",{configurable:true,value:386});
+      visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    await page.waitForFunction(()=>document.querySelector("dialog[open]")!.getBoundingClientRect().bottom<=387);
+    await page.screenshot({path:"test/artifacts/keyboard-photo.png",clip:{x:0,y:0,width:390,height:386},scale:"css"});
+    await action("Close");
+    await page.evaluate(()=>{
+      Reflect.deleteProperty(visualViewport!,"height");
+      visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    await page.waitForFunction(()=>!document.querySelector("main.keyboard"));
+  }
+  else await page.keyboard.press("Escape");
   await page.locator(".connection:visible").first()[mobile?"tap":"click"]();
   await page.locator("#latency-split dd").first().waitFor();
+  const [total,node,outside]=await page.locator("#latency-value,#node-time,#outside-time").evaluateAll(nodes=>nodes.map(n=>parseInt(n.textContent!)));
+  if(total>=1) assert.equal(node+outside,total);
   await shot("connection");
   await action("Close connection details");
+  await action("Play audio");
+  await page.waitForFunction(()=>!document.querySelector("audio")!.paused);
   await action("Play video");
   await page.waitForFunction(()=>document.querySelector("video")!.currentTime>0.05);
+  assert.ok(await page.locator("audio").evaluate((a:HTMLAudioElement)=>a.paused));
   await page.locator("video").evaluate((v:HTMLVideoElement)=>{v.pause();v.currentTime=3;});
   await page.waitForFunction(()=>document.querySelector("video")!.currentTime>=3);
   for(let i=1;i<=60;i++) history.push(message("burst"+i,"New "+i,10*i));
@@ -366,11 +407,16 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await article("burst60").waitFor({state:"attached"});
   assert.deepEqual(await page.locator('article[data-id^="$burst"]').evaluateAll(rows=>rows.map(row=>row.dataset.id)),
     Array.from({length:60},(_,i)=>"$burst"+(i+1)));
+  await article("burst60").scrollIntoViewIfNeeded();
   await menu("burst60");
-  await page.screenshot({path:"test/artifacts/"+(mobile?"actions":"menu")+".png"});
+  await shot("message-actions");
   await action("Reply");
   await page.locator("textarea").fill("hello");
+  const leaving=await page.locator("audio").elementHandle();
+  await action("Play audio");
+  await page.waitForFunction(()=>!document.querySelector("audio")!.paused);
   await back(); await select("Sunday ride");
+  assert.ok(await leaving.evaluate((a:HTMLAudioElement)=>a.paused),"audio continued after navigation");
   assert.equal(await page.locator("textarea").inputValue(),"");
   await back(); await select("Mira Shah");
   assert.equal(await page.locator("textarea").inputValue(),"hello");
@@ -398,6 +444,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   assert.doesNotMatch(diagnostics,/ThinkPad/i);
   assert.ok(await page.locator("#diagnostics").evaluate(p=>p.scrollWidth<=p.clientWidth && p.getBoundingClientRect().right<=innerWidth));
   for(const name of ["Inbox latency","Internal node","First inbox load","Open conversation","Pending sends"]) assert.match(diagnostics,new RegExp(name+"\\s+<?\\d"));
+  assert.match(diagnostics,/Before headers\s+<?\d/);
+  assert.match(diagnostics,/Transfer & decode\s+<?\d/);
+  const parts=await page.locator("#outside-time,#header-time,#body-time").evaluateAll(nodes=>nodes.map(n=>parseInt(n.textContent!)));
+  assert.equal(parts[0],parts[1]+parts[2]);
   await shot("connection-details");
   await action("Close connection details");
   assert.ok(sent[0].body.endsWith("hello"));

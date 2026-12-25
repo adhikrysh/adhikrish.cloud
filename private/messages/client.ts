@@ -12,7 +12,7 @@ const list = get("#list"), thread = get("#thread"), log = get("#history"), recei
 const search = get<HTMLInputElement>("aside input"), find = get<HTMLInputElement>("#find input");
 const phone = matchMedia("(max-width:720px)");
 const accounts = new Map<string,Account>();
-let contactsAvailable:boolean|undefined;
+let contactsAvailable:boolean|undefined, serverReadMarkers=false;
 function label(a:Account) {
   const name=(v:Account)=>[v.bridge.type,v.user?.username || v.user?.fullName].filter(Boolean).join(" / ");
   const title=name(a);
@@ -58,7 +58,7 @@ function filters() {
     if(!online && a.accountID==="whatsapp") menu.append(el("p","To link WhatsApp, open the private pairing window on your Mac and scan the code in Linked Devices."));
   }
   if(!accounts.size) menu.append(el("p",checking?"Checking accounts…":"Couldn’t load accounts. Try refreshing."));
-  if(contactsAvailable!==undefined) menu.append(el("small","WhatsApp contacts / "+(contactsAvailable?"available":"unavailable")));
+  if(contactsAvailable!==undefined) menu.append(el("small",contactsAvailable?"Contacts available":"Contacts unavailable"));
   const selected=accounts.get(account);
   get("#profile").classList.toggle("filtered",!!selected);
   search.placeholder=selected?"search "+label(selected):"search";
@@ -85,7 +85,7 @@ function row(c:Chat,hit?:Message) {
   caption.append(line);
   if (m) {
     const snippet = el("p");
-    highlighted(snippet,(m.isSender ? "You: " : "")+preview(m),query);
+    highlighted(snippet,(m.isSender && !m.callType ? "You: " : "")+preview(m),query);
     caption.append(snippet);
   }
   const sameNetwork = [...accounts.values()].filter(a=>a.bridge.type===accounts.get(c.accountID)?.bridge.type);
@@ -111,27 +111,30 @@ const next = <T>(p:Page<T>) => p.hasMore ? p.oldestCursor : undefined;
 let chatCursor:string|undefined, hitCursor:string|undefined;
 const chats = new Map<string,Chat>(), hits = new Map<string,{c:Chat;m:Message}>();
 // Ignore late responses when the owner switches streams or changes the search.
-let pendingRefresh=false, loadingList=0, accountsAsOf=0;
+let pendingRefresh:"background"|"fresh"|undefined;
+let loadingList=0, accountsAsOf=0;
 // The snapshot and stream race on first load. A matching revision means
 // no updates were missed before the stream started.
 let listRevision:string|undefined, openingRevision:string|undefined;
-async function load(mode:"reset"|"refresh"|"more"="reset") {
+async function load(mode:"reset"|"refresh"|"more"="reset",background=false) {
   if(expired) return;
   if(mode==="refresh" && loadingList) {
-    pendingRefresh=true;
+    if(!background) pendingRefresh="fresh";
+    else pendingRefresh??="background";
     return;
   }
   loadingList++;
-  try { await loadList(mode); }
+  try { await loadList(mode,background); }
   finally {
     loadingList--;
     if(!loadingList && openingRevision!==undefined) {
-      if(listRevision!==openingRevision) pendingRefresh=true;
+      if(listRevision!==openingRevision) pendingRefresh="fresh";
       openingRevision=undefined;
     }
     if(!loadingList && pendingRefresh) {
-      pendingRefresh=false;
-      void load("refresh");
+      const queued=pendingRefresh;
+      pendingRefresh=undefined;
+      void load("refresh",queued==="background");
     }
   }
 }
@@ -151,26 +154,30 @@ async function checkAccounts(force=false) {
     data.forEach(a=>accounts.set(a.accountID,a));
     accountsAsOf=Date.now();
     offlineNotice();
+    if(force) void refreshContacts();
     if(active) header();
   } catch {
     accounts.clear();
     accountsAsOf=0;
   } finally { checking=false; if(!expired) filters(); }
 }
-async function loadList(mode:"reset"|"refresh"|"more"="reset") {
+async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
   const version = ++listVersion;
   if (mode==="reset") list.replaceChildren(el("p","Loading…","note"));
   try {
     const more = mode==="more";
     void checkAccounts();
     const firstCursor=more?chatCursor:undefined;
-    const params={view:query?"all":view,query,account,active:active?.id};
+    const params={view:query?"all":view,query,account,background,active:active?.id};
     const [results,first]=await Promise.all([
       query && (!more || hitCursor) ? call<Page<Message>>("search",{query,account,cursor:more?hitCursor:undefined}) : undefined,
-      !more || firstCursor ? call<Page<Chat> & {revision:string}>("chats",{...params,cursor:firstCursor}) : undefined
+      !more || firstCursor ? call<Page<Chat> & {revision:string;serverReadMarkers?:boolean}>("chats",{...params,cursor:firstCursor}) : undefined
     ]);
     if (version!==listVersion) return;
-    if(first && !more) listRevision=first.revision;
+    if(first && !more) {
+      listRevision=first.revision;
+      serverReadMarkers=first.serverReadMarkers===true;
+    }
     if(first && contactsAvailable!==first.contactsAvailable) {
       contactsAvailable=first.contactsAvailable;
       filters();
@@ -192,10 +199,30 @@ async function loadList(mode:"reset"|"refresh"|"more"="reset") {
       if (c && belongs(c)) hits.set(JSON.stringify([c.id,m.id]),{c,m});
     }
     const offset = list.scrollTop;
-    list.replaceChildren();
-    offlineNotice();
+    // Keep unchanged buttons and decoded avatars mounted across live updates.
+    const existing=new Map<string,HTMLElement>();
+    for(const node of [...list.children] as HTMLElement[]) {
+      if(!query && node.dataset.chat && chats.has(node.dataset.chat)) existing.set(node.dataset.chat,node);
+      else node.remove();
+    }
     if (query && chats.size) list.append(el("p","Chats","note"));
-    chats.forEach(c=>list.append(row(c)));
+    const context=JSON.stringify([today(),...accounts.values()]);
+    let cursorRow=list.firstElementChild;
+    chats.forEach(c=>{
+      const old=existing.get(c.id);
+      const key=context+JSON.stringify(c);
+      if(old && rendered.get(old)===key) {
+        if(old!==cursorRow) list.insertBefore(old,cursorRow);
+        else cursorRow=old.nextElementSibling;
+        return;
+      }
+      const node=row(c);
+      rendered.set(node,key);
+      list.insertBefore(node,cursorRow);
+      if(old===cursorRow) cursorRow=old.nextElementSibling;
+      old?.remove();
+    });
+    offlineNotice();
     if (hits.size) list.append(el("p","Messages","note"));
     hits.forEach(({c,m})=>list.append(row(c,m)));
     if (chatCursor || hitCursor) {
@@ -230,6 +257,7 @@ function reset() {
   void load();
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>("nav button")) b.onclick = ()=>{
+  clearTimeout(timer);
   view = b.dataset.view!;
   search.value = query = "";
   reset();
@@ -242,6 +270,7 @@ function showTyping() {
 function header() {
   const c = active;
   if (!c) return;
+  if(serverReadMarkers && unreadAfter && c.lastReadID!==unreadAfter) clearUnreadDivider();
   const caption = el("div","","caption");
   const labels=el("span","","chat-labels"), typing=el("small","typing…");
   typing.id="typing";
@@ -308,10 +337,13 @@ function article(m:Message, byID:Map<string,Message>) {
   }
   m.attachments?.forEach((_,index)=>bubble.append(attachment(m,index)));
   const body=el("p");
-  if (m.text) { body.className="captioned"; highlighted(body,m.text,target?.id===m.id ? query : ""); }
+  if (m.callType) {
+    body.className="call";
+    body.append(icon(m.callType==="video"?"videoCall":"voiceCall"),el("span",preview(m)));
+  } else if (m.text) { body.className="captioned"; highlighted(body,m.text,target?.id===m.id ? query : ""); }
   const time=el("time",(m.editedTimestamp?"edited ":"")+clock(m.timestamp));
   time.dateTime=m.timestamp;
-  if(m.isSender && m.status && m.status!=="failed") {
+  if(!m.callType && m.isSender && m.status && m.status!=="failed") {
     const labels={accepted:"Waiting for WhatsApp",sent:"Sent",delivered:"Delivered"};
     const status=el("span","","delivery "+m.status);
     status.title=labels[m.status];
@@ -364,14 +396,16 @@ function renderHistory() {
   const existing=new Map([...log.querySelectorAll("article")].map(item=>[item.dataset.id,item]));
   log.querySelectorAll(":scope > :not(article)").forEach(node=>node.remove());
   for(const [id,item] of existing) if(!byID.has(id!)) item.remove();
+  const dates=messages.map(m=>date(m.timestamp));
   let day="", cursor=log.firstElementChild;
-  function together(a?:Message,b?:Message) {
-    return !!a && !!b && a.id!==unreadAfter && a.isSender===b.isSender && (a.isSender || active?.direct || !!a.senderName && a.senderName===b.senderName) &&
-      date(a.timestamp)===date(b.timestamp) && Date.parse(b.timestamp)-Date.parse(a.timestamp)<300000;
+  function together(i:number) {
+    const a=messages[i], b=messages[i+1];
+    return !!a && !!b && !a.callType && !b.callType && a.id!==unreadAfter && a.isSender===b.isSender && (a.isSender || active?.direct || !!a.senderName && a.senderName===b.senderName) &&
+      Date.parse(b.timestamp)-Date.parse(a.timestamp)<300000 && dates[i]===dates[i+1];
   }
   for (const [i,m] of messages.entries()) {
-    if (date(m.timestamp)!==day) {
-      day=date(m.timestamp);
+    if (dates[i]!==day) {
+      day=dates[i];
       log.insertBefore(el("p",day===today()?"today":day,"day pill"),cursor);
     }
     if(i && messages[i-1].id===unreadAfter) log.insertBefore(el("p","Unread messages","day pill unread-divider"),cursor);
@@ -379,8 +413,8 @@ function renderHistory() {
     const key=JSON.stringify([m,m.linkedMessageID && byID.get(m.linkedMessageID),target?.id===m.id]);
     const reuse=old && rendered.get(old)===key && old===cursor;
     const item=reuse?old:article(m,byID);
-    item.classList.toggle("continued",together(messages[i-1],m));
-    item.classList.toggle("continuing",together(m,messages[i+1]));
+    item.classList.toggle("continued",together(i-1));
+    item.classList.toggle("continuing",together(i));
     if(reuse) { cursor=item.nextElementSibling; continue; }
     rendered.set(item,key);
     log.insertBefore(item,cursor);
@@ -444,6 +478,7 @@ function clearUnreadDivider() {
 // A confirmed reply covers only events through that reply, even if another
 // message arrives before the acknowledgement or the user switches chats.
 document.addEventListener("replysent",async event=>{
+  if(serverReadMarkers) return;
   const {chat,message}=(event as CustomEvent).detail;
   try {
     await call("state",{chat,field:"unread",value:false,message});
@@ -741,7 +776,7 @@ function toggleFind() {
 get("#find button").onclick=closeFind;
 find.oninput=()=>{resultVersion++;clearTimeout(localTimer);localTimer=window.setTimeout(searchThread,250);};
 get("#find").onsubmit=e=>{e.preventDefault();void searchThread();};
-search.oninput=()=>{clearTimeout(timer);timer=window.setTimeout(searchAll,250);};
+search.oninput=()=>{listVersion++;clearTimeout(timer);timer=window.setTimeout(searchAll,250);};
 get("aside form").onsubmit=e=>{e.preventDefault();searchAll();};
 document.onkeydown=e=>{
   if(expired || e.isComposing || document.querySelector("dialog[open]") || get("#accounts").matches(":popover-open")) return;
@@ -792,11 +827,12 @@ let expired=false;
 reset();
 // Refresh names even with a search or a scrolled inbox. Preserve the user's
 // current rows, pagination and keyboard focus until they return to the top.
+let contactsVersion=0;
 async function refreshContacts() {
-  const version=listVersion;
+  const version=++contactsVersion, snapshot=listVersion;
   try {
     const page=await call<Page<Chat>>("chats",{active:active?.id,view:query?"all":view,account});
-    if(version!==listVersion) return;
+    if(version!==contactsVersion || snapshot!==listVersion) return;
     if(contactsAvailable!==page.contactsAvailable) {
       contactsAvailable=page.contactsAvailable;
       filters();
@@ -807,7 +843,9 @@ async function refreshContacts() {
       const id=node.dataset.chat!, c=updated.get(id);
       if(!c) continue;
       const old=node.dataset.hit ? hits.get(JSON.stringify([id,node.dataset.hit]))?.c : chats.get(id);
-      if(old) Object.assign(old,c);
+      if(!old || JSON.stringify(old)===JSON.stringify(c)) continue;
+      Object.assign(old,c);
+      rendered.delete(node);
       highlighted(node.querySelector("strong")!,c.title,query);
       node.querySelector(".avatar")?.replaceWith(avatar(c));
     }
@@ -821,7 +859,7 @@ function sync(foreground=false) {
   if (expired || document.hidden) return;
   lastSync=Date.now();
   const modal=document.querySelector("dialog[open]");
-  if(!modal && !query && !list.scrollTop && !document.activeElement?.closest("#list") && !get("#accounts").matches(":popover-open")) void load("refresh");
+  if(!modal && !search.value.trim() && !query && !list.scrollTop && !document.activeElement?.closest("#list") && !get("#accounts").matches(":popover-open")) void load("refresh",!foreground);
   else if(foreground) void refreshContacts();
   if(modal) return;
   if (active && !target && !newer) void historyPage("refresh");
@@ -841,11 +879,18 @@ function fitKeyboard() {
     main.style.removeProperty("height");
     main.style.removeProperty("transform");
     main.classList.remove("keyboard");
+    document.body.style.removeProperty("--visible-height");
+    document.body.style.removeProperty("--keyboard-inset");
     return;
   }
   const height=viewport.height+"px";
   const offset=viewport.offsetTop ? "translateY("+viewport.offsetTop+"px)" : "";
   const keyboard=window.innerHeight-viewport.height>100;
+  // Native dialogs are in the top layer, outside the resized main grid.
+  const inset=Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+"px";
+  const style=document.body.style;
+  if(style.getPropertyValue("--keyboard-inset")!==inset) style.setProperty("--keyboard-inset",inset);
+  if(style.getPropertyValue("--visible-height")!==height) style.setProperty("--visible-height",height);
   if(main.style.transform!==offset) main.style.transform=offset;
   if(main.style.height===height && main.classList.contains("keyboard")===keyboard) return;
   const follow=active && remaining()<24;
@@ -856,8 +901,19 @@ function fitKeyboard() {
 function scheduleViewport() {
   if(!viewportFrame) viewportFrame=requestAnimationFrame(fitKeyboard);
 }
-viewport?.addEventListener("resize",scheduleViewport);
-viewport?.addEventListener("scroll",scheduleViewport);
+// Recheck once after the iOS keyboard and its accessory bar finish moving.
+// A late viewport measurement may have no corresponding resize event.
+let settleTimer=0;
+function keyboardChanged() {
+  scheduleViewport();
+  clearTimeout(settleTimer);
+  if(phone.matches) settleTimer=window.setTimeout(scheduleViewport,400);
+}
+viewport?.addEventListener("resize",keyboardChanged);
+viewport?.addEventListener("scroll",keyboardChanged);
+document.addEventListener("focusin",keyboardChanged);
+document.addEventListener("focusout",keyboardChanged);
+window.addEventListener("pageshow",keyboardChanged);
 phone.addEventListener("change",scheduleViewport);
 scheduleViewport();
 const events=new EventSource("/events");

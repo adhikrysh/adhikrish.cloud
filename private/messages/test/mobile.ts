@@ -19,7 +19,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
     message(40,"Are we still hiking tomorrow?",true),
     message(41,"Looks like the rain clears by noon"),
     message(42,"Perfect. Let’s go after lunch",true),
-    {...message(43,""),attachments:[{type:"image",mimeType:"image/png",width:1179,height:2556,fileName:"forecast.png"}]}
+    {...message(43,""),attachments:[{type:"image",mimeType:"image/jpeg",width:1179,height:2556,fileName:"trail.jpg"}]}
   ];
   const chat={accountID:"wa",network:"WhatsApp",direct:true,id:"family",title:"Mom",preview:items.at(-1)};
   const earlier=Promise.withResolvers<void>(), photo=Promise.withResolvers<void>();
@@ -41,7 +41,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
     }
     if(path==="/media"){
       await photo.promise;
-      return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="1179" height="2556"><rect width="100%" height="100%" fill="white"/></svg>'});
+      return route.fulfill({contentType:"image/jpeg",path:"test/fixtures/lake.jpg"});
     }
     return route.abort();
   });
@@ -69,6 +69,13 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await page.evaluate(()=>document.fonts.ready);
   await draft.tap();
   const writes=await resize(386);
+  // The keyboard toolbar can settle after the last resize event.
+  const gap=()=>page.locator("#compose").evaluate(el=>visualViewport!.height+visualViewport!.offsetTop-el.getBoundingClientRect().bottom);
+  assert.ok(Math.abs(await gap()-4)<=1);
+  await page.evaluate(()=>{Object.defineProperty(visualViewport!,"height",{configurable:true,value:430});});
+  await page.waitForFunction(()=>Math.abs(visualViewport!.height-document.querySelector("#compose")!.getBoundingClientRect().bottom-4)<=1,null,{timeout:1200});
+  assert.ok(Math.abs(await bottom())<=1);
+  await resize(386);
   const initial=await log.evaluate(n=>n.scrollHeight);
   photo.resolve();
   await preview.evaluate(n=>(n as HTMLImageElement).decode());
@@ -79,6 +86,13 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   assert.ok(Math.abs(await bottom())<=1);
   await draft.fill("I’ll bring water");
   await page.screenshot({path:"test/artifacts/mobile-viewport.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
+  const bubble=page.locator("article").last().locator(".bubble");
+  await bubble.dispatchEvent("contextmenu");
+  const menu=page.locator("dialog[open]");
+  await menu.waitFor();
+  assert.ok(await menu.evaluate(n=>n.getBoundingClientRect().bottom<=window.visualViewport!.height+1),"menu below keyboard");
+  await page.screenshot({path:"test/artifacts/keyboard-menu.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
+  await menu.getByRole("button",{name:"Close",exact:true}).tap();
   await preview.tap();
   await resize(852);
   const full=page.locator(".stage img");
@@ -99,5 +113,10 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await resize(852);
   assert.ok(Math.abs(before-await y())<=1);
   assert.equal(pages,1);
+  await bubble.dispatchEvent("pointerdown",{pointerType:"touch",isPrimary:true});
+  await page.locator("#back").tap();
+  await page.locator("#list .row").first().waitFor();
+  await page.waitForTimeout(550);
+  assert.equal(await menu.count(),0,"detached chat opened a menu");
   assert.deepEqual(errors,[]);
 });

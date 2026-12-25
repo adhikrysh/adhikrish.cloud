@@ -3,11 +3,12 @@ import {get,type Message} from "./ui.ts";
 // This tab only. No message bodies, chat names or stored measurements.
 const panel=get("#diagnostics"), buttons=document.querySelectorAll<HTMLButtonElement>(".connection");
 let first:number|undefined, opened:number|undefined, request:number|undefined, processing:number|undefined;
+let headers:number|undefined;
 let confirmed:number|undefined, lastSync:number|undefined, failed=0, unknown=0;
 let whatsapp="Checking", stream="Connecting", problem="", problemRoute="";
 const pending=new Map<string,{start:number;chat:string}>();
 const early=new Map<string,{status:Message["status"],time:number}>();
-let sending=0;
+let sending=0, inboxVersion=0;
 const ms=(n?:number)=>n===undefined?"—":n<1 && n>0?"<1 ms":Math.round(n)+" ms";
 
 function render() {
@@ -24,15 +25,19 @@ function render() {
   get("#connection-note").textContent=!navigator.onLine?"Device offline":problem || (stream==="Reconnecting"?"Reconnecting to live updates…":"");
   get("#latency-value").textContent=ms(request);
   const age=lastSync===undefined?undefined:Math.floor((performance.now()-lastSync)/1000);
-  get("#sync-age").textContent=age===undefined?"Awaiting sync":age<2?"Synced just now":
-    "Synced "+(age<60?age+"s":age<3600?Math.floor(age/60)+"m":Math.floor(age/3600)+"h")+" ago";
+  get("#sync-age").textContent=age===undefined?"Awaiting inbox":age<2?"Inbox refreshed just now":
+    "Inbox refreshed "+(age<60?age+"s":age<3600?Math.floor(age/60)+"m":Math.floor(age/3600)+"h")+" ago";
   const split=get("#latency-split");
   split.hidden=processing===undefined || request===undefined || processing>request;
   if(!split.hidden) {
-    get("#node-time").textContent=ms(processing);
-    get("#outside-time").textContent=ms(request!-processing!);
-    get("#latency-split i").style.width=(request?100*processing!/request:0)+"%";
+    get("#node-time").textContent=ms(Math.round(processing!));
+    const outside=Math.round(request!)-Math.round(processing!);
+    get("#outside-time").textContent=ms(outside);
   }
+  // Split only the time outside the node. Fetch resolves at response headers.
+  const known=!split.hidden && headers!==undefined && headers>=processing!;
+  get("#header-time").textContent=known?ms(Math.round(headers!)-Math.round(processing!)):"—";
+  get("#body-time").textContent=known?ms(Math.round(request!)-Math.round(headers!)):"—";
   get("#stream-state").textContent=stream;
   get("#first-load").textContent=ms(first);
   get("#chat-time").textContent=ms(opened);
@@ -73,19 +78,22 @@ export class SendError extends Error {}
 
 export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
   const start=performance.now(), send=route==="send";
+  const version=route==="chats"?++inboxVersion:undefined;
   if(send){sending++;render();}
   let response:Response|undefined;
   try {
     response=await fetch("/"+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error"});
+    const received=performance.now();
     if(response.status===401 || response.status===403) document.dispatchEvent(new Event("authexpired"));
     if(!response.ok) throw Error("unavailable");
     const result=await response.json();
+    if(version!==undefined && version!==inboxVersion) return result;
     if(route==="chats") {
       const duration=response.headers.get("Server-Timing")?.match(/node;dur=([\d.]+)/);
       processing=duration?Number(duration[1]):undefined;
       lastSync=performance.now();
       request=lastSync-start;
-
+      headers=received-start;
     }
     if(route===problemRoute) problem=problemRoute="";
     if(route==="accounts") whatsapp=result[0]?.status==="connected"?"Connected":result[0]?.status==="disconnected"?"Disconnected":"Unknown";
@@ -100,6 +108,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     if(route==="messages"||route==="context") for(const m of result.items) if(m.isSender) observe(m.id,m.status);
     return result;
   } catch(error) {
+    if(version!==undefined && version!==inboxVersion) throw error;
     if(send) unknown++;
     if(route==="accounts") whatsapp="Unknown";
     if(route==="chats" || route==="accounts" || route==="messages" || send) {

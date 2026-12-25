@@ -141,7 +141,10 @@ test("linked phone names, group senders and owner-only avatar changes", {timeout
   }
   assert.equal(await (await avatar(dm,"pic")).text(),"png");
   db.exec("UPDATE whatsmeow_contacts SET full_name='Ali Work'");
-  assert.equal((await post("/chats",{query:"Ali Work"})).items[0].id,dm);
+  const background=await post("/chats",{background:true});
+  assert.equal(background.items.find((c:any)=>c.id===dm).title,"Ali Home");
+  assert.equal((await post("/chats",{query:"Ali Work",background:true})).items[0].id,dm);
+  assert.equal((await post("/chats",{background:true})).items.find((c:any)=>c.id===dm).title,"Ali Work");
   db.exec("DELETE FROM whatsmeow_contacts");
   assert.equal((await post("/chats",{query:"Bridge Name"})).items[0].id,dm);
   remove.resolve();

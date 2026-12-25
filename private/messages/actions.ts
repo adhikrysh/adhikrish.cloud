@@ -1,4 +1,4 @@
-import { type Message, type Chat, type Page, get, button, el, icon, emoji, networkLabel, download } from "./ui.ts";
+import { type Message, type Chat, type Page, preview, get, button, el, icon, emoji, networkLabel, download } from "./ui.ts";
 
 import {requestJSON as call} from "./connection.ts";
 export {call};
@@ -122,15 +122,15 @@ function edit(m:Message) {
   text.focus();
 }
 function confirmDelete(m:Message) {
-  const preview=el("blockquote",m.text || m.attachments?.[0]?.fileName || "Attachment");
-  show("Delete this message?",preview,
+  const quote=el("blockquote",preview(m));
+  show("Delete this message?",quote,
     el("p","This removes your message here and asks WhatsApp to delete it for everyone. Other copies may remain."),
     button("Cancel",close),task("Delete for everyone",operation(m,"delete",{confirm:true})));
 }
 export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, noReply=false) {
   const options:HTMLElement[]=[];
   if(!noReply) options.push(button("Reply",()=>{close();reply();}));
-  if(m.text) {
+  if(m.text && !m.callType) {
     const text=m.text;
     options.push(task("Copy text",()=>navigator.clipboard.writeText(text)),button("Forward text",()=>forward(text)));
   }
@@ -138,7 +138,7 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
     const save=button("Download "+(file.fileName || file.type),()=>download(m,index,save));
     options.push(save);
   });
-  const glyphs=[...(!noReply?["reply"]:[]),...(m.text?["copy","forward"]:[])];
+  const glyphs=[...(!noReply?["reply"]:[]),...(m.text && !m.callType?["copy","forward"]:[])];
   options.forEach((b,i)=>b.prepend(icon(glyphs[i] || "file")));
   if(!noReply) {
     const bar=el("div","","emoji");
@@ -148,14 +148,15 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
       bar.append(choice);
     }
     options.unshift(bar);
-    if(m.canEdit) {
+    if(m.canEdit && !m.callType) {
       const b=button("Edit",()=>edit(m)); b.prepend(icon("edit")); options.push(b);
     }
     if(m.canDelete) {
-      const b=button("Delete",()=>confirmDelete(m)); b.prepend(icon("delete")); options.push(b);
+      const b=button("Delete",()=>confirmDelete(m)); b.className="destructive"; b.prepend(icon("delete")); options.push(b);
     }
   }
-  show("Message",...options);
+  if(!options.length) return;
+  show(preview(m),...options);
   placeMenu(anchor,!!m.isSender);
 }
 
@@ -180,7 +181,12 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, hold?:()=
     const target=e.target as Element;
     if(e.pointerType==="mouse" || !e.isPrimary || target.closest("input,video[controls],audio,a")) return;
     start=e;
-    if(hold) timer=window.setTimeout(()=>{stop();suppress=true;hold();},500);
+    if(hold) timer=window.setTimeout(()=>{
+      stop();
+      if(!node.isConnected || panel.open) return;
+      suppress=true;
+      hold();
+    },500);
   });
   node.addEventListener("pointermove",e=>{
     if(!start || e.pointerId!==start.pointerId || e.pointerType!==start.pointerType) return;
@@ -197,7 +203,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, hold?:()=
   node.addEventListener("click",e=>{
     if(suppress) {suppress=false;e.preventDefault();e.stopPropagation();}
   },true);
-  if(hold) node.oncontextmenu=e=>{e.preventDefault();stop();hold();};
+  if(hold) node.oncontextmenu=e=>{e.preventDefault();stop();if(!panel.open) hold();};
 }
 
 export async function upload(file:File, progress:(percent:number)=>void, signal:AbortSignal) {

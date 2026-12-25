@@ -31,7 +31,8 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     if(path==="/chats") {
       chats++;
       await release.promise;
-      return json({revision:title,items:[{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true}]});
+      return json({revision:title,items:[{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true},
+        {accountID:"whatsapp",network:"WhatsApp",id:"lake",title:"Lake",direct:true}]});
     }
     if(path==="/messages") return json({items:[{id:"$1",chatID:"ridge",text:title,timestamp:new Date().toISOString()}]});
     res.writeHead(404).end();
@@ -69,12 +70,18 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   for(const script of scripts) if(script!=="/client.js") assert.ok(preloaded.includes(script),script);
   assert.equal(new Set(scripts).size,scripts.length);
   assert.ok(!scripts.includes("/voice.js"));
+  const lake=await list.filter({hasText:"Lake"}).elementHandle();
+  const background=page.waitForRequest(r=>r.url().endsWith("/chats"));
   title="Trail";
   events!.write("data: refresh\n\n");
   await list.filter({hasText:"Trail"}).waitFor();
+  assert.equal((await background).postDataJSON().background,true);
+  assert.ok(await lake.evaluate(row=>row.isConnected),"refresh discarded an unchanged chat");
+  const reconnect=page.waitForRequest(r=>r.url().endsWith("/chats"));
   title="Summit";
   events!.end();
   await list.filter({hasText:"Summit"}).waitFor();
+  assert.equal((await reconnect).postDataJSON().background,false);
   assert.equal(connections,2);
   assert.equal(chats,3);
   // A later visit gets a snapshot first. A change in the gap before the
@@ -95,6 +102,23 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   events!.write("data: refresh\n\n");
   await list.filter({hasText:"Overlook"}).waitFor();
   assert.equal(await selected.getAttribute("data-view"),"all");
+  const held=Promise.withResolvers<void>(), waiting=Promise.withResolvers<void>();
+  await page.route("**/search",async r=>{
+    waiting.resolve();
+    await held.promise;
+    await r.fulfill({json:{items:[]}});
+  });
+  const search=page.locator("aside input");
+  await search.fill("old");
+  await waiting.promise;
+  await page.locator('[data-view="priority"]').click();
+  await list.filter({hasText:"Overlook"}).waitFor();
+  const finished=page.waitForResponse(r=>r.url().endsWith("/search"));
+  held.resolve();
+  await finished;
+  assert.equal(await selected.getAttribute("data-view"),"priority");
+  assert.equal(await search.inputValue(),"");
+  assert.ok(await selected.evaluate(b=>b.getBoundingClientRect().height>=44));
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
 });
