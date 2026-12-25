@@ -86,6 +86,15 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   openLate.resolve();
   await list.filter({hasText:"Base camp"}).waitFor();
   assert.equal(chats,5);
+  const selected=page.locator("nav [aria-pressed=true]");
+  assert.equal(await selected.getAttribute("data-view"),"priority");
+  const all=page.waitForResponse(r=>r.url().endsWith("/chats") && r.request().postDataJSON().view==="all");
+  await page.locator('[data-view="all"]').click();
+  await all;
+  title="Overlook";
+  events!.write("data: refresh\n\n");
+  await list.filter({hasText:"Overlook"}).waitFor();
+  assert.equal(await selected.getAttribute("data-view"),"all");
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
 });

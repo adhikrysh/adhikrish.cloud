@@ -18,7 +18,7 @@ function label(a:Account) {
   const title=name(a);
   return [...accounts.values()].some(v=>v.accountID!==a.accountID && name(v)===title) ? title+" / "+a.accountID : title;
 }
-let view = "all", account = "", query = "", active:Chat|undefined, target:Message|undefined;
+let view = "priority", account = "", query = "", active:Chat|undefined, target:Message|undefined;
 let listVersion = 0, threadVersion = 0;
 
 function source(c:Chat) {
