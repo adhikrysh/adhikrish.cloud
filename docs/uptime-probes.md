@@ -140,18 +140,21 @@ the thinkpad isn't on cloudflare, so the only road is the public one through acc
 
 ### 4. a job that reports in: heartbeats
 
-some things worth watching have nothing to probe: a job that runs once a day on the thinkpad, like the meeting backup (`private/infra/scripts/wispr-meetings.ts`), and no open port. so the road runs the other way. the job reports when it finishes, and the timer notices when the reports stop.
+a scheduled job has no page to probe. the [meeting backup](wispr.md)
+reports a completed scan to uptime. keep it out of the public site list.
+the owner still gets failure and recovery alerts.
 
 ```text
-job on the thinkpad finishes
-    -> POST https://uptime.adhikrish.cloud/_heartbeat/<name>, with HEARTBEAT_KEY
-    -> fetch handler: right key, known name -> heartbeats row: when it reported
-timer, every 5 minutes
-    -> reads heartbeats: is the last report newer than the service's `heartbeat` hours?
-    -> one probe row like any other: up, or "no report in 30h" / "never reported"
+senior intern verifies writes in D1
+  └─► HTTPS POST /_heartbeat/<name> with HEARTBEAT_KEY
+       └─► uptime checks the key and name and records the time
+            └─► every five minutes the monitor checks the age
 ```
 
-a service in `services.json` with `"heartbeat": <hours>` is never probed: its `url` is only the link on the page. pick the hours as the job's interval plus slack (a daily job gets 36), so one late run isn't an outage but a missed one is. a job that crashes, a box that's off, a lost sign-in and an env file that was never written all look the same here: the reports stop and the row turns red. that's the point: the job doesn't have to know how it failed.
+a service with `heartbeat` in services.json is never probed. a daily job
+gets 36 hours to report. two consecutive late checks trigger an alert.
+check the private job state before retrying. a failed report alone does
+not establish that saving records failed.
 
 ### how a failure is told apart
 

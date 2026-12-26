@@ -81,6 +81,8 @@ test("an email when a service goes down, one when it's back, and nothing else", 
   const page = await (await mf.dispatchFetch("https://uptime.adhikrish.cloud/")).text();
   assert.doesNotMatch(page, /dns[.]adhikrish[.]cloud|adguard/i);
   assert.match(page, /system stats/);
+  assert.match(page, /senior intern connector/);
+  assert.doesNotMatch(page, /meeting backup|wispr/i);
 
   broken.add("immich.adhikrish.cloud");
   assert.deepEqual(await run("immich fails once"), []);

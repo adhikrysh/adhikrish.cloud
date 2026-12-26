@@ -54,9 +54,9 @@
     },
     {
       "name": "meeting backup",
-      "url": "https://github.com/adhikrysh/adhikrish.cloud/blob/main/private/infra/scripts/wispr-meetings.ts",
+      "url": "https://github.com/adhikrysh/adhikrish.cloud/blob/main/private/snrintern/src/wispr.ts",
       "heartbeat": 36,
-      "about": "wispr flow meetings into the vault, daily on the thinkpad; red when it hasn't reported in 36 hours"
+      "about": "daily Wispr backup to Brain"
     }
   ]
 }
