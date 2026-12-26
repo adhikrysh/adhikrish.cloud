@@ -34,6 +34,15 @@ browser                        static files from Cloudflare
 [gateway](matrix.ts). a call start gives no outcome or duration. plain text
 stays text. the inbox reuses unchanged rows in the current tab.
 
+desktop starts with [all unarchived unread chats](client.ts) in the overview,
+including groups outside priority. dates show last activity, not first unread.
+a double-click on an inbox row opens read, pin and archive actions. on phones
+the conversation list stays visible until a chat is selected.
+
+the [gateway](matrix.ts) distinguishes media recovery from user edits.
+only explicit sticker metadata restores a sticker from a failed download.
+an image alone cannot identify one.
+
 priority keeps pinned groups and groups with unread personal mentions or
 replies to the owner. archive wins. the adapter supplies `directed` from
 unread history so later messages cannot bury a mention. room-wide tags

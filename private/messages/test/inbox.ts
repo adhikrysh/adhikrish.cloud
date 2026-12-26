@@ -43,14 +43,20 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
     ["clip",{name:"dusk.mp4",mime:"video/mp4"}]
   ]);
   const reads:string[]=[];
-  const history: (Omit<ReturnType<typeof message>,"content"> & {content:Record<string,any>})[] = [
-    ...Array.from({length:14},(_,i)=>message("earlier"+i,i===12?"I checked the forecast.":i===13?"Looks like clear skies.":"Earlier "+i,(i-30)*120000)),
+  const history: (Omit<ReturnType<typeof message>,"content"> & {content:Record<string,any>;unsigned?:Record<string,any>})[] = [
+    ...Array.from({length:12},(_,i)=>message("earlier"+i,i===10?"I checked the forecast.":i===11?"Looks like clear skies.":"Earlier "+i,(i-30)*120000)),
     message("voiceCall","Incoming voice call. Use the WhatsApp app to answer.",-1470000,false,{"com.beeper.action_message":{type:"call",call_type:"voice"}}),
     message("plain","Can we switch to video?",-1390000),
     message("videoCall","Incoming video call. Use the WhatsApp app to answer.",-1100000,false,{"com.beeper.action_message":{type:"call",call_type:"video"}}),
     ...lines.map((line,i)=>message(String(i),line,(i-6)*120000,i%2===1,
       i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {})),
     {...message("sticker","Sticker",0,true),type:"m.sticker",content:{"m.relates_to":{"m.in_reply_to":{event_id:"$2"}},body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
+    {...message("restored","Old sticker",0,false,{msgtype:"m.notice","fi.mau.whatsapp.failed_media":{type:"m.sticker"}}),
+      unsigned:{"m.relations":{"m.replace":{origin_server_ts:now,content:{"m.new_content":{
+        msgtype:"m.image",body:"sticker.png",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}
+      }}}}}},
+    {...message("changed","Before",0),unsigned:{"m.relations":{"m.replace":{origin_server_ts:now,
+      content:{"m.new_content":{msgtype:"m.text",body:"After"}}}}}},
     message("file","route.pdf",1,false,{msgtype:"m.file",url:"mxc://messages.invalid/route",info:{mimetype:"application/pdf",size:132000}}),
     message("photo","This is the view from the trail.",2,false,{msgtype:"m.image",filename:"lake.jpg",url:"mxc://messages.invalid/photo",info:{w:800,h:450,mimetype:"image/jpeg"}}),
     {...message("answer","Let’s get there before sunset.",3),sender:"@whatsapp_lid-42:messages.invalid"},
@@ -171,6 +177,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
     if(path==="/rooms/"+first+"/context/$match") {
       contextRequests++;
       return json({events_before:[older],event:hit,events_after:[later],state:[]});
+    }
+    if(path==="/rooms/"+first+"/event/$restored" && url.searchParams.get("playback")==="1") {
+      const original=history.find(m=>m.event_id==="$restored")!;
+      return json({...original,content:original.unsigned!["m.relations"]["m.replace"].content["m.new_content"]});
     }
     if(path==="/rooms/"+first+"/event/$remote") return json(message("remote","remote.pdf",2,false,
       {msgtype:"m.file",url:"mxc://other.invalid/route"}));
@@ -318,6 +328,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
     assert.match(await card.innerText(),new RegExp("Incoming "+kind+" call","i"));
     assert.doesNotMatch(await card.innerText(),/answer|missed/i);
   }
+  assert.equal(await article("restored").locator(".sticker").count(),1);
+  assert.doesNotMatch(await article("restored").locator("time").innerText(),/edited/);
+  assert.match(await article("changed").innerText(),/After/);
+  assert.match(await article("changed").locator("time").innerText(),/edited/);
   assert.equal(await article("sticker").count(),1);
   await article("sticker").scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);

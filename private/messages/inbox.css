@@ -46,8 +46,7 @@ time { flex:none; font-variant-numeric:tabular-nums }
 #back { display:none }
 #find { margin:10px var(--chat-pad) }
 #history { flex:1; padding:12px var(--chat-pad); overflow-anchor:none }
-#empty { display:grid; align-content:center; justify-items:center; gap:12px; color:var(--muted) }
-#empty svg { width:44px; height:44px }
+#empty { display:grid; align-content:safe center; justify-items:center; color:var(--muted); min-height:0; overflow-y:auto }
 .day { margin:18px auto 22px; color:var(--bg); width:fit-content }
 article { display:flex; align-items:center; gap:.3em; margin:0 auto .5em; max-width:var(--chat-wide) }
 article.mine { flex-direction:row-reverse }
@@ -325,3 +324,25 @@ footer { position:relative }
 #keyboard-report { padding-block:.5em }
 #copy-layout { padding-inline:0; color:var(--bright); min-height:var(--chat-hit) }
 #layout-sample { display:block; font-size:var(--fs-tiny); user-select:all; -webkit-user-select:all }
+
+#chat-menu {
+  position:fixed; inset:auto; margin:0; padding:.35em; background:var(--raised);
+  color:var(--bright); border:1px solid var(--line); border-radius:var(--chat-corner);
+  box-shadow:0 .5em 2em var(--chat-overlay); width:12em;
+}
+#chat-menu button { width:100%; justify-content:start; gap:.85em; color:inherit; font-size:var(--fs-small); min-height:var(--chat-hit) }
+#chat-menu button:is(:hover,:focus-visible) { background:var(--line) }
+.overview { width:min(100%,36em); padding:var(--chat-pad); color:var(--text); min-width:0 }
+.overview h2 { font-size:var(--fs-title); font-weight:500; color:var(--bright) }
+.overview h2 span { color:var(--muted); font-weight:400 }
+.overview .caption { display:flex; align-items:baseline; gap:.75em }
+.overview .caption p { margin:0 }
+.overview strong { flex:none; max-width:50%; font-size:var(--fs-small); font-weight:500 }
+.overview h3 { font-size:var(--fs-small); font-weight:450; margin:1.8em 0 .5em; color:var(--muted) }
+.overview > button { width:100%; padding:.65em 0; gap:.85em; text-align:left; color:var(--text) }
+.overview > button:is(:hover,:focus-visible) strong { color:var(--bright); text-decoration:underline }
+.overview time { white-space:nowrap }
+@media (max-width:960px) {
+  .overview .caption { display:block }
+  .overview strong { max-width:100% }
+}

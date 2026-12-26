@@ -91,16 +91,23 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
   const names=identity(config.identitySocket);
   const self = new Set([owner,...config.whatsappSelf ?? []]);
   function convert(event: Event, room: string): Message | undefined {
-    const sticker=event.type==="m.sticker";
+    const originalSticker=event.type==="m.sticker";
     if(!event.event_id || !event.content) return;
-    if(sticker ? !localMedia.test(event.content.url) :
+    if(originalSticker ? !localMedia.test(event.content.url) :
       event.type!=="m.room.message" || typeof event.content.msgtype!=="string") return;
     const relation = event.content["m.relates_to"];
     if (relation?.rel_type === "m.replace") return;
-    const edit = sticker ? undefined : event.unsigned?.["m.relations"]?.["m.replace"];
+    const edit = originalSticker ? undefined : event.unsigned?.["m.relations"]?.["m.replace"];
     const content = edit?.content?.["m.new_content"] ?? event.content;
     const linkedMessageID = relation?.["m.in_reply_to"]?.event_id;
     const attachment = localMedia.test(content.url);
+    // mautrix replaces a failed download notice with the recovered media.
+    // Its event type cannot change, so even a sticker comes back as m.image.
+    const failure=event.content["fi.mau.whatsapp.failed_media"];
+    const recovery=event.content.msgtype==="m.notice" && !!edit?.content?.["m.new_content"] &&
+      (failure?.type==="m.sticker" || failure?.type==="m.room.message" ||
+       (attachment && (edit.event_id?.startsWith("$restored_") || /unavailable offline\]$/.test(event.content.body))));
+    const sticker=originalSticker || (recovery && failure?.type==="m.sticker" && content.msgtype==="m.image");
     let text = typeof content.body === "string" ? content.body : "";
     if (linkedMessageID) text = text.replace(/^(?:> [^\n]*\n)+\n/, "");
     const fileName = typeof content.filename === "string" && content.filename || text || "attachment";
@@ -116,7 +123,7 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       ...permissions(event,index?.rooms.get(room),self),
       status:event.sender===owner?"accepted":undefined,
       timestamp: new Date(event.origin_server_ts).toISOString(),
-      editedTimestamp: edit?.origin_server_ts ? new Date(edit.origin_server_ts).toISOString() : undefined,
+      editedTimestamp: !recovery && edit?.origin_server_ts ? new Date(edit.origin_server_ts).toISOString() : undefined,
       callType: callType==="voice" || callType==="video" || callType==="unknown" ? callType : undefined,
       text: attachment && text === fileName ? "" : text, linkedMessageID,
       attachments: attachment ? [{type:sticker?"sticker":content.msgtype.slice(2), fileName, mimeType:info.mimetype,

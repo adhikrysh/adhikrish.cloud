@@ -122,7 +122,8 @@ export const html = page({
     </details>
   </div>
   <dialog aria-label="Actions"></dialog>
-  <div id="empty">${icon("messages")}Select a conversation</div>`
+  <div popover id="chat-menu" role="group" aria-label="Chat actions"></div>
+  <div id="empty"></div>`
  }).replace(/<link rel="icon"[^>]*>/,iconLinks);
 
 export const csp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; font-src https://adhikrish.cloud; manifest-src 'self'; img-src 'self' blob: https://adhikrish.cloud; media-src 'self' blob:";
