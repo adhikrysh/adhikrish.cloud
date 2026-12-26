@@ -4,6 +4,12 @@
       "name": "adhikrish.cloud",
       "url": "https://adhikrish.cloud/",
       "about": "static site on an assets-only cloudflare worker"
+    },
+    {
+      "name": "senior intern connector",
+      "url": "https://connector-seniorintern.adhikrish.cloud/",
+      "health": "https://connector-seniorintern.adhikrish.cloud/health",
+      "about": "status and docs for the senior intern MCP server"
     }
   ],
   "private": [
@@ -12,7 +18,7 @@
       "url": "https://seniorintern.adhikrish.cloud/",
       "health": "https://seniorintern.adhikrish.cloud/_health",
       "cloudflare": true,
-      "about": "a shared brain for me and my agents"
+      "about": "what notion is trying to be for the personal agent zeitgeist but this actually works!"
     },
     {
       "name": "npm",
