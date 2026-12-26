@@ -39,6 +39,8 @@ including groups outside priority. the overview lists up to three chats per
 section, newest activity first. mentions and replies stay until cleared.
 direct messages need an incoming preview from the last seven days that
 passes the [automated alert filter](ui.ts). older chats remain in unread.
+the [history viewport](inbox.css) starts at the header divider on desktop
+and mobile. keep spacing inside the scrolling area.
 a double-click on an inbox row opens read, pin and archive actions. on phones
 the conversation list stays visible until a chat is selected.
 
