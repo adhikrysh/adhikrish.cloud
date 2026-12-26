@@ -31,6 +31,19 @@ func (s *Store) registerQueries(mux *http.ServeMux) {
 		err := s.DB.QueryRowContext(r.Context(), query, r.PathValue("room"), r.PathValue("event")).Scan(&raw)
 		respond(w, json.RawMessage(raw), err)
 	})
+	mux.HandleFunc("GET /rooms/{room}/event/{event}/avatar", func(w http.ResponseWriter, r *http.Request) {
+		// Never look up a caller-supplied sender or media ID.
+		var avatar sql.NullString
+		var sender string
+		err := s.DB.QueryRowContext(r.Context(), `SELECT e.sender,`+senderAvatar+`
+ FROM events e JOIN conversations c ON c.room=e.room
+ WHERE c.deleted=0 AND e.room=? AND e.id=? AND `+visibleMessage, r.PathValue("room"), r.PathValue("event")).Scan(&sender, &avatar)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !avatar.Valid {
+			http.NotFound(w, r)
+			return
+		}
+		respond(w, object{"sender": sender, "avatar": avatar.String}, err)
+	})
 	mux.HandleFunc("GET /rooms/{room}/joined_members", func(w http.ResponseWriter, r *http.Request) {
 		members, err := s.joinedMembers(r.Context(), r.PathValue("room"))
 		respond(w, object{"joined": members}, err)
@@ -75,20 +88,49 @@ const latestEdit = `SELECT edit.seq FROM events edit INDEXED BY relations
  AND edit.kind='m.room.message' AND edit.sender=e.sender AND edit.redacted=0
  AND json_type(edit.raw,'$.content."m.new_content"')='object'
  ORDER BY edit.ts DESC,edit.seq DESC LIMIT 1`
+
+// A membership event is a snapshot. An authoritative profile without an
+// avatar means it was removed, even when an earlier membership had a photo.
+const memberProfile = `(SELECT json_extract(member.raw,'$.content') FROM state st
+ JOIN events member ON member.seq=st.seq
+ WHERE st.room=e.room AND st.kind='m.room.member' AND st.key=e.sender
+ AND member.redacted=0 AND json_extract(member.raw,'$.content.membership')='join')`
+const senderName = `substr(coalesce(
+ (SELECT nullif(trim(json_extract(raw,'$.displayname')),'') FROM profiles WHERE user=e.sender),
+ json_extract(` + memberProfile + `,'$.displayname')),1,160)`
+const senderAvatar = `(SELECT uri FROM media WHERE mime IN ('image/jpeg','image/png','image/webp')
+ AND uri=json_extract(coalesce((SELECT raw FROM profiles WHERE user=e.sender),` + memberProfile + `),'$.avatar_url'))`
+
+// Rebind e to the same-room parent so the very same visibility and edit
+// rules apply. Project a single level, without URLs, waveforms or raw events.
+const replyPreview = `(SELECT (
+ SELECT json_object('id',id,'room',room,'sender',sender,'name',name,'ts',ts,
+ 'text',substr(json_extract(content,'$.body'),1,240),
+ 'type',CASE WHEN kind='m.sticker' THEN 'm.sticker' ELSE substr(json_extract(content,'$.msgtype'),1,32) END,
+ 'file',substr(json_extract(content,'$.filename'),1,120),
+ 'voice',json_type(content,'$."org.matrix.msc3245.voice"')='object',
+ 'reply',reply_to IS NOT NULL)
+ FROM (SELECT e.id,e.room,e.sender,e.ts,e.kind,e.reply_to,` + senderName + ` AS name,
+ coalesce((SELECT json_extract(raw,'$.content."m.new_content"') FROM events WHERE seq=(` + latestEdit + `)),
+ json_extract(e.raw,'$.content')) AS content
+ FROM events e WHERE e.seq=parent.seq AND ` + visibleMessage + `))
+ FROM events parent WHERE parent.id=e.reply_to AND parent.room=e.room)`
+
 const messageFields = `e.seq,e.raw,
  (SELECT raw FROM events WHERE seq=(` + latestEdit + `)),
  (SELECT json_group_array(json(x.raw) ORDER BY x.ts,x.seq) FROM events x
  WHERE x.room=e.room AND x.target=e.id AND x.redacted=0
- AND x.kind IN ('m.reaction','com.beeper.message_send_status'))`
+ AND x.kind IN ('m.reaction','com.beeper.message_send_status')),
+ ` + senderName + `,` + senderAvatar + `,` + replyPreview
 
 func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, error) {
 	var seq int64
 	var raw, relations string
-	var edit sql.NullString
-	if err := row.Scan(&seq, &raw, &edit, &relations); err != nil {
+	var edit, name, avatar, reply sql.NullString
+	if err := row.Scan(&seq, &raw, &edit, &relations, &name, &avatar, &reply); err != nil {
 		return 0, nil, err
 	}
-	if !edit.Valid && relations == "[]" {
+	if !edit.Valid && relations == "[]" && !name.Valid && !avatar.Valid && !reply.Valid && !strings.Contains(raw, `"unsigned"`) {
 		return seq, json.RawMessage(raw), nil
 	}
 	var e map[string]json.RawMessage
@@ -105,6 +147,15 @@ func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, e
 		}
 	}
 	unsigned := object{"related": json.RawMessage(relations)}
+	if name.Valid {
+		unsigned["sender_name"] = name.String
+	}
+	if avatar.Valid {
+		unsigned["sender_avatar"] = avatar.String
+	}
+	if reply.Valid {
+		unsigned["reply_preview"] = json.RawMessage(reply.String)
+	}
 	if original.TransactionID != "" {
 		unsigned["transaction_id"] = original.TransactionID
 	}

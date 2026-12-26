@@ -11,3 +11,8 @@
     --chat-mobile-header: 56px; --chat-mobile-avatar: 40px;
     --chat-overlay: #000a; --chat-hit: 44px;
   }
+:root {
+  --speaker-0:#8fcaff; --speaker-1:#ffb781; --speaker-2:#c6acff; --speaker-3:#ff9ecb;
+  --speaker-4:#79ddda; --speaker-5:#f3d47e; --speaker-6:#a8baff;
+  --speaker-size:36px; --speaker-small:32px; --speaker-gap:8px;
+}

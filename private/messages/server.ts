@@ -63,7 +63,7 @@ export function inbox(config: {
         if (route==="/events") { await backend.ready(); return backend.events(res,exp!); }
         if (route.startsWith("/avatar?")) {
           const params=new URLSearchParams(route.slice(8));
-          const source=await backend.handle("/avatar",{chat:params.get("chat"),version:params.get("version")});
+          const source=await backend.handle("/avatar",{chat:params.get("chat"),message:params.get("message")??undefined,version:params.get("version")});
           if (!(source instanceof Response) || !source.ok || !/^image\/(jpeg|png|webp)(;|$)/i.test(source.headers.get("content-type") || "")) {
             if(source instanceof Response) await source.body?.cancel();
             return reply(404);
@@ -83,6 +83,7 @@ export function inbox(config: {
         return reply(404);
       }
       if (req.headers.origin!==config.origin) return reply(403);
+      if (route==="/avatar") return reply(405);
       if (req.method!=="POST") return reply(405);
       const type=req.headers["content-type"]?.split(";")[0];
       if (route==="/upload") {

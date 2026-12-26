@@ -103,6 +103,21 @@ player when a square frame has a dark circular mask and visible content
 inside the edge. the bridge omits the original flag. ambiguous clips retain
 standard controls.
 
+### group identity
+
+[the timeline](client.ts) groups incoming bubbles by sender ID, splitting
+at day and unread boundaries and after ten minutes. [portraits](speakers.ts)
+stay beside the visible part of a run. the number after a shared name
+distinguishes people in the loaded history. tap a name or photo to filter
+the chat by that sender.
+
+[history queries](adapter/queries.go) include current local profile metadata
+and a single level of same-room reply context. reply text is capped at 240
+characters. the [gateway](matrix.ts) checks the original visible group
+message and photo version before serving local image bytes. removed or
+unavailable photos fall back to initials. the adapter serves the original
+profile file at display size. it does not fetch external photos.
+
 ## trace one reply
 
 1. Matthew sends “hello”. [whatsmeow](https://github.com/tulir/whatsmeow)

@@ -90,6 +90,22 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
 
   const names=identity(config.identitySocket);
   const self = new Set([owner,...config.whatsappSelf ?? []]);
+  function quote(event:Event, room:string, target:unknown):Message["replyPreview"] {
+    const item=event.unsigned?.reply_preview;
+    if (!item || !id(target) || item.id!==target || item.room!==room || !id(item.sender)) return;
+    const type=typeof item.type==="string" && /^m\.(audio|file|image|sticker|video)$/.test(item.type)
+      ? item.type.slice(2) : undefined;
+    const fileName=typeof item.file==="string"?item.file:undefined;
+    let text=typeof item.text==="string"?item.text:"";
+    if (item.reply) text=text.replace(/^(?:> [^\n]*\n)+\n/, "");
+    return {
+      id:target,chatID:room,senderID:item.sender,isSender:self.has(item.sender),
+      senderName:names.sender(item.sender,item.name),timestamp:new Date(item.ts).toISOString(),
+      text:type && text===fileName?"":text,
+      attachments:type?[{type,fileName,voice:!!item.voice}]:undefined
+    };
+  }
+
   function convert(event: Event, room: string): Message | undefined {
     const originalSticker=event.type==="m.sticker";
     if(!event.event_id || !event.content) return;
@@ -119,7 +135,10 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
     const number = (n:unknown) => typeof n==="number" && Number.isFinite(n) && n>=0 ? n : undefined;
     return {
       id: event.event_id, chatID: room, isSender: self.has(event.sender),
-      senderID:event.sender, senderName:names.sender(event.sender),
+      senderID:event.sender, senderName:names.sender(event.sender,event.unsigned?.sender_name),
+      senderAvatar:!self.has(event.sender) && index.rooms.get(room)?.direct===false
+        ? localMedia.exec(event.unsigned?.sender_avatar)?.[1] : undefined,
+      replyPreview:quote(event,room,linkedMessageID),
       ...permissions(event,index?.rooms.get(room),self),
       // Only local sends wait for a bridge status. History can also use the owner ID.
       status:event.sender===owner && event.unsigned?.transaction_id ? "accepted" : self.has(event.sender) ? "sent" : undefined,
@@ -253,6 +272,14 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       case "/edit": case "/delete": case "/react": case "/unreact":
         return operate(route,input,chat,self,request);
       case "/avatar": {
+        if (event!==undefined) {
+          if (chat.direct!==false || !id(event) || !id(input.version) || !/^[A-Za-z0-9_-]+$/.test(input.version)) throw new Invalid();
+          const response=await fetchAdapter(room+"/event/"+enc(event)+"/avatar","GET",undefined,AbortSignal.timeout(5000));
+          if (!response.ok) return response;
+          const {avatar,sender}=await response.json();
+          if (!id(sender) || self.has(sender) || localMedia.exec(avatar)?.[1]!==input.version) throw new Invalid();
+          return fetchAdapter("/media/messages.invalid/"+input.version,"GET",undefined,AbortSignal.timeout(45000));
+        }
         if(!chat.avatar || chat.avatar!==input.version || !/^[A-Za-z0-9_-]+$/.test(chat.avatar)) throw new Invalid();
         return fetchAdapter("/media/messages.invalid/"+chat.avatar+"?thumbnail=1","GET",undefined,AbortSignal.timeout(45000));
       }
