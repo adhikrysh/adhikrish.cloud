@@ -7,6 +7,8 @@ let headers:number|undefined;
 let confirmed:number|undefined, lastSync:number|undefined, failed=0, unknown=0;
 let whatsapp="Checking", stream="Connecting", problem="", problemRoute="";
 const recentSends=new Set<string>();
+// The event stream can beat the HTTP response that identifies our send.
+const earlyFailures=new Set<string>();
 let sending=0, inboxVersion=0;
 const ms=(n?:number)=>n===undefined?"—":n<1 && n>0?"<1 ms":Math.round(n)+" ms";
 
@@ -58,7 +60,9 @@ export function listShown() { first??=performance.now();render(); }
 export function chatShown(start:number) {opened=performance.now()-start;render();}
 export function live(open:boolean) {stream=open?"Live":"Reconnecting";render();}
 export function observe(id:string,status:Message["status"]) {
-  if(status==="failed" && recentSends.delete(id)) {failed++;render();}
+  if(status!=="failed") return;
+  if(recentSends.delete(id)) {failed++;render();}
+  else if(sending && earlyFailures.size<100) earlyFailures.add(id);
 }
 
 export class Rejected extends Error {
@@ -90,6 +94,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     if(route==="accounts") whatsapp=result[0]?.status==="connected"?"Connected":result[0]?.status==="disconnected"?"Disconnected":"Unknown";
     if(send && !result.messageID) throw Error("No acknowledgement");
     if(send) {
+      if(earlyFailures.delete(result.messageID)) throw new Rejected();
       confirmed=performance.now()-start;
       if(recentSends.size>=100) recentSends.delete(recentSends.values().next().value!);
       recentSends.add(result.messageID);
@@ -109,7 +114,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     if(send) throw new SendError(problem);
     throw error;
   } finally {
-    if(send) {sending--;}
+    if(send && --sending===0) earlyFailures.clear();
     render();
   }
 }

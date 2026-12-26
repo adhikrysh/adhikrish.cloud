@@ -259,6 +259,17 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   const browser=await (mobile ? webkit : chromium).launch();
   t.after(()=>browser.close());
   const page=await browser.newPage(mobile ? devices["iPhone 13"] : {viewport:{width:1280,height:840}});
+  // Force the live failure to arrive before the attachment response on mobile.
+  if(mobile) await page.addInitScript(()=>{
+    window.EventSource=class extends EventSource {
+      constructor(url:string|URL,options?:EventSourceInit) {
+        super(url,options);
+        this.addEventListener("sendstatus",event=>{
+          if(JSON.parse(event.data).message==="$sent2") document.body.dataset.attachmentStatus="received";
+        });
+      }
+    };
+  });
   const errors:string[]=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.setDefaultTimeout(7000);
@@ -527,6 +538,16 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.equal(sent[0]["m.relates_to"]?.["m.in_reply_to"]?.event_id,"$burst60");
   await page.locator("textarea").fill("A caption");
   await page.locator("#file").setInputFiles({name:"demo.txt",mimeType:"text/plain",buffer:Buffer.from("example")});
+  function failAttachment() {
+    signalEvent={type:"com.beeper.message_send_status",sender:bot,content:{status:"FAIL_RETRIABLE",reason:"m.bridge_unavailable","m.relates_to":{event_id:"$sent2"}}};
+    revision++;wake?.();
+  }
+  if(mobile) await page.route("**/send",async route=>{
+    const response=await route.fetch({headers:{...route.request().headers(),...headers(owner)}});
+    failAttachment();
+    await page.locator("body[data-attachment-status]").waitFor({state:"attached"});
+    await route.fulfill({response});
+  },{times:1});
   const upload=page.waitForResponse(origin+"/send");
   await action("Send");
   assert.ok((await upload).ok());
@@ -534,8 +555,11 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.equal(uploaded,"example");
   assert.equal(sent[1].body,"A caption");
   assert.equal(sent[1].url,"mxc://messages.invalid/demo");
-  signalEvent={type:"com.beeper.message_send_status",sender:bot,content:{status:"FAIL_RETRIABLE",reason:"m.bridge_unavailable","m.relates_to":{event_id:"$sent2"}}};
-  revision++;wake?.();
+  if(!mobile) failAttachment();
+  else {
+    await page.getByText(/bridge reported a failure/).waitFor();
+    assert.equal(await page.locator("textarea").inputValue(),"A caption");
+  }
   await page.locator(".connection:visible").first()[mobile?"tap":"click"]();
   await page.locator("#diagnostics summary")[mobile?"tap":"click"]();
   await page.waitForFunction(()=>/Failed sends\s*1/.test(document.querySelector<HTMLElement>("#diagnostics")!.innerText));
