@@ -19,9 +19,18 @@
     "category": "ai & infra"
   },
   {
+    "slug": "messages",
+    "title": "consolidated messages",
+    "description": "one inbox for the people i talk to, starting with whatsapp.",
+    "website": "https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/messages",
+    "website_label": "github",
+    "images": {},
+    "category": "ai & infra"
+  },
+  {
     "slug": "senior-intern",
     "title": "senior intern",
-    "description": "a shared memory and workspace for my personal ai agents.",
+    "description": "a source of truth for my life that my personal agent and i can both read and write to.",
     "website": "https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/snrintern",
     "website_label": "github",
     "images": {},

@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>senior intern | adhikrish rk</title>
-<meta name="description" content="a shared memory and workspace for my personal ai agents.">
+<meta name="description" content="a source of truth for my life that my personal agent and i can both read and write to.">
 <meta property="og:title" content="senior intern | adhikrish rk">
-<meta property="og:description" content="a shared memory and workspace for my personal ai agents.">
+<meta property="og:description" content="a source of truth for my life that my personal agent and i can both read and write to.">
 <meta property="og:image" content="https://adhikrish.cloud/og.png">
 <meta property="og:type" content="article">
 <meta name="twitter:card" content="summary_large_image">
@@ -169,113 +169,91 @@
     <main class="project">
       <h1>senior intern</h1>
       <div class="readme">
-<p>tell one agent what you did at the gym and ask another to plan your
-next session. unless the second one can see what you told the first,
-you're the one keeping the training log. senior intern gives my agents a
-place to read and update the same records i can see and edit myself.</p>
-<h2 id="one-workout-two-accounts-of-it">one workout, two accounts of
-it</h2>
-<p>say you did squats this morning. you tell an agent how much you
-lifted, how many reps you got and how hard the last set felt. your watch
-knows when you started and what your heart did for the next hour. now
-you've logged the same workout twice.</p>
-<figure class="diagram">
-<svg viewBox="0 0 600 184" role="img" aria-label="an agent's lifting log and garmin's measurements meet in one training session">
-<defs><marker id="intern-match" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path class="d-arrow" d="M0 0L6 3L0 6Z"/></marker></defs>
-<g text-anchor="middle">
-<rect class="d-box" x="4" y="5" width="206" height="72" rx="6"/>
-<text class="d-t" x="107" y="34">agent</text>
-<text class="d-s" x="107" y="54">sets, reps, weight, effort</text>
-<rect class="d-box" x="4" y="107" width="206" height="72" rx="6"/>
-<text class="d-t" x="107" y="136">garmin</text>
-<text class="d-s" x="107" y="156">start, duration, heart rate</text>
-<path class="d-line" d="M210 41H244V143H210M244 92H358" marker-end="url(#intern-match)"/>
-<text class="d-s" x="301" y="81">match starts</text>
-<rect class="d-store" x="362" y="46" width="234" height="92" rx="6"/>
-<text class="d-t" x="479" y="82">one training session</text>
-<text class="d-s" x="479" y="104">lifts alongside measurements</text>
-</g>
-</svg>
-<figcaption>how the two logs fit together (schematic). either one can arrive first.</figcaption>
-</figure>
-
-<p>every hour senior intern pulls activities from garmin. for entries
-with a start time it pairs the closest starts on the same local day, up
-to two hours apart. it tries entries with just a date afterwards. so it
-doesn't matter if the watch calls it strength training and the agent
-calls it leg day.</p>
-<p>there's a tradeoff here. if you trained twice that morning and only
-told the agent the date, there's no way to tell from the date alone
-which workout you meant. if you left the watch at home, the lifts still
-count.</p>
-<p>the same hourly job brings in sleep, resting heart rate and the
-samples behind the graphs. you can look at how your resting heart rate
-this week compares with your own last three months, then pull up what
-you did on a particular day.</p>
-<h2 id="what-a-task-is-for">what a task is for</h2>
-<p>the planner lets you work backwards from something you want to do
-years from now, down to what you're doing this afternoon. the useful bit
-is going the other way. pick a task on today's calendar. which goal for
-the week does it move?</p>
-<p>say you want to run a marathon. this week you want to get a long run
-in. you put it down for saturday morning. those are three entries, each
-with its own timescale. the run points to the week's goal, which points
-to the marathon. move the run to sunday and the goal stays put. a task
-can also stand on its own. buying toothpaste doesn't need to serve a
-life goal.</p>
-<h2 id="a-second-brain">a second brain</h2>
-<p>a training log has a pretty good answer to “how much did i squat last
-time?” it's a lousy place to keep an explanation of why you changed your
-program.</p>
-<p>brain holds markdown notes. you can link to the explanation from a
-write-up of an experiment. open the explanation later and a backlink
-takes you straight to the experiment. rename the note and its old title
-still works.</p>
-<p>there's a small problem with sharing notes with agents. an agent can
-read a note, spend a few minutes working on it and write straight over a
-correction you made in the meantime. so it sends back the revision it
-read along with the edit. if the revision has changed, the server
-rejects the edit and the agent has to read the note again.</p>
+<p>i think most of what we do when we use agents today comes down to
+giving them context.</p>
+<p>think about how much time you spend explaining what you're working
+on, who someone is, what happened last week and why you made a
+particular decision. a lot of that information already exists somewhere
+in your digital life. very little of it makes it into the
+conversation.</p>
+<p>i want to talk to one personal agent throughout my day and bring the
+number of times i have to open another application down to an absolute
+minimum.</p>
+<p>senior intern is my attempt at figuring out what that takes.</p>
+<h2 id="where-does-all-that-context-go">where does all that context
+go?</h2>
+<p>the obvious place to start is to give the agent a way to talk to each
+app. that's what connectors built with mcp (model context protocol) do.
+i use one for senior intern too.</p>
+<p>but there's a lot of context you generate just talking to the agent.
+you meet someone, change your mind about something, make a prediction,
+figure out why a project isn't moving. where does any of that go once
+the conversation ends?</p>
+<p>i wanted a source of truth for my life that both the agent and i
+could read and write to.</p>
+<h2 id="what-it-knows-about-me">what it knows about me</h2>
+<p>i can trace something i'm doing this afternoon all the way back to
+what i want to do with my life. my daily plans feed into my weekly
+goals, which feed into my longer term ambitions.</p>
+<p>there's a map of the people i've met, where i met them, who
+introduced us and who knows whom. there's a record of the predictions
+i've made, how confident i was when i made them and how often i've been
+wrong.</p>
+<p>there's what i'm learning, the connections between those ideas and
+the things i've had to unlearn. my watch fills in what it knows about my
+sleep, health and training every hour.</p>
+<p>the interesting part is what an agent can do with all of this
+together.</p>
+<p>when i sit down to plan my week, i want it to know what i said
+mattered to me six months ago, what i've actually spent my time doing
+since, and what i keep putting off. i want it to be able to call me out
+on the difference.</p>
 <h2 id="it-started-as-a-google-sheet">it started as a google sheet</h2>
-<p>i kept the idea of a tab per subject. people, predictions and
-training each have their own fields. the definition of a tab is itself a
-record in d1, cloudflare's sql database. the server checks each row
-against that definition. adding a column takes one request and leaves
-the old rows alone.</p>
+<p>i kept the idea of a tab per subject. the tabs and their rows now
+live in d1, cloudflare's database. i can add a field to a tab and the
+agent can look up what changed without me having to ship new code.</p>
 <figure class="diagram">
-<svg viewBox="0 0 600 176" role="img" aria-label="the browser and agents use the same cloudflare worker to read and write d1">
-<defs><marker id="intern-api" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path class="d-arrow" d="M0 0L6 3L0 6Z"/></marker></defs>
+<svg viewBox="0 0 600 206" role="img" aria-label="i can edit records directly or through an agent. senior intern also reads calendars and pulls data from garmin.">
+<defs><marker id="intern-tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path class="d-arrow" d="M0 0L6 3L0 6Z"/></marker></defs>
 <g text-anchor="middle">
-<rect class="d-box" x="4" y="6" width="136" height="60" rx="6"/>
-<text class="d-t" x="72" y="41">browser</text>
-<rect class="d-box" x="4" y="110" width="136" height="60" rx="6"/>
-<text class="d-t" x="72" y="145">agents</text>
-<path class="d-line" d="M144 36H254" marker-start="url(#intern-api)" marker-end="url(#intern-api)"/>
-<path class="d-line" d="M144 140H254" marker-start="url(#intern-api)" marker-end="url(#intern-api)"/>
-<text class="d-s" x="199" y="25">https</text>
-<text class="d-s" x="199" y="129">https</text>
-<rect class="d-box" x="258" y="6" width="154" height="164" rx="6"/>
-<text class="d-t" x="335" y="68">cloudflare worker</text>
-<text class="d-s" x="335" y="89">verify identity</text>
-<text class="d-s" x="335" y="107">check writes</text>
-<path class="d-line" d="M416 88H480" marker-start="url(#intern-api)" marker-end="url(#intern-api)"/>
-<text class="d-s" x="448" y="77">sql</text>
-<rect class="d-store" x="484" y="42" width="112" height="92" rx="6"/>
-<text class="d-t" x="540" y="83">d1</text>
-<text class="d-s" x="540" y="103">shared records</text>
+<rect class="d-box" x="4" y="5" width="160" height="64" rx="6"/>
+<text class="d-t" x="84" y="33">my agent</text>
+<text class="d-s" x="84" y="51">via the api</text>
+<rect class="d-box" x="4" y="137" width="160" height="64" rx="6"/>
+<text class="d-t" x="84" y="165">me</text>
+<text class="d-s" x="84" y="183">in the browser</text>
+<rect class="d-store" x="214" y="5" width="172" height="196" rx="8"/>
+<text class="d-t" x="300" y="46">senior intern</text>
+<text class="d-s" x="300" y="78">plans and meetings</text>
+<text class="d-s" x="300" y="99">people and notes</text>
+<text class="d-s" x="300" y="120">predictions</text>
+<text class="d-s" x="300" y="141">health and training</text>
+<rect class="d-box" x="436" y="5" width="160" height="64" rx="6"/>
+<text class="d-t" x="516" y="33">calendars</text>
+<text class="d-s" x="516" y="51">read only</text>
+<rect class="d-box" x="436" y="137" width="160" height="64" rx="6"/>
+<text class="d-t" x="516" y="165">garmin</text>
+<text class="d-s" x="516" y="183">hourly sync</text>
+<path class="d-line" d="M167 37H211" marker-start="url(#intern-tip)" marker-end="url(#intern-tip)"/>
+<path class="d-line" d="M167 169H211" marker-start="url(#intern-tip)" marker-end="url(#intern-tip)"/>
+<path class="d-line" d="M436 37H389" marker-end="url(#intern-tip)"/>
+<path class="d-line" d="M436 169H389" marker-end="url(#intern-tip)"/>
 </g>
 </svg>
-<figcaption>where an edit goes (schematic). cloudflare access sits in front of the worker, which checks the signed identity on each request.</figcaption>
+<figcaption>how context gets in and out of senior intern (schematic). moving a task in my planner updates the same record the agent reads.</figcaption>
 </figure>
 
-<p>when an agent picks up a conversation about squats, it can list the
-tabs and their fields with <code>GET /api</code>, read the logging rules
-at <code>GET /api/_docs/training</code> and fetch the last session from
-<code>GET /api/training</code>. you can switch agents halfway through
-the week and leave the training log where it is.</p>
-<p>the whole thing runs on cloudflare. the
-<a href="/src/adhikrish-cloud">thinkpad that hosts my files</a> can be
-down and i can still open the day's plan.</p>
+<p>the agent needs to know what to do with a detail when it comes up in
+conversation. so alongside the data there's a set of instructions it can
+read. if i mention who introduced me to someone, the agent looks them up
+first and adds the connection to the people map. if i tell it how a
+prediction played out, i get the final say on whether i was right.</p>
+<p>i can open the same records in a browser and correct them. the next
+time the agent looks someone up, it gets the correction, even if i've
+switched to a different agent entirely.</p>
+<p>there's still a lot i tell other people that i never think to tell my
+agent. that's why i'm building <a href="/src/messages">consolidated
+messages</a>.</p>
       </div>
     </main>
   </div>
