@@ -1,6 +1,6 @@
 import * as connection from "./connection.ts";
 import { type Message, type Chat, type Account, type Page,
-  get, linkedText, clock, date, today, unread, priority, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
+  get, linkedText, clock, date, today, unread, priority, automatedAlert, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
 
 import {call, bindMessage, clearSelection, gesture, chatActions, messageActions, appendReactions, sendFailure} from "./actions.ts";
 
@@ -244,24 +244,28 @@ async function checkAccounts(force=false) {
   } finally { checking=false; if(!expired) filters(); }
 }
 const overview=get("#empty");
-const stamp=(c:Chat)=>c.lastActivity || c.preview?.timestamp || "";
+const stamp=(c:Chat)=>c.preview?.timestamp || c.lastActivity || "";
+const recentWindow=7*24*60*60*1000;
 function showOverview(items:Chat[]) {
   const box=el("div","","overview");
-  const sorted=items.filter(unread).sort((a,b)=>(Date.parse(stamp(a))||0)-(Date.parse(stamp(b))||0));
+  const sorted=items.filter(unread).sort((a,b)=>(Date.parse(stamp(b))||0)-(Date.parse(stamp(a))||0));
   const directed=sorted.filter(c=>!c.direct && c.directed);
   const heading=el("h2",sorted.length ? sorted.length+" unread chat"+(sorted.length===1?"":"s") : "No unread chats");
   if(directed.length) heading.append(el("span",", "+directed.length+" with mentions or replies"));
   box.append(heading);
-  const first=directed.slice(0,3);
-  const rest=sorted.filter(c=>!first.includes(c));
-  const oldest=rest.filter(c=>stamp(c) && date(stamp(c))!==today()).slice(0,3);
-  const recent=rest.filter(c=>!oldest.includes(c)).reverse().slice(0,3);
-  const groups=first.length
-    ? [["Mentions and replies",first],[oldest.length?"Waiting longest":"Recent unread",oldest.length?oldest:recent]] as const
-    : [["Waiting longest",oldest],["Recent unread",recent]] as const;
-  for(const [title,group] of groups) {
+  const now=Date.now();
+  const recent=sorted.filter(c=>{
+    if(!c.direct || !c.preview || c.preview.isSender || automatedAlert(c.preview)) return false;
+    const age=now-Date.parse(c.preview.timestamp);
+    return age>=0 && age<=recentWindow;
+  });
+  if(sorted.length && !directed.length && !recent.length) {
+    box.append(el("p","No mentions, replies or recent direct messages.","note"));
+  }
+  for(const [title,items] of [["Mentions & replies",directed],["Recent direct messages",recent]] as const) {
+    const group=items.slice(0,3);
     if(!group.length) continue;
-    box.append(el("h3",title));
+    box.append(el("h3",title,"pill"));
     for(const c of group) {
       const item=button("",()=>openChat(c)), caption=el("span","","caption");
       const t=stamp(c), m=c.preview;

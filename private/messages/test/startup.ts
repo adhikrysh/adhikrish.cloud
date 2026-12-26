@@ -79,7 +79,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   if(mobile) assert.ok(await page.locator("#empty").isHidden());
   else {
     await page.locator("#empty strong").first().waitFor();
-    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Lake","Ridge"]);
+    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Ridge"]);
     await page.screenshot({path:"test/artifacts/overview.png"});
     await page.locator("#empty").getByText("Ridge").click();
     await page.locator("article").waitFor();
@@ -192,23 +192,35 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   await page.locator("#identity").getByText("Lake").waitFor();
   assert.ok(await banner.isHidden());
   if(!mobile) {
-    const old={id:"old",title:"Older reply",network:"WhatsApp",accountID:"whatsapp",direct:false,
-      unreadCount:1,lastActivity:"2020-01-02T12:00:00Z"};
+    const now=Date.now(), day=86400000;
+    const chat=(id:string,text:string,age:number,direct=true,isSender=false)=>({
+      id,title:id,network:"WhatsApp",accountID:"whatsapp",direct,unreadCount:1,
+      preview:{text,timestamp:new Date(now-age).toISOString(),isSender}
+    });
     await page.route("**/chats",route=>{
       const {view,cursor}=route.request().postDataJSON();
-      const data=view==="unread" && cursor ? {items:[old,
-        {...old,id:"mention",title:"Design team",directed:true,lastActivity:new Date().toISOString()}
+      const data=view==="unread" && cursor ? {items:[
+        {...chat("Design team","Can you review the final draft?",3600000,false),directed:true},
+        chat("Nina","Still on for Saturday?",day),
+        chat("Leo","I’ll send it over.",1000,true,true),
+        chat("Old","Long ago",7*day+60000),
+        chat("Bank","Your login code is 123456",5000)
       ]} : {
-        items:[{...old,id:"new",title:"New reply",lastActivity:new Date().toISOString()},
-          {...old,id:"arch",title:"Archived",isArchived:true}],
+        items:[chat("Mira","How was the trip?",7*day-60000),
+          {...chat("Studio","Which time works for you?",day,false),directed:true},
+          chat("Book club","Next meeting is Friday",4000,false),
+          {...chat("Archived","Hidden",1000),isArchived:true}],
         hasMore:true,oldestCursor:"100"
       };
       return route.fulfill({json:data});
     });
     await page.locator('[data-view="priority"]').click();
-    await page.locator("#empty").getByText("Older reply").waitFor();
-    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Design team","Older reply"]);
-    assert.equal(await page.locator("#empty h2").textContent(),"3 unread chats, 1 with mentions or replies");
+    const board=page.locator("#empty");
+    await board.getByText("Design team").waitFor();
+    assert.deepEqual(await board.locator("strong").allTextContents(),["Design team","Studio","Nina","Mira"]);
+    assert.deepEqual(await board.locator("h3.pill").allTextContents(),["Mentions & replies","Recent direct messages"]);
+    assert.equal(await board.locator("h2").textContent(),"8 unread chats, 2 with mentions or replies");
+    await page.screenshot({path:"test/artifacts/overview-recent.png"});
     assert.equal(await page.locator("#empty").getByText("All unread").count(),0);
     await page.locator('[data-view="unread"]').click();
     assert.equal(await selected.getAttribute("data-view"),"unread");

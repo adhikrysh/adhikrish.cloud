@@ -26,10 +26,11 @@ export function priority(chat:Chat) {
   if (chat.isArchived) return false;
   if (!chat.direct) return !!(chat.isPinned || chat.directed);
   if (!["whatsapp","telegram","slack","x","twitter"].includes(chat.network.toLowerCase())) return false;
-  const last=chat.preview;
-  if (!last || last.isSender) return true;
-  const text=last.text?.trim() ?? "";
-  return !/^(?:your .{0,40}(?:verification|login|security) code (?:is|:)|(?:this is a )?security alert from |we (?:locked|suspended) your .{1,40} account|you(?:'ve| have) won .{0,40}(?:prize|gift card))|\b(?:reply stop to (?:unsubscribe|opt out)|do not share (?:this|your) code)\b/i.test(text);
+  return !chat.preview || chat.preview.isSender || !automatedAlert(chat.preview);
+}
+export function automatedAlert(message:Message) {
+  const text=message.text?.trim() ?? "";
+  return /^(?:your .{0,40}(?:verification|login|security) code (?:is|:)|(?:this is a )?security alert from |we (?:locked|suspended) your .{1,40} account|you(?:'ve| have) won .{0,40}(?:prize|gift card))|\b(?:reply stop to (?:unsubscribe|opt out)|do not share (?:this|your) code)\b/i.test(text);
 }
 function preview(m:Message) {
   if(m.callType) return (m.isSender?"Outgoing ":"Incoming ")+(m.callType==="unknown"?"call":m.callType+" call");
