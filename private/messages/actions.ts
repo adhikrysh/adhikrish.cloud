@@ -1,7 +1,7 @@
 import {savedAction} from "./browse.ts";
 import { type Message, type Chat, type Page, preview, get, button, el, icon, emoji, networkLabel, download } from "./ui.ts";
 
-import {requestJSON as call} from "./connection.ts";
+import {Rejected, requestJSON as call} from "./connection.ts";
 export {call};
 
 const panel=get<HTMLDialogElement>("dialog");
@@ -32,10 +32,12 @@ function task(label:string, run:()=>Promise<void>) {
     try {
       await run();
       if(sheet.isConnected) close();
-    } catch {
+    } catch(error) {
       controls.forEach(x=>x.disabled=false);
-      sheet.querySelector(".bad")?.remove();
-      sheet.append(el("p","Action unconfirmed. Check the original app before retrying.","bad"));
+      sheet.querySelector("p.bad")?.remove();
+      const message=error instanceof Rejected?error.message:"Action unconfirmed. Check the original app before retrying.";
+      if(panel.open && sheet.isConnected) sheet.append(el("p",message,"bad"));
+      else notifyAction(message);
     }
   });
   return b;
@@ -139,8 +141,18 @@ function confirmForward(messages:Message[],targets:Chat[]) {
         const result=await call<{messageID:string}>("send",{chat:chat.id,text:m.text ?? "",attachment:uploaded.get(m),transactionID});
         if(!result.messageID) throw Error("Missing confirmation");
         job.done=true;
-        status.textContent="Queued";
-      } catch {
+        status.textContent="Sent";
+      } catch(error) {
+        if(!panel.open || !send.isConnected) {
+          notifyAction("Forwarding unconfirmed. Check the destination before retrying.");
+          return;
+        }
+        if(error instanceof Rejected) {
+          failed=true;
+          job.transactionID=crypto.randomUUID();
+          status.textContent=error.message+" Check this chat before retrying.";
+          continue;
+        }
         failed=true;
         status.textContent=m.attachments?.length && !uploaded.has(m) ? "Media could not be copied. Maximum file size is 16 MiB." : "Unconfirmed. Check this chat before retrying.";
       }
@@ -159,19 +171,24 @@ function confirmForward(messages:Message[],targets:Chat[]) {
 }
 
 function operation(m:Message,route:string,fields:Record<string,unknown>={}) {
-  const transactionID=crypto.randomUUID();
+  let transactionID=crypto.randomUUID();
   return async()=>{
-    const result=await call<{event_id:string}>(route,{chat:m.chatID,message:m.id,transactionID,...fields});
+    const result=await call<{event_id:string}>(route,{chat:m.chatID,message:m.id,transactionID,...fields}).catch(error=>{
+      if(error instanceof Rejected) transactionID=crypto.randomUUID();
+      throw error;
+    });
     if(!result.event_id) throw Error();
     document.dispatchEvent(new CustomEvent("messagechange",{detail:{chat:m.chatID,message:m.id,route}}));
-    if(route!=="delete") return;
-    const status=get("#action-status");
-    status.textContent="Removed here. WhatsApp deletion is unconfirmed.";
-    clearTimeout(notice);
-    notice=window.setTimeout(()=>{status.textContent="";},6000);
+    if(route==="delete") notifyAction("Deletion confirmed. Other copies may remain.");
   };
 }
 let notice=0;
+function notifyAction(message:string) {
+  const status=get("#action-status");
+  status.textContent=message;
+  clearTimeout(notice);
+  notice=window.setTimeout(()=>{status.textContent="";},6000);
+}
 function react(m:Message,key:string) {
   const mine=m.reactions?.find(r=>r.key===key)?.mine;
   return operation(m,mine?"unreact":"react",mine?{message:mine}:{key});
@@ -195,8 +212,13 @@ export function edit(m:Message) {
   const text=el("textarea");
   text.value=m.text || "";
   text.setAttribute("aria-label","Edit text");
-  const save=task("Save edit",async()=>operation(m,"edit",{text:text.value})());
-  text.oninput=()=>{save.disabled=!text.value.trim() || text.value===m.text;};
+  let submit:ReturnType<typeof operation>|undefined;
+  const save=task("Save edit",async()=>{
+    text.readOnly=true;
+    try {await (submit??=operation(m,"edit",{text:text.value}))();}
+    finally {text.readOnly=false;}
+  });
+  text.oninput=()=>{submit=undefined;save.disabled=!text.value.trim() || text.value===m.text;};
   save.disabled=true;
   show("Edit message",text,save);
   text.onkeydown=e=>{
@@ -207,7 +229,7 @@ export function edit(m:Message) {
 function confirmDelete(m:Message) {
   const quote=el("blockquote",preview(m));
   show("Delete this message?",quote,
-    el("p","This removes your message here and asks WhatsApp to delete it for everyone. Other copies may remain."),
+    el("p","This asks WhatsApp to delete your message for everyone. Other copies may remain."),
     button("Cancel",close),task("Delete for everyone",operation(m,"delete",{confirm:true})));
 }
 export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, noReply=false) {
@@ -348,8 +370,12 @@ function deleteSelection(messages:Message[]) {
       try {
         await job.run();
         job.done=true;
-        job.row.textContent="Deletion requested";
-      } catch { job.row.classList.add("bad"); }
+        job.row.classList.remove("bad");
+        job.row.textContent="Deletion confirmed";
+      } catch(error) {
+        if(!panel.open || !confirm.isConnected) throw error;
+        job.row.classList.add("bad");
+      }
     }
     if(jobs.some(job=>!job.done)) throw Error();
     clearSelection();

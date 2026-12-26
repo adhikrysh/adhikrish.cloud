@@ -82,7 +82,7 @@ supplies no album ID, so each photo retains its own actions and timestamp.
 
 [reactions](operations.ts) count the owner and peer once each in direct
 chats. groups keep separate sender IDs. the [adapter](adapter/http.go) waits
-up to 15 seconds for a reaction or removal to finish. the bridge acknowledges
+up to 15 seconds for the bridge to confirm each operation. the bridge acknowledges
 duplicates without assigning a new ID. the [store](adapter/store.go) keeps
 only mapped reactions and hides older unmapped local duplicates with two
 success reports at startup. this sends nothing to WhatsApp.
@@ -108,6 +108,13 @@ standard controls.
    tab. A later message stays unread. Opening a chat and failed sends leave
    the marker alone. A delivery receipt is a separate event. Never replay
    an uncertain send automatically.
+
+the adapter returns success only after storing the bridge confirmation.
+on timeout or lost response, manual retry reuses the transaction ID and
+waits for that same send. a recorded failure returns `409 SEND_FAILED`.
+manual retry then uses a new ID. check the original app before retrying.
+failed edits keep the editor open and failed deletions leave the original
+visible. batch delete and forwarding skip previously confirmed items.
 
 [forwarding](actions.ts) sends new copies after recipient review. a separate
 transaction ID per message and recipient lets a manual retry skip confirmed

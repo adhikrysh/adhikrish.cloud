@@ -29,6 +29,7 @@ import (
 // Only the remote account is simulated. The upstream bridge, its mapping
 // database, room creation, message queue, store and Unix HTTP server are real.
 type account struct {
+	reject  atomic.Bool
 	calls   atomic.Int32
 	reply   chan string
 	release chan struct{}
@@ -52,7 +53,7 @@ func (*account) GetChatInfo(context.Context, *b.Portal) (*b.ChatInfo, error) {
 	}}}, nil
 }
 func (*account) GetCapabilities(context.Context, *b.Portal) *event.RoomFeatures {
-	return &event.RoomFeatures{Reply: event.CapLevelFullySupported}
+	return &event.RoomFeatures{Reply: event.CapLevelFullySupported, Edit: event.CapLevelFullySupported, Delete: event.CapLevelFullySupported}
 }
 func (a *account) HandleMatrixMessage(ctx context.Context, msg *b.MatrixMessage) (*b.MatrixMessageResponse, error) {
 	a.calls.Add(1)
@@ -70,6 +71,19 @@ func (a *account) HandleMatrixMessage(ctx context.Context, msg *b.MatrixMessage)
 		return nil, ctx.Err()
 	}
 	return &b.MatrixMessageResponse{DB: &database.Message{ID: "outbound", SenderID: "self", Timestamp: time.Now()}}, nil
+}
+
+func (a *account) HandleMatrixEdit(context.Context, *b.MatrixEdit) error {
+	if a.reject.Load() {
+		return errors.New("fixture refused edit")
+	}
+	return nil
+}
+func (a *account) HandleMatrixMessageRemove(context.Context, *b.MatrixMessageRemove) error {
+	if a.reject.Load() {
+		return errors.New("fixture refused deletion")
+	}
+	return nil
 }
 
 func (*account) PreHandleMatrixReaction(_ context.Context, m *b.MatrixReaction) (b.MatrixReactionPreResponse, error) {
@@ -229,30 +243,61 @@ func TestRoundTrip(t *testing.T) {
 	if marker() != "" {
 		t.Fatal("opening marked read")
 	}
-	failed := send("refuse", "txn-fail", 200)
-	waitFor(t, "missing failure", func() bool { return strings.HasPrefix(statusOf(failed), "FAIL") })
-	if marker() != "" {
-		t.Fatal("failed send marked read")
+	send("refuse", "txn-fail", 409)
+	var failed string
+	if err := s.DB.QueryRow("SELECT event_id FROM sends WHERE status LIKE 'FAIL%'").Scan(&failed); err != nil {
+		t.Fatal(err)
+	}
+	if marker() != "" || !strings.HasPrefix(statusOf(failed), "FAIL") {
+		t.Fatal("failure was not persisted before response")
 	}
 	checkSend(failed, statusOf(failed))
-	send("refuse", "txn-fail", 500)
-	sent := send("!bridge logout", "txn-send", 200)
+	send("refuse", "txn-fail", 409)
+	// Hold a reply in the connector while its HTTP request is running.
+	result := make(chan *http.Response, 2)
+	submit := func() {
+		req, err := http.NewRequestWithContext(ctx, "PUT", "http://local"+base+"/send/m.room.message/txn-send", strings.NewReader(fmt.Sprintf(`{"msgtype":"m.text","body":"!bridge logout","m.relates_to":{"m.in_reply_to":{"event_id":%q}}}`, inbound)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { res, _ := client.Do(req); result <- res }()
+	}
+	submit()
 	select {
 	case target := <-remote.reply:
 		if target != "inbound" {
-			t.Fatalf("reply destination %q", target)
+			t.Fatal("incorrect reply target")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("reply not delivered to connector")
 	}
-	if marker() != "" || statusOf(sent) == "SUCCESS" {
-		t.Fatal("local acceptance confirmed send early")
+	var sent string
+	if err := s.DB.QueryRow("SELECT event_id FROM sends WHERE status='pending'").Scan(&sent); err != nil {
+		t.Fatal(err)
 	}
 	checkSend(sent, "pending")
-	if send("!bridge logout", "txn-send", 200) != sent {
-		t.Fatal("duplicate pending send")
+	submit()
+	select {
+	case <-result:
+		t.Fatal("reported success before connector confirmation")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if marker() != "" {
+		t.Fatal("pending reply marked read")
 	}
 	remote.release <- struct{}{}
+	for range 2 {
+		res := <-result
+		if res == nil || res.StatusCode != 200 {
+			t.Fatal("confirmed reply failed")
+		}
+		var body map[string]string
+		err := json.NewDecoder(res.Body).Decode(&body)
+		res.Body.Close()
+		if err != nil || body["event_id"] != sent {
+			t.Fatal("retry changed reply ID")
+		}
+	}
 	waitFor(t, "missing confirmation", func() bool { return statusOf(sent) == "SUCCESS" })
 	checkSend(sent, "SUCCESS")
 	_, newer := recv("newer")
@@ -299,7 +344,7 @@ func TestRoundTrip(t *testing.T) {
 	if active() != first {
 		t.Fatal("stale duplicate survived restart")
 	}
-	request("PUT", base+"/redact/"+duplicate+"/stale", "{}", 502)
+	request("PUT", base+"/redact/"+duplicate+"/stale", "{}", 409)
 	if active() != first {
 		t.Fatal("rejected removal hid original")
 	}
@@ -307,5 +352,21 @@ func TestRoundTrip(t *testing.T) {
 	if active() != "" {
 		t.Fatal("undo returned before removing reaction")
 	}
+	edit := fmt.Sprintf(`{"msgtype":"m.text","body":"* changed","m.new_content":{"msgtype":"m.text","body":"changed"},"m.relates_to":{"rel_type":"m.replace","event_id":%q}}`, sent)
+	remote.reject.Store(true)
+	request("PUT", base+"/send/m.room.message/edit-fail", edit, 409)
+	request("PUT", base+"/redact/"+sent+"/delete-fail", "{}", 409)
+	checkMutation := func(edits, hidden int) {
+		var count, redacted int
+		if err := s.DB.QueryRow("SELECT redacted,(SELECT count(*) FROM events WHERE target=? AND relation='m.replace') FROM events WHERE id=?", sent, sent).Scan(&redacted, &count); err != nil || count != edits || redacted != hidden {
+			t.Fatalf("edits %d redacted %d err %v", count, redacted, err)
+		}
+	}
+	checkMutation(0, 0)
+	remote.reject.Store(false)
+	request("PUT", base+"/send/m.room.message/edit-ok", edit, 200)
+	checkMutation(1, 0)
+	request("PUT", base+"/redact/"+sent+"/delete-ok", "{}", 200)
+	checkMutation(1, 1)
 	t.Logf("confirmed %s, refused %s, newer message unread, %d network sends", sent, failed, remote.calls.Load())
 }

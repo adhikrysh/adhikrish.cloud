@@ -1,4 +1,4 @@
-import {SendError} from "./connection.ts";
+import {Rejected, SendError} from "./connection.ts";
 import { type Message, type Chat, get, button, el, icon } from "./ui.ts";
 import { call, edit, upload } from "./actions.ts";
 
@@ -208,7 +208,7 @@ export function composer() {
 }
 
 // Only the head of the queue can have an ambiguous result. Advance it
-// after Matrix acknowledges its transaction, keeping that ID across retries.
+// after the bridge confirms its transaction, keeping that ID across retries.
 function enqueue(chat:string,d:Draft) {
   const q=queues.get(chat) ?? [];
   queues.set(chat,q);
@@ -259,8 +259,9 @@ async function drain(chat:string,q:Draft[]) {
     q.shift();
   } catch(error) {
     d.failed=true;
-    d.receipt=(accepted?"Earlier files were queued. ":"")+
-      (d.uploading ? d.uploading.signal.aborted?"Upload cancelled. Remaining files kept.":"Upload failed. Remaining files kept."
+    if(error instanceof Rejected && d.attempt) d.attempt.transactionID=crypto.randomUUID();
+    d.receipt=(accepted?"Earlier files were sent. ":"")+
+      (error instanceof Rejected ? error.message+" Check the conversation before retrying." : d.uploading ? d.uploading.signal.aborted?"Upload cancelled. Remaining files kept.":"Upload failed. Remaining files kept."
         :"Send unconfirmed. "+(error instanceof SendError?error.message+" ":"")+"Check the conversation before retrying.");
   } finally {
     delete d.uploading;
