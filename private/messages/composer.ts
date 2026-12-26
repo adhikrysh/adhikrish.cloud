@@ -8,7 +8,7 @@ type Draft = {
   uploading?:AbortController;
   attempt?:{transactionID:string; attachment?:Awaited<ReturnType<typeof upload>>};
 };
-type Callbacks = {latestEditable?:()=>Message|undefined; active:()=>Chat|undefined; quote:(m:Message)=>HTMLElement; accepted:(chat:string)=>void};
+type Callbacks = {jumpReply?:(m:Message)=>void;latestEditable?:()=>Message|undefined; active:()=>Chat|undefined; quote:(m:Message)=>HTMLElement; accepted:(chat:string)=>void};
 export const drafts=new Map<string,Draft>();
 export const compose=get<HTMLFormElement>("#compose"), draft=get<HTMLTextAreaElement>("#compose textarea");
 const log=get("#history"), receipt=get("#receipt"), attached=get("#attached"), outbox=el("div");
@@ -19,10 +19,50 @@ const current=()=>drafts.get(ui.active()?.id ?? "");
 // WhatsApp's audio path rejects WebM and drops captions. Keep unsupported
 // audio as an ordinary document instead of silently losing the attachment.
 const asAudio=(file?:File)=>!!file && /^audio\/(aac|mp4|amr|mpeg|ogg)(;|$)/i.test(file.type);
-const mic=button("Record voice message",()=>void record(),"mic");
+const mic=button("Record voice message",()=>{},"mic");
+const hint=el("span","","record-hint");
+const pause=button("Pause",()=>recording?.togglePause());
+pause.className="record-pause";
 const stop=button("Stop recording",()=>recording?.finish(true),"stop");
 const discard=button("Discard recording",()=>recording?.finish(false),"close");
-let recording:{finish:(keep:boolean)=>void}|undefined;
+let recording:{finish:(keep:boolean)=>void;togglePause:()=>void;paused:boolean;ready:boolean}|undefined;
+let held:PointerEvent|undefined;
+
+// A tap leaves the controls open. Holding records only until release,
+// unless the pointer slides up to lock. Neither path sends automatically.
+function recordingGestures() {
+  mic.title="Tap to record or hold and release to preview";
+  mic.oncontextmenu=e=>e.preventDefault();
+  mic.onclick=e=>{if(!e.detail) void record();}; // Keyboard and assistive activation.
+  mic.onpointerdown=e=>{
+    if(!e.isPrimary || e.button!==0 || recording || mic.hidden) return;
+    e.preventDefault();
+    if(e.isTrusted) mic.setPointerCapture(e.pointerId);
+    held=e;
+    void record();
+  };
+  mic.onpointermove=e=>{
+    if(!held || held.pointerId!==e.pointerId) return;
+    const left=held.clientX-e.clientX, up=held.clientY-e.clientY;
+    if(left>up && left>=72) recording?.finish(false);
+    else if(up>=64) {
+      held=undefined;
+      composer();
+    } else {
+      hint.textContent=left>24?"← Slide to cancel":up>24?"↑ Slide to lock":"← Cancel    ↑ Lock";
+    }
+  };
+  mic.onpointerup=e=>{
+    if(!held || held.pointerId!==e.pointerId) return;
+    const elapsed=e.timeStamp-held.timeStamp;
+    held=undefined;
+    if(elapsed>=300) recording?.finish(true);
+    else composer();
+  };
+  mic.onpointercancel=mic.onlostpointercapture=e=>{
+    if(held?.pointerId===e.pointerId) recording?.finish(false);
+  };
+}
 let previews:Item[]|undefined;
 const urls:string[]=[];
 const queues=new Map<string,Draft[]>();
@@ -181,11 +221,16 @@ export function composer() {
   if(!d) return;
   const atEnd=log.scrollHeight-log.clientHeight-log.scrollTop<12;
   const busy=!!recording;
-  draft.disabled=busy;
+  draft.disabled=draft.hidden=get("#attach").hidden=busy;
   draft.required=!d.files?.length;
   const empty=!d.text.trim() && !d.files?.length;
-  mic.hidden=busy || !empty || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode;
-  stop.hidden=discard.hidden=!recording;
+  mic.hidden=busy ? !held : !empty || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode;
+  hint.hidden=!busy;
+  hint.textContent=!busy?"":held?"← Cancel    ↑ Lock":d.receipt || "";
+  pause.hidden=stop.hidden=discard.hidden=!busy || !!held;
+  pause.disabled=stop.disabled=!recording?.ready;
+  pause.textContent=recording?.paused?"Resume":"Pause";
+  pause.setAttribute("aria-label",pause.textContent+" recording");
   send.hidden=!mic.hidden || !!recording;
   const audio=asAudio(d.files?.[0]?.file);
   const captionBlocked=audio && !!d.text.trim();
@@ -195,13 +240,22 @@ export function composer() {
   if(audio) draft.placeholder="audio without caption";
   pendingBubbles(ui.active()!.id);
   draftWarning(writes.get(ui.active()!.id)?.failed);
-  receipt.textContent=captionBlocked?"WhatsApp drops audio captions. Remove the text or move another file first.":d.receipt || "";
+  receipt.textContent=busy && !held?"":captionBlocked?"WhatsApp drops audio captions. Remove the text or move another file first.":d.receipt || "";
   const box=get("#quote");
   box.hidden=!d.reply;
-  if(d.reply) loadQuote(d,d.reply);
-  if(d.reply) box.replaceChildren(ui.quote(d.reply),button("Cancel reply",()=>{
-    delete d.reply; delete d.attempt; saveDraft(ui.active()!.id); composer();
-  },"close"));
+  if(d.reply) {
+    const reply=d.reply;
+    loadQuote(d,reply);
+    const quote=ui.quote(reply);
+    const jump=button("Go to original message",()=>ui.jumpReply?.(reply));
+    jump.className="reply-preview";
+    jump.setAttribute("aria-label","Go to original message");
+    jump.replaceChildren(quote);
+    jump.disabled=busy;
+    box.replaceChildren(ui.jumpReply?jump:quote,button("Cancel reply",()=>{
+      delete d.reply; delete d.attempt; saveDraft(ui.active()!.id); composer();
+    },"close"));
+  } else box.replaceChildren();
   draft.style.height="auto";
   draft.style.height=draft.scrollHeight+"px";
   if(atEnd) log.scrollTop=log.scrollHeight;
@@ -299,8 +353,8 @@ export function setupComposer(callbacks:Callbacks) {
   outbox.id="outbox";
   outbox.setAttribute("role","status");
   receipt.before(outbox,warning);
-  document.addEventListener("visibilitychange",()=>{if(document.hidden) for(const chat of writes.keys()) void flush(chat);});
-  send.before(mic,discard,stop);
+  send.before(hint,mic,discard,pause,stop);
+  recordingGestures();
   picker.multiple=true;
   get("#attach").onclick=()=>picker.click();
   picker.onchange=()=>{attach(Array.from(picker.files ?? []));picker.value="";};
@@ -340,7 +394,12 @@ export function setupComposer(callbacks:Callbacks) {
   const flushDrafts=()=>{
     for(const chat of writes.keys()) void flush(chat);
   };
-  document.addEventListener("visibilitychange",()=>{if(document.hidden) flushDrafts();});
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden) return;
+    flushDrafts();
+    if(held || !recording?.ready) recording?.finish(false);
+    else if(recording && !recording.paused) recording.togglePause();
+  });
   window.addEventListener("pagehide",()=>{flushDrafts();recording?.finish(false);});
 }
 
@@ -348,7 +407,7 @@ export function setupComposer(callbacks:Callbacks) {
 // draft. Navigating away discards the recording, even during permission UI.
 async function record() {
   const d=current();
-  if(!d || recording || ui.active()?.isReadOnly) return;
+  if(!d || recording || ui.active()?.isReadOnly || compose.hidden || d.files?.length || d.text.trim()) return;
   let stream:MediaStream|undefined, node:AudioWorkletNode|undefined;
   let encoder:import("@audio/encode-opus").StreamEncoder|undefined;
   const context=new AudioContext(), parts:BlobPart[]=[], waveform:number[]=[];
@@ -361,13 +420,28 @@ async function record() {
     if(context.state!=="closed") void context.close();
     if(recording!==session) return;
     recording=undefined;
+    held=undefined;
     d.receipt=status;
     if(current()===d) composer();
   };
-  const session={finish(keep:boolean) {
+  const updateTime=()=>{
+    const seconds=Math.floor(frames/context.sampleRate);
+    const status=(session.paused?"Paused ":"Recording ")+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+    if(d.receipt!==status) d.receipt=(held?receipt:hint).textContent=status;
+  };
+  const session={ready:false,paused:false,togglePause() {
+    if(!node || !stream || stopping) return;
+    session.paused=!session.paused;
+    stream.getAudioTracks().forEach(track=>track.enabled=!session.paused);
+    node.port.postMessage(session.paused?"pause":"resume");
+    updateTime();
+    composer();
+  },finish(keep:boolean) {
     if(!keep || !node) return end("");
     if(stopping) return;
     stopping=true;
+    session.ready=false;
+    composer();
     stream?.getTracks().forEach(track=>track.stop());
     node.port.postMessage("stop");
   }};
@@ -415,11 +489,12 @@ async function record() {
         frames+=data.length;
         const peak=data.reduce((high,value)=>Math.max(high,Math.abs(value)),0);
         waveform.push(Math.min(1024,Math.round(peak*1024)));
-        const seconds=Math.floor(frames/context.sampleRate);
-        const status="Recording "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
-        if(d.receipt!==status) d.receipt=receipt.textContent=status;
+        updateTime();
       } catch { end(bytes>limit?"Recording exceeds 16 MiB. Try a shorter message.":"Couldn’t encode audio. Try again."); }
     };
+    session.ready=true;
+    updateTime();
+    composer();
     context.createMediaStreamSource(stream).connect(node);
     node.connect(context.destination);
   } catch { end("Couldn’t start recording. Check microphone access."); }

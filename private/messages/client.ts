@@ -175,7 +175,8 @@ function row(c:Chat,hit?:Message) {
   if (sameNetwork.length>1) line.insertBefore(el("small",source(c).split(" / ").slice(1).join(" / ")),line.querySelector("time"));
   b.append(avatar(c),caption);
   b.title = source(c);
-  gesture(b,right=>change(c,right?"unread":"archive",right?!unread(c):!c.isArchived));
+  gesture(b,right=>change(c,right?"unread":"archive",right?!unread(c):!c.isArchived),
+    right=>right?(unread(c)?"Read":"Unread"):(c.isArchived?"Restore":"Archive"));
   return b;
 }
 function selectRow() {
@@ -463,11 +464,28 @@ function header() {
   showTyping();
   get("#actions").replaceChildren(button("Search conversation",()=>toggleFind(),"search"));
 }
-async function change(c:Chat,field:string,value:boolean) {
+let undoTimer=0;
+function clearUndo() {
+  clearTimeout(undoTimer);
+  document.querySelector(".archive-undo")?.remove();
+}
+document.addEventListener("sessionexpired",clearUndo);
+async function change(c:Chat,field:string,value:boolean,undo=false) {
   for (const b of get("#actions").querySelectorAll("button")) b.disabled=true;
   try {
     if(field==="pin") await call("personal",{chat:c.id,field,value});
     else await call("state",{chat:c.id,field,value,message:c.preview?.id});
+    if(expired) return;
+    if(field==="archive") {
+      clearUndo();
+      if(!undo) {
+        const notice=el("div",value?"Chat archived":"Chat restored","archive-undo");
+        notice.setAttribute("role","status");
+        notice.append(button("Undo",()=>{clearUndo();void change(c,field,!value,true);}));
+        document.body.append(notice);
+        undoTimer=window.setTimeout(clearUndo,6000);
+      }
+    }
     if (active?.id===c.id) {
       if (field==="pin") c.isPinned=value;
       if (field==="archive") c.isArchived=value;
@@ -589,7 +607,7 @@ function article(m:Message, byID:Map<string,Message>) {
     item.append(quick);
   }
   bindMessage(item,m,!!c.isReadOnly);
-  gesture(bubble,()=>reply(),menu);
+  gesture(bubble,reply,right=>right || c.isReadOnly?"":"Reply",menu);
   return item;
 }
 // Insert before retained nodes rather than detaching a playing <video> on every sync.
@@ -936,7 +954,9 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   } else void historyPage("first");
 }
 get("#back").onclick=back;
-setupComposer({active:()=>active,quote,latestEditable:()=>messages.findLast(m=>m.isSender && m.canEdit && !!m.text),accepted:chat=>{
+setupComposer({active:()=>active,quote,jumpReply:m=>{
+  if(active?.id===m.chatID) jump(active,m);
+},latestEditable:()=>messages.findLast(m=>m.isSender && m.canEdit && !!m.text),accepted:chat=>{
   recent.delete(chat);
   if(active?.id===chat) {
     closeFind();

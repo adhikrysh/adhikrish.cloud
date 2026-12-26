@@ -288,15 +288,26 @@ function placeMenu(anchor:HTMLElement,right:boolean) {
 }
 
 // A horizontal swipe never intercepts the start of a vertical scroll.
-export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, hold?:()=>void) {
+export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(right:boolean)=>string, hold?:()=>void) {
   let start:PointerEvent|undefined, timer=0, suppress=false;
-  const stop=()=>{clearTimeout(timer);start=undefined;};
+  let hint:HTMLElement|undefined;
+  const stop=()=>{
+    clearTimeout(timer);
+    start=undefined;
+    hint?.remove();
+    hint=undefined;
+    node.style.removeProperty("translate");
+    document.removeEventListener("sessionexpired",stop);
+    window.removeEventListener("blur",stop);
+  };
   node.addEventListener("pointerdown",e=>{
     suppress=false;
     stop();
     const target=e.target as Element;
-    if(e.pointerType==="mouse" || !e.isPrimary || target.closest("input,video[controls],audio,a")) return;
+    if(e.pointerType==="mouse" || !e.isPrimary || target.closest("input,video[controls],audio,a,.speaker-name")) return;
     start=e;
+    document.addEventListener("sessionexpired",stop);
+    window.addEventListener("blur",stop);
     if(hold) timer=window.setTimeout(()=>{
       stop();
       if(!node.isConnected || panel.open) return;
@@ -306,15 +317,32 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, hold?:()=
   });
   node.addEventListener("pointermove",e=>{
     if(!start || e.pointerId!==start.pointerId || e.pointerType!==start.pointerType) return;
-    if(Math.abs(e.clientY-start.clientY)>24) stop();
-    else if(Math.abs(e.clientX-start.clientX)>9) clearTimeout(timer);
+    const dx=e.clientX-start.clientX,dy=Math.abs(e.clientY-start.clientY);
+    if(!node.isConnected || dy>24 || (dy>9 && dy>Math.abs(dx))) return stop();
+    if(!hint && Math.abs(dx)<=9) return;
+    clearTimeout(timer);
+    const action=label(dx>0);
+    if(!action || start.clientX<16 || start.clientX>innerWidth-16 || (hold && selected.size)) return stop();
+    if(!hint) {
+      hint=el("span","","swipe-hint");
+      document.body.append(hint);
+      suppress=true;
+    }
+    const rect=node.getBoundingClientRect();
+    hint.textContent=action;
+    hint.style.top=(rect.top+rect.height/2)+"px";
+    hint.style.left=dx>0?"var(--speaker-gap)":"auto";
+    hint.style.right=dx>0?"auto":"var(--speaker-gap)";
+    hint.classList.toggle("ready",Math.abs(dx)>=64);
+    node.style.translate=Math.sign(dx)*Math.min(Math.abs(dx),88)+"px";
   });
   node.addEventListener("pointercancel",e=>{if(e.pointerId===start?.pointerId) stop();});
   node.addEventListener("pointerup",e=>{
     if(!start || e.pointerId!==start.pointerId || e.pointerType!==start.pointerType) return;
     const dx=e.clientX-start.clientX;
+    const commit=hint && node.isConnected && Math.abs(dx)>=64 && Math.abs(e.clientY-start.clientY)<=24 && label(dx>0);
     stop();
-    if(Math.abs(dx)>64) {suppress=true;swipe(dx>0);}
+    if(commit) swipe(dx>0);
   });
   node.addEventListener("click",e=>{
     if(suppress) {suppress=false;e.preventDefault();e.stopPropagation();}

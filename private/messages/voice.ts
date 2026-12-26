@@ -7,9 +7,13 @@ class Microphone extends AudioWorkletProcessor {
   samples=new Float32Array(2048);
   used=0;
   stopped=false;
+  paused=false;
   constructor() {
     super();
-    this.port.onmessage=()=>{
+    this.port.onmessage=({data})=>{
+      // Skip paused samples altogether, including in duration and waveform.
+      if(data==="pause" || data==="resume") {this.paused=data==="pause";return;}
+      if(data!=="stop") return;
       this.stopped=true;
       if(this.used) this.port.postMessage(this.samples.slice(0,this.used));
       this.port.postMessage(null);
@@ -17,6 +21,7 @@ class Microphone extends AudioWorkletProcessor {
   }
   process(inputs:Float32Array[][]) {
     if(this.stopped) return false;
+    if(this.paused) return true;
     const mono=inputs[0]?.[0];
     if(!mono) return true;
     for(let i=0;i<mono.length;i++) {

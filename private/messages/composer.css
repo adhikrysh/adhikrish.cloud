@@ -29,3 +29,8 @@
 .sheet .forward-send { position:sticky; bottom:0; justify-content:center; background:var(--bright); color:var(--bg); border-radius:var(--chat-corner) }
 .forward-results p { padding:var(--fs-tiny); gap:0 }
 .forward-results p > small:empty { display:none }
+#compose [aria-label="Record voice message"] { touch-action:none; user-select:none; -webkit-touch-callout:none; -webkit-user-select:none }
+#compose .record-hint { flex:1; min-width:0; white-space:pre-wrap; padding-inline:var(--fs-tiny); font-size:var(--fs-small); user-select:none }
+#compose .record-pause { font-size:var(--fs-small); color:var(--bright) }
+#quote .reply-preview { margin:0; padding:0; flex:1; min-width:0; color:inherit; text-align:left }
+#quote .reply-preview:is(:hover,:focus-visible) b { text-decoration:underline }

@@ -48,6 +48,8 @@ const clamp=(n:number,max:number)=>Math.max(-max,Math.min(max,n));
 export function openViewer(chat:string,initial:Message,index=0) {
   if(initial.chatID!==chat || !initial.attachments?.[index]) return;
   const dialog=el("dialog","","lightbox"),stage=el("div","","stage");
+  const strip=el("div","","viewer-strip");
+  stage.append(strip);
   const bar=el("div","","viewer-bar"), caption=el("p","","viewer-caption"),note=el("div","","viewer-note");
   note.setAttribute("role","status");
   let current=initial, media:HTMLImageElement|HTMLVideoElement, revision=0;
@@ -71,6 +73,12 @@ export function openViewer(chat:string,initial:Message,index=0) {
   const neighbors=new Map<number,Message>();
   let scale=1,x=0,y=0,tapTimer=0,idleTimer=0;
   const points=new Map<number,Point>();
+  const previews=new Map<number,HTMLImageElement>();
+  const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+  let axis:"x"|"y"|undefined, offset=0, velocity=0, lastTime=0;
+  let settling:Animation|undefined, previewStep=0;
+  const peek=el("div","","viewer-peek");
+  peek.setAttribute("aria-hidden","true");
   let start:Point|undefined, previousTap:Point|undefined, moved=false;
   function controls(visible:boolean) {
     clearTimeout(idleTimer);
@@ -100,9 +108,64 @@ export function openViewer(chat:string,initial:Message,index=0) {
     transform();
   }
   function toggleZoom(at:Point) { resize(scale===1?3:1,at); }
+  // The stage never moves. Its coordinates remain stable while the strip
+  // follows the pointer, including when a second finger begins a pinch.
+  function resetDrag() {
+    settling?.cancel();
+    settling=undefined;
+    dialog.classList.remove("dragging");
+    dialog.style.removeProperty("opacity");
+    strip.style.removeProperty("transform");
+    peek.remove();
+    peek.replaceChildren();
+    previewStep=offset=velocity=0;
+    axis=undefined;
+  }
+  function drag(delta:number) {
+    if(!axis) return;
+    const horizontal=axis==="x";
+    const step=delta<0?1:-1;
+    const item=horizontal && neighbors.get(step);
+    const width=stage.clientWidth, height=stage.clientHeight;
+    if(item && step!==previewStep) {
+      const img=previews.get(step);
+      peek.replaceChildren(img || el("span","▶ Video"));
+      peek.style.left=step*100+"%";
+      strip.append(peek);
+      previewStep=step;
+    } else if(!item) {
+      peek.remove();
+      previewStep=0;
+    }
+    dialog.classList.add("dragging");
+    offset=horizontal ? clamp(item?delta:delta*.18,width) : clamp(delta,height);
+    const progress=horizontal ? 0 : Math.abs(offset)/height;
+    strip.style.transform=horizontal ? "translateX("+offset+"px)" : "translateY("+offset+"px) scale("+(1-.22*progress)+")";
+    dialog.style.opacity=String(1-progress*.85);
+  }
+  function settle(commit=false) {
+    if(!axis || settling) return;
+    const horizontal=axis==="x";
+    const step=commit && horizontal?previewStep:0;
+    const dismiss=commit && !horizontal;
+    const size=horizontal?stage.clientWidth:stage.clientHeight;
+    const target=dismiss?Math.sign(offset)*size:-step*size;
+    const finish=()=>{
+      resetDrag();
+      if(dismiss) close();
+      else if(step) move(step);
+    };
+    if(reducedMotion.matches || offset===target) return finish();
+    const duration=Math.max(110,Math.min(240,Math.abs(target-offset)/Math.max(1.4,Math.abs(velocity))));
+    const options={duration,easing:"cubic-bezier(.2,.75,.25,1)"};
+    const end=horizontal?"translateX("+target+"px)":"translateY("+target+"px) scale("+(dismiss ? .78 : 1)+")";
+    if(!horizontal) dialog.animate([{opacity:dialog.style.opacity},{opacity:dismiss?0:1}],options);
+    settling=strip.animate([{transform:strip.style.transform},{transform:end}],options);
+    settling.onfinish=finish;
+  }
   function move(step:number) {
     const m=neighbors.get(step);
-    if(m && scale===1) {index=0;render(m,-step);dialog.focus({preventScroll:true});}
+    if(m && scale===1 && !axis) {index=0;render(m,-step);dialog.focus({preventScroll:true});}
   }
   function release() {
     if(media instanceof HTMLVideoElement) {
@@ -111,12 +174,17 @@ export function openViewer(chat:string,initial:Message,index=0) {
       media.removeAttribute("src");
       media.load();
     }
+    resetDrag();
+    start=undefined;
     points.clear();
     clearTimeout(tapTimer);
     previousTap=undefined;
   }
   function render(m:Message,back=0) {
     const previous=current;
+    const prefetched=previews.get(-back);
+    const oldImage=media instanceof HTMLImageElement ? media : undefined;
+    previews.clear();
     release();
     const token=++revision;
     current=m;
@@ -143,17 +211,17 @@ export function openViewer(chat:string,initial:Message,index=0) {
       player.onpause=()=>controls(true);
       media=player;
     } else {
-      const img=el("img");
+      const img=prefetched || el("img");
       img.alt=name;
       img.draggable=false;
       img.onload=transform;
       media=img;
     }
-    stage.replaceChildren(media);
+    strip.replaceChildren(media);
     media.onerror=()=>{
       if(token===revision) note.replaceChildren(el("span","Preview unavailable"),button("Retry",()=>render(m)));
     };
-    media.src=source(m);
+    if(!prefetched || !prefetched.naturalWidth) media.src=source(m);
     if(media instanceof HTMLVideoElement) void media.play().catch(()=>{});
     controls(true);
     if(file.type==="sticker") return;
@@ -161,6 +229,15 @@ export function openViewer(chat:string,initial:Message,index=0) {
       const arrow=step<0?prev:next;
       const update=(item:Message)=>{
         neighbors.set(step,item);
+        const f=item.attachments?.[0];
+        if(f?.type==="image" && !f.mimeType?.startsWith("video/")) {
+          const img=step===back && oldImage ? oldImage : el("img");
+          img.draggable=false;
+          img.style.removeProperty("transform");
+          img.onload=img.onerror=null;
+          if(!img.src) img.src=source(item);
+          previews.set(step,img);
+        }
         arrow.hidden=scale>1;
       };
       if(step===back) {update(previous);continue;}
@@ -185,11 +262,11 @@ export function openViewer(chat:string,initial:Message,index=0) {
     return {x:e.clientX-rect.left-rect.width/2,y:e.clientY-rect.top-rect.height/2};
   }
   stage.onpointerdown=e=>{
-    if(e.button!==0 || points.size>=2) return;
+    if(e.button!==0 || points.size>=2 || settling) return;
     if(media instanceof HTMLVideoElement && e.clientY>media.getBoundingClientRect().bottom-60) return;
     const p=point(e);
-    if(!points.size) {start=p;moved=false;}
-    else {moved=true;clearTimeout(tapTimer);previousTap=undefined;}
+    if(!points.size) {start=p;moved=false;lastTime=e.timeStamp;}
+    else {resetDrag();moved=true;clearTimeout(tapTimer);previousTap=undefined;}
     points.set(e.pointerId,p);
     if(e.isTrusted && media instanceof HTMLImageElement) stage.setPointerCapture(e.pointerId);
   };
@@ -203,16 +280,41 @@ export function openViewer(chat:string,initial:Message,index=0) {
       resize(scale*distance(p,second)/Math.max(1,distance(old,second)),center(old,second),center(p,second));
     } else if(scale>1) {
       x+=p.x-old.x;y+=p.y-old.y;transform();
+    } else if(!second && (axis || distance(start,p)>8)) {
+      axis??=Math.abs(p.x-start.x)>Math.abs(p.y-start.y)?"x":"y";
+      const elapsed=Math.max(8,e.timeStamp-lastTime);
+      velocity=(p[axis]-old[axis])/elapsed;
+      drag(p[axis]-start[axis]);
     }
-    if(distance(start,p)>8) moved=true;
+    lastTime=e.timeStamp;
+    if(distance(start,p)>8) {
+      moved=true;
+      clearTimeout(tapTimer);
+      previousTap=undefined;
+    }
   };
-  stage.onpointercancel=()=>{points.clear();start=undefined;};
+  stage.onpointercancel=()=>{points.clear();start=undefined;settle();};
+  stage.onlostpointercapture=e=>{if(points.has(e.pointerId)) stage.onpointercancel?.(e);};
   stage.onpointerup=e=>{
-    if(!points.delete(e.pointerId) || !start) return;
+    const old=points.get(e.pointerId);
+    if(!old || !start) return;
+    points.delete(e.pointerId);
     if(points.size) {start=undefined;points.clear();return;}
     const p=point(e),dx=p.x-start.x,dy=p.y-start.y;
-    if(scale===1 && Math.abs(dy)>64 && Math.abs(dy)>Math.abs(dx)*1.2) return close();
-    if(scale===1 && Math.abs(dx)>48 && Math.abs(dx)>Math.abs(dy)*1.2) return move(dx<0?1:-1);
+    start=undefined;
+    if(scale===1 && (axis || Math.hypot(dx,dy)>8)) {
+      axis??=Math.abs(dx)>Math.abs(dy)?"x":"y";
+      const delta=axis==="x"?dx:dy;
+      const elapsed=e.timeStamp-lastTime;
+      if(p[axis]!==old[axis]) velocity=(p[axis]-old[axis])/Math.max(8,elapsed);
+      else if(elapsed>90) velocity=0;
+      drag(delta);
+      // A short, fast flick can commit. A slow pull must cross a visible
+      // fraction of the viewport. Reversing before release cancels a flick.
+      const threshold=axis==="x"?Math.min(180,stage.clientWidth*.26):Math.min(190,stage.clientHeight*.22);
+      const flick=Math.abs(delta)>24 && Math.sign(delta)*velocity>.55;
+      return settle(flick || Math.abs(delta)>=threshold);
+    }
     if(moved || media instanceof HTMLVideoElement) return;
     clearTimeout(tapTimer);
     if(previousTap && distance(previousTap,p)<35) {
@@ -224,14 +326,23 @@ export function openViewer(chat:string,initial:Message,index=0) {
     }
   };
   stage.onwheel=e=>{
-    if(!(media instanceof HTMLImageElement)) return;
+    if(!(media instanceof HTMLImageElement) || axis || points.size) return;
     e.preventDefault();
     resize(scale*Math.exp(-e.deltaY*(e.deltaMode===0 ? .003 : .06)),point(e));
   };
   dialog.onkeydown=e=>{
     if(e.key==="Tab") controls(true);
-    if(e.target instanceof HTMLVideoElement) return;
-    if(e.key==="ArrowLeft" || e.key==="ArrowRight") {
+    if(e.target instanceof HTMLVideoElement || e.ctrlKey || e.metaKey || e.altKey || axis || points.size) return;
+    if(scale>1 && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) {
+      e.preventDefault();
+      x+=(Number(e.key==="ArrowLeft")-Number(e.key==="ArrowRight"))*stage.clientWidth*.12;
+      y+=(Number(e.key==="ArrowUp")-Number(e.key==="ArrowDown"))*stage.clientHeight*.12;
+      transform();
+    } else if(e.code==="Space" && media instanceof HTMLVideoElement && e.target===dialog) {
+      e.preventDefault();
+      if(media.paused) void media.play().catch(()=>controls(true));
+      else media.pause();
+    } else if(e.key==="ArrowLeft" || e.key==="ArrowRight") {
       e.preventDefault();move(e.key==="ArrowLeft"?-1:1);
     } else if(!zoom.hidden && ["+","=","-","0"].includes(e.key)) {
       e.preventDefault();
@@ -251,6 +362,7 @@ export function openViewer(chat:string,initial:Message,index=0) {
   dialog.append(stage,bar,prev,next,caption,note);
   document.body.append(dialog);
   dialog.showModal();
+  dialog.focus({preventScroll:true});
   render(initial);
   observer.observe(stage);
 }

@@ -24,6 +24,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   const chat={accountID:"wa",network:"WhatsApp",direct:true,id:"family",title:"Mom",preview:items.at(-1)};
   const earlier=Promise.withResolvers<void>(), photo=Promise.withResolvers<void>();
   let pages=0;
+  const archives:boolean[]=[];
   await page.route("**/*",async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     const asset=assets.get(path);
@@ -32,6 +33,11 @@ test("phone keeps the reading position through keyboard changes, photo loading a
     if(path==="/events") return route.fulfill({status:204});
     if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
     if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/state"){
+      const {field,value}=req.postDataJSON();
+      if(field==="archive") archives.push(value);
+      return route.fulfill({json:{}});
+    }
     if(path==="/chats") return route.fulfill({json:{items:[chat]}});
     if(path==="/chat") return route.fulfill({json:{participants:{items:[]}}});
     if(path==="/messages"){
@@ -120,11 +126,41 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await resize(852);
   assert.ok(Math.abs(before-await y())<=1);
   assert.equal(pages,1);
+  const drag=async (node:typeof bubble,type:string,x:number,y=150)=>
+    node.dispatchEvent("pointer"+type,{pointerType:"touch",isPrimary:true,clientX:x,clientY:y,pointerId:7});
+  const messageRow=page.locator('article[data-id="m23"] .bubble');
+  await drag(messageRow,"down",265);
+  await drag(messageRow,"move",190);
+  assert.equal(await page.locator(".swipe-hint.ready").innerText(),"Reply");
+  await drag(messageRow,"move",244);
+  await drag(messageRow,"up",244);
+  assert.equal(await page.locator(".swipe-hint").count(),0);
+  const cancel=page.getByRole("button",{name:"Cancel reply"});
+  assert.equal(await cancel.count(),0);
+  await drag(messageRow,"down",265);
+  await drag(messageRow,"move",174);
+  await drag(messageRow,"up",174);
+  await page.locator("#compose").getByRole("button",{name:"Go to original message"}).tap();
+  await page.locator('article.match[data-id="m23"]').waitFor();
+  await cancel.tap();
   await bubble.dispatchEvent("pointerdown",{pointerType:"touch",isPrimary:true});
   await page.locator("#back").tap();
   await page.locator("#list .row").first().waitFor();
   await page.waitForTimeout(550);
   assert.equal(await menu.count(),0,"detached chat opened a menu");
+  const row=page.locator("#list .row").first();
+  await drag(row,"down",265);
+  await drag(row,"move",164,220);
+  await drag(row,"up",164,220);
+  assert.deepEqual(archives,[]);
+  await drag(row,"down",265);
+  await drag(row,"move",164);
+  assert.equal(await page.locator(".swipe-hint.ready").innerText(),"Archive");
+  await drag(row,"up",164);
+  const restored=page.waitForResponse(r=>r.url().endsWith("/state") && !r.request().postDataJSON().value);
+  await page.getByRole("button",{name:"Undo",exact:true}).tap();
+  await restored;
+  assert.deepEqual(archives,[true,false]);
   await page.locator("aside .connection").tap();
   await page.locator("#diagnostics summary").tap();
   await page.locator("#copy-layout").waitFor();
