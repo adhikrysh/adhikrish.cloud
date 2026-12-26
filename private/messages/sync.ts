@@ -1,27 +1,17 @@
 import {bridgeStatus} from "./operations.ts";
 import type { ServerResponse } from "node:http";
 import { identity } from "./identity.ts";
-import type { Chat, Message } from "./ui.ts";
+import {priority, type Chat, type Message} from "./ui.ts";
 
 const bot = "@whatsappbot:messages.invalid";
 const owner = "@owner:messages.invalid";
 const bridgeTypes = ["m.bridge", "uk.half-shot.bridge"];
-const state = [...bridgeTypes, "m.room.create", "m.room.name", "m.room.avatar", "m.room.power_levels", "m.room.encryption"];
-const filter = JSON.stringify({
-  presence: { types: [] }, account_data: { types: [] },
-  room: {
-    state: { types: state },
-    timeline: { types: [...state, "m.room.message", "m.sticker", "m.room.redaction", "m.reaction", "com.beeper.message_send_status"], limit: 10 },
-    account_data: { types: ["m.tag", "m.marked_unread", "m.fully_read"] },
-    ephemeral: { types: ["m.typing"] }
-  }
-});
-
 type Event = {
   type: string; content: Record<string, any>; sender?: string;
   state_key?: string; event_id?: string; redacts?: string;
 };
 type Room = {
+  snapshot?: boolean;
   ephemeral?: {events: Event[]};
   state?: {events: Event[]}; timeline?: {events: Event[]}; account_data?: {events: Event[]};
   unread_notifications?: {notification_count?: number; directed?: boolean};
@@ -30,7 +20,6 @@ type Batch = {
   next_batch: string;
   rooms?: {
     join?: Record<string, Room>; leave?: Record<string, unknown>;
-    invite?: Record<string, {invite_state: {events: Event[]}}>;
   };
 };
 
@@ -54,11 +43,10 @@ export function sync(
 ) {
   const rooms = new Map<string, Chat>();
   const roomNames = new WeakMap<Chat,string>();
+  const pins = new WeakMap<Chat,boolean>();
   const favourites = new WeakSet<Chat>();
   const avatarEvents = new WeakMap<Chat,string>();
   const previewSender = new WeakMap<Chat, string>();
-  const invites = new Set<string>();
-  let joining = false;
   const clients = new Set<ServerResponse>();
   const stop = new AbortController();
   let since: string | undefined;
@@ -70,7 +58,7 @@ export function sync(
   function applyNames(chat:Chat) {
     const title=roomNames.get(chat);
     chat.title = (chat.direct && names.title(chat.id,title)) || title || "WhatsApp";
-    chat.isPinned = names.pinned(chat.id) ?? favourites.has(chat);
+    chat.isPinned = pins.get(chat) ?? names.pinned(chat.id) ?? favourites.has(chat);
     const sender=previewSender.get(chat);
     if (sender && chat.preview) chat.preview.senderName=names.sender(sender);
   }
@@ -84,11 +72,11 @@ export function sync(
   }
 
   function update(id: string, room: Room) {
-    const previous = rooms.get(id);
+    const previous = rooms.get(id), prior=previous?.preview;
     const timeline = room.timeline?.events ?? [];
     const events = [...(room.state?.events ?? []), ...timeline];
     if (!portal(events, previous)) return rooms.delete(id);
-    const users = room.ephemeral?.events.findLast(e => e.type === "m.typing")?.content.user_ids;
+    const users = room.ephemeral?.events?.findLast(e => e.type === "m.typing")?.content.user_ids;
     if (Array.isArray(users)) {
       const typing = users.some(user => typeof user === "string" &&
         /^@whatsapp_(?:lid-)?\d+:messages\.invalid$/.test(user) && !self.has(user));
@@ -97,6 +85,13 @@ export function sync(
     }
     const chat: Chat = previous ?? {id, title:"WhatsApp", network:"WhatsApp", accountID:"whatsapp"};
     const unread = chat.unreadCount, directed = chat.directed;
+    if (room.snapshot) {
+      delete chat.preview;
+      delete chat.lastActivity;
+      delete chat.avatar;
+      avatarEvents.delete(chat);
+      previewSender.delete(chat);
+    }
     const info = events.findLast(e => bridgeTypes.includes(e.type))?.content;
     if (info) chat.direct = info["com.beeper.room_type.v2"] === "dm";
     const name = events.findLast(e => e.type === "m.room.name")?.content.name ||
@@ -134,13 +129,15 @@ export function sync(
         continue;
       }
       const message = convert(e, id);
-      if (message) {
+      // Older batches may arrive after the live timeline.
+      if (message && (!chat.preview || message.timestamp>=chat.preview.timestamp)) {
         previewSender.set(chat, e.sender ?? "");
         chat.preview = message;
         chat.lastActivity = message.timestamp;
       }
     }
     for (const e of room.account_data?.events ?? []) {
+      if (e.type === "com.adhikrish.pin") pins.set(chat,e.content.pinned);
       if (e.type === "m.tag") {
         if (e.content.tags?.["m.favourite"]) favourites.add(chat);
         else favourites.delete(chat);
@@ -150,58 +147,36 @@ export function sync(
       if (e.type === "m.marked_unread") chat.isMarkedUnread = !!e.content.unread;
     }
     applyNames(chat);
-    // Synapse counts a linked phone's WhatsApp alias as another sender.
     // Only suppress its badge for an actual phone reply. A local send
     // can still fail, so wait for the private marker for web replies.
     const phoneReply = chat.preview?.isSender && previewSender.get(chat)!==owner;
     chat.unreadCount = phoneReply ? 0 : room.unread_notifications?.notification_count ?? chat.unreadCount;
     if (room.unread_notifications) chat.directed = room.unread_notifications.directed === true;
     rooms.set(id, chat);
-    return !!events.length || !!room.account_data?.events.length || unread !== chat.unreadCount || directed !== chat.directed;
-  }
-
-  // A first WhatsApp sync can invite the owner to hundreds of portals.
-  // Serialize joins independently so the inbox works while history arrives.
-  async function joinInvites() {
-    if (joining) return;
-    joining = true;
-    for (const id of [...invites]) {
-      if (stop.signal.aborted || !invites.has(id)) continue;
-      try {
-        await request("/rooms/" + encodeURIComponent(id) + "/join", "POST", {}, stop.signal);
-        invites.delete(id);
-      } catch (error: any) {
-        if (["M_NOT_FOUND", "M_FORBIDDEN"].includes(error?.errcode)) invites.delete(id);
-        else break; // Retry transient errors after the next successful sync.
-      }
+    // A snapshot also arrives for changes to typing, pins and read markers.
+    // Only announce a new incoming preview, never the initial sync or a removal.
+    const latest=chat.preview;
+    if(since && clients.size && latest && !latest.isSender && !chat.isArchived && chat.unreadCount &&
+        (!prior || (latest.id!==prior.id && latest.timestamp>=prior.timestamp))) {
+      const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:priority(chat)})+"\n\n";
+      for(const client of clients) if(!client.writableEnded) client.write(frame);
     }
-    joining = false;
+    return !!events.length || !!room.account_data?.events?.length || unread !== chat.unreadCount || directed !== chat.directed;
   }
 
   async function poll() {
-    const params = new URLSearchParams({filter, timeout: since ? "20000" : "0", set_presence:"offline"});
+    const params = new URLSearchParams({timeout: since ? "20000" : "0"});
     if (since) params.set("since", since);
     const batch: Batch = await request("/sync?" + params, "GET", undefined, stop.signal);
     if (!batch.next_batch || stop.signal.aborted) throw Error("invalid sync");
     let changed = !healthy;
-    if (!since) { rooms.clear(); invites.clear(); }
+    if (!since) rooms.clear();
     for (const id of Object.keys(batch.rooms?.leave ?? {})) {
-      invites.delete(id);
       if (rooms.delete(id)) changed = true;
     }
     for (const [id, room] of Object.entries(batch.rooms?.join ?? {})) {
-      invites.delete(id);
       if (update(id, room)) changed = true;
     }
-    // Synapse strips bridge metadata from invites. Require the local bot's invitation
-    // to this owner, then independently verify the joined room's bridge state.
-    for (const [id, room] of Object.entries(batch.rooms?.invite ?? {})) {
-      const invite = room.invite_state.events.find(e => e.type === "m.room.member" && e.state_key === owner);
-      if (invite?.sender !== bot || invite.content.membership !== "invite") continue;
-      if (room.invite_state.events.some(e => e.type === "m.room.create" && e.content.type === "m.space")) continue;
-      invites.add(id);
-    }
-    if (invites.size) void joinInvites();
     since = batch.next_batch;
     healthy = true;
     delay = 1000;
@@ -261,9 +236,14 @@ export function sync(
     clearTimeout(wake);
     for (const client of clients) client.end();
     rooms.clear();
-    invites.clear();
     healthy = false;
   }
 
-  return {revision:()=>revision, rooms, ready, events, refresh, refreshNames, close};
+  function pin(chat:Chat,value:boolean) {
+    pins.set(chat,value);
+    applyNames(chat);
+    refresh();
+  }
+
+  return {pin,revision:()=>revision, rooms, ready, events, refresh, refreshNames, close};
 }

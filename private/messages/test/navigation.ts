@@ -23,6 +23,7 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
     const asset=assets.get(path);
     if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
     if(path==="/events") return route.fulfill({status:204});
+    if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
     if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
     if(path==="/chats") {
       if(expired) return route.fulfill({status:403});

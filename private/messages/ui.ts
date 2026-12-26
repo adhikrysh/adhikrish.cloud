@@ -1,6 +1,6 @@
 type Message = {
   callType?:"voice"|"video"|"unknown";
-  id:string; chatID:string; timestamp:string; senderName?:string; isSender?:boolean;
+  id:string; chatID:string; timestamp:string; senderID?:string; senderName?:string; isSender?:boolean;
   editedTimestamp?:string; canEdit?:boolean; canDelete?:boolean;
   reactions?:{key:string; count:number; mine?:string}[];
   status?:"accepted"|"sent"|"failed"|"delivered";
@@ -100,7 +100,8 @@ async function download(m:Message,index:number,b:HTMLButtonElement) {
     link.href=URL.createObjectURL(await r.blob());
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),60000);
-  } catch { b.textContent="Retry download"; }
+    return true;
+  } catch { b.textContent="Retry download"; return false; }
   finally { b.disabled=false; }
 }
 
@@ -131,3 +132,30 @@ export function avatar(c:Chat) {
 }
 
 export const emoji=["👍","❤️","😂","😮","😢","🙏"];
+
+// Link only explicit web URLs. Keep the visible text and destination together.
+export function linkedText(node:HTMLElement,text:string,query="") {
+  const part=(s:string)=>{
+    if(!query) return node.append(s);
+    const span=el("span");
+    highlighted(span,s,query);
+    node.append(...span.childNodes);
+  };
+  let offset=0;
+  for(const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
+    let raw=match[0].replace(/[.,;:!?]+$/,"");
+    if(raw.endsWith(")") && !raw.includes("(")) raw=raw.slice(0,-1);
+    if(/[\\\u202a-\u202e\u2066-\u2069]/u.test(raw) || !URL.canParse(raw)) continue;
+    const url=new URL(raw);
+    if(url.username || url.password) continue;
+    part(text.slice(offset,match.index));
+    const link=el("a");
+    highlighted(link,raw,query);
+    link.href=url.href;
+    link.target="_blank";
+    link.rel="noopener noreferrer";
+    node.append(link);
+    offset=match.index+raw.length;
+  }
+  part(text.slice(offset));
+}

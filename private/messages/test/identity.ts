@@ -1,3 +1,4 @@
+import {fixture} from "./socket.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -76,11 +77,10 @@ test("linked phone names, group senders and owner-only avatar changes", {timeout
   }
   const remove=Promise.withResolvers<void>();
   let thumbnails=0;
-  const upstream=await listen(createServer(async(req,res)=>{
+  const upstream=await fixture(t,jwk,async(req,res)=>{
     const url=new URL(req.url!,"http://localhost");
     const json=(data:unknown)=>res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(data));
-    if (url.pathname==="/keys") return json({keys:[{...jwk,kid:"1"}]});
-    assert.equal(req.headers.authorization,"Bearer matrix");
+    assert.equal(req.headers.authorization,undefined);
     if (url.pathname.endsWith("/sync")) {
       const since=url.searchParams.get("since");
       if (!since) return json({next_batch:"1",rooms:{join:{
@@ -93,6 +93,7 @@ test("linked phone names, group senders and owner-only avatar changes", {timeout
       if (since==="1") {
         await remove.promise;
         return json({next_batch:"2",rooms:{join:{[dm]:{timeline:{events:[
+          {...message,event_id:"$older",origin_server_ts:50},
           {type:"m.room.avatar",state_key:"",content:{}},
           {type:"m.room.power_levels",state_key:"",content:{users:{"@owner:messages.invalid":49}}}
         ]}}}}});
@@ -100,14 +101,14 @@ test("linked phone names, group senders and owner-only avatar changes", {timeout
       return;
     }
     if (url.pathname.endsWith("/messages")) return json({chunk:[message]});
-    if (url.pathname.endsWith("/thumbnail/messages.invalid/pic")) {
+    if (url.pathname.endsWith("/media/messages.invalid/pic")) {
       thumbnails++;
       return res.writeHead(200,{"Content-Type":"image/png","Content-Length":3}).end("png");
     }
     res.writeHead(404).end();
-  }));
-  const url=await listen(inbox({origin,issuer,audience,owner:"owner",upstream,identitySocket,
-    certs:upstream+"/keys",token:"matrix",bridge:{origin:upstream,key:"bridge"}}));
+  });
+  const url=await listen(inbox({origin,issuer,audience,owner:"owner",identitySocket,
+    ...upstream}));
   const post=async(path:string,data={})=>{
     const response=await fetch(url+path,{method:"POST",headers:{origin,"cf-access-jwt-assertion":owner,
       "content-type":"application/json"},body:JSON.stringify(data)});
@@ -155,6 +156,7 @@ test("linked phone names, group senders and owner-only avatar changes", {timeout
     if (!updated.avatar) break;
   }
   assert.equal(updated.avatar,undefined);
+  assert.equal(updated.preview.id,"$1","late history must not replace the current preview");
   assert.equal(updated.canRedactOthers,false);
   assert.equal((await avatar(dm,"pic")).ok,false);
   assert.equal(thumbnails,1);

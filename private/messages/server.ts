@@ -1,10 +1,9 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { readFileSync } from "node:fs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { assets, csp } from "./page.ts";
 import { Invalid, matrix } from "./matrix.ts";
-import { serveMedia } from "./stream.ts";
+import { serveMedia, mediaRange } from "./stream.ts";
 
 async function body(req:IncomingMessage, limit:number) {
   let size=0;
@@ -20,19 +19,10 @@ async function body(req:IncomingMessage, limit:number) {
 export function inbox(config: {
   origin:string; issuer:string; audience:string; owner:string; prober?:string;
   whatsappSelf?:string[]; identitySocket?:string;
-  certs?:string; upstream:string; token:string; bridge:{origin:string;key:string};
+  certs?:string; adapterSocket:string;
 }) {
   const keys=createRemoteJWKSet(new URL(config.certs ?? config.issuer+"/cdn-cgi/access/certs"));
   const backend=matrix(config);
-  async function connected() {
-    await backend.ready();
-    const response=await fetch(config.bridge.origin+"/_matrix/provision/v4/whoami?user_id=%40owner%3Amessages.invalid",{
-      headers:{Authorization:"Bearer "+config.bridge.key},signal:AbortSignal.timeout(5000),redirect:"error"
-    });
-    if (!response.ok) throw Error("Bridge unavailable");
-    const {logins}=await response.json();
-    return logins?.length===1 && (logins[0].state?.state_event ?? logins[0].state_event)==="CONNECTED";
-  }
   const server=createServer(async (req,res)=>{
     const start=performance.now();
     res.setHeader("Cache-Control","private, no-store");
@@ -56,16 +46,16 @@ export function inbox(config: {
     const route=req.url ?? "";
     try {
       if (route==="/health" && req.method==="GET" && (owner||prober)) {
-        const ok=await connected();
+        const ok=await backend.connected();
         return reply(ok?200:503,JSON.stringify({ok}));
       }
       if (!owner) return reply(403);
-      // Stop Synapse even if the browser leaves before response headers arrive.
+      // Stop the media stream even if the browser leaves before response headers arrive.
       function attachment(input:Record<string,unknown>) {
         const stop=new AbortController();
         res.once("close",()=>stop.abort());
         if (res.destroyed) stop.abort();
-        return backend.handle("/attachment",input,stop.signal);
+        return backend.handle("/attachment",input,stop.signal,req.method==="GET"?mediaRange(req):undefined);
       }
       if (req.method==="GET") {
         const asset=assets.get(route);
@@ -108,7 +98,7 @@ export function inbox(config: {
       const input=JSON.parse((await body(req,65536)).toString());
       if (!input || typeof input!=="object" || Array.isArray(input)) return reply(400);
       if (route==="/accounts") {
-        const ok=await connected();
+        const ok=await backend.connected();
         return reply(200,JSON.stringify([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:ok?"connected":"disconnected"}]));
       }
       const result=await (route==="/attachment" ? attachment(input) : backend.handle(route,input));
@@ -138,14 +128,12 @@ if (import.meta.main) {
   }
   const origin=new URL(required("INBOX_ORIGIN"));
   if (origin.protocol!=="https:") throw Error("https required");
-  const secret=(name:string)=>readFileSync("/run/secrets/"+name,"utf8").trim();
   const server=inbox({
     origin:origin.origin,issuer:"https://"+required("ACCESS_TEAM")+".cloudflareaccess.com",
     owner:required("OWNER_EMAIL"),audience:required("ACCESS_AUD"),prober:process.env.PROBER_ID,
     identitySocket:process.env.IDENTITY_SOCKET,
     whatsappSelf:process.env.WHATSAPP_SELF?.split(","),
-    upstream:"http://synapse:8008",token:secret("matrix_token"),
-    bridge:{origin:"http://whatsapp:29318",key:secret("pairing_key")}
+    adapterSocket:required("ADAPTER_SOCKET")
   });
   server.listen(8080,"0.0.0.0");
 }

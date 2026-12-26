@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node server.ts",
     "check": "tsc --noEmit",
-    "test": "node --test test/inbox.ts test/stream.ts test/navigation.ts test/mobile.ts test/typing.ts test/startup.ts test/identity.ts test/composer.ts",
+    "test": "node --test test/inbox.ts test/stream.ts test/navigation.ts test/mobile.ts test/typing.ts test/startup.ts test/identity.ts test/composer.ts test/browse.ts test/sending.ts test/viewer.ts",
     "build": "node build.ts",
     "deploy": "npm run build && cf deploy site"
   },

@@ -30,6 +30,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
     if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
     if(path.endsWith(".woff2")) return route.fulfill({path:"../../public/site/assets/inter-latin-c940764593d0.woff2",headers:{"access-control-allow-origin":"*"}});
     if(path==="/events") return route.fulfill({status:204});
+    if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
     if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
     if(path==="/chats") return route.fulfill({json:{items:[chat]}});
     if(path==="/chat") return route.fulfill({json:{participants:{items:[]}}});

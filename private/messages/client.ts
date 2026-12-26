@@ -1,18 +1,21 @@
 import * as connection from "./connection.ts";
 import { type Message, type Chat, type Account, type Page,
-  get, clock, date, today, unread, priority, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
+  get, linkedText, clock, date, today, unread, priority, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
 
-import {call, gesture, chatActions, messageActions, appendReactions, sendFailure} from "./actions.ts";
+import {call, bindMessage, clearSelection, gesture, chatActions, messageActions, appendReactions, sendFailure} from "./actions.ts";
 
 import {attachment} from "./media.ts";
 
-import {setupComposer, drafts, draft, compose, composer, clearPreview} from "./composer.ts";
+import {browse,loadPersonal} from "./browse.ts";
+import {setupViewer} from "./viewer.ts";
+import {arrangeAlbums,unpackAlbums} from "./albums.ts";
+import {restoreDrafts,saveDraft,clearComposer,setupComposer, drafts, draft, compose, composer, clearPreview} from "./composer.ts";
 
 const list = get("#list"), thread = get("#thread"), log = get("#history"), receipt = get("#receipt");
 const search = get<HTMLInputElement>("aside input"), find = get<HTMLInputElement>("#find input");
 const phone = matchMedia("(max-width:720px)");
 const accounts = new Map<string,Account>();
-let contactsAvailable:boolean|undefined, serverReadMarkers=false;
+let contactsAvailable:boolean|undefined;
 function label(a:Account) {
   const name=(v:Account)=>[v.bridge.type,v.user?.username || v.user?.fullName].filter(Boolean).join(" / ");
   const title=name(a);
@@ -27,6 +30,40 @@ function source(c:Chat) {
   if(!a && c.accountID.toLowerCase()===c.network.toLowerCase()) return c.network;
   const user = a?.user;
   return [c.network,user?.username || user?.fullName || c.accountID].filter(Boolean).join(" / ");
+}
+// Keep alerts inside this tab. No message data goes to the OS or browser storage.
+let alerts="off", alertTimer=0;
+try { alerts=localStorage.getItem("message-alerts") || "off"; } catch {}
+const banner=button("",()=>{});
+banner.id="inbox-alert";
+banner.hidden=true;
+banner.setAttribute("aria-live","polite");
+document.body.append(banner);
+function alertSetting() {
+  const label=el("label","In-app alerts "), choice=el("select");
+  for(const [id,text] of [["off","Off"],["priority","Priority"],["all","All"]]) choice.add(new Option(text,id));
+  choice.value=alerts;
+  choice.onchange=()=>{
+    alerts=choice.value;
+    banner.hidden=true;
+    try { localStorage.setItem("message-alerts",alerts); } catch {}
+  };
+  label.append(choice);
+  return label;
+}
+function notify(chat:string,important:boolean) {
+  if(expired || document.hidden || active?.id===chat || !(alerts==="all" || (alerts==="priority" && important))) return;
+  clearTimeout(alertTimer);
+  banner.hidden=false;
+  banner.textContent="Open new message";
+  banner.onclick=async()=>{
+    const version=threadVersion;
+    try {
+      const c=chats.get(chat) || await call<Chat>("chat",{chat});
+      if(!expired && version===threadVersion) openChat(c);
+    } catch { banner.textContent="Couldn’t open chat. Retry"; }
+  };
+  alertTimer=window.setTimeout(()=>banner.hidden=true,5000);
 }
 // The account filter applies to both streams and cross-network search.
 function filters() {
@@ -59,13 +96,34 @@ function filters() {
   }
   if(!accounts.size) menu.append(el("p",checking?"Checking accounts…":"Couldn’t load accounts. Try refreshing."));
   if(contactsAvailable!==undefined) menu.append(el("small",contactsAvailable?"Contacts available":"Contacts unavailable"));
+  menu.append(button("Saved messages",()=>{menu.hidePopover();browse(jump,undefined,"saved");}),alertSetting());
   const selected=accounts.get(account);
   get("#profile").classList.toggle("filtered",!!selected);
   search.placeholder=selected?"search "+label(selected):"search";
 }
 
+function showPreview(node:HTMLElement,c:Chat,hit?:Message) {
+  const d=!hit && !query ? drafts.get(c.id) : undefined;
+  const m=hit || c.preview;
+  node.hidden=false;
+  if(d && (d.text.trim() || d.reply)) {
+    node.replaceChildren(el("em","Draft: "),d.text.trim() || "Reply");
+  } else if(m) {
+    const sender=m.isSender ? "You" : !c.direct && m.senderName;
+    highlighted(node,(sender && !m.callType ? sender+": " : "")+preview(m),query);
+  } else node.hidden=true;
+}
+document.addEventListener("draftchange",e=>{
+  const chat=(e as CustomEvent<string>).detail;
+  const selector=".row[data-hit='']"+(chat?'[data-chat="'+CSS.escape(chat)+'"]':"");
+  for(const row of list.querySelectorAll<HTMLElement>(selector)) {
+    const c=chats.get(row.dataset.chat!);
+    if(c) showPreview(row.querySelector("p")!,c);
+  }
+});
+
 function row(c:Chat,hit?:Message) {
-  const b = button("",()=>openChat(c,hit));
+  const b = button("",()=>hit?jump(c,hit):openChat(c));
   b.className = unread(c) ? "row unread" : "row";
   b.dataset.chat = c.id;
   b.dataset.hit = hit?.id || "";
@@ -83,11 +141,9 @@ function row(c:Chat,hit?:Message) {
   const m = hit || c.preview, t = m?.timestamp || c.lastActivity;
   if (t) line.append(el("time",date(t)===today()?clock(t):new Date(t).toLocaleDateString([],{month:"short",day:"numeric"})));
   caption.append(line);
-  if (m) {
-    const snippet = el("p");
-    highlighted(snippet,(m.isSender && !m.callType ? "You: " : "")+preview(m),query);
-    caption.append(snippet);
-  }
+  const snippet=el("p");
+  showPreview(snippet,c,hit);
+  caption.append(snippet);
   const sameNetwork = [...accounts.values()].filter(a=>a.bridge.type===accounts.get(c.accountID)?.bridge.type);
   if (sameNetwork.length>1) line.insertBefore(el("small",source(c).split(" / ").slice(1).join(" / ")),line.querySelector("time"));
   b.append(avatar(c),caption);
@@ -172,13 +228,10 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
     const params={view:query?"all":view,query,account,background,active:active?.id};
     const [results,first]=await Promise.all([
       query && (!more || hitCursor) ? call<Page<Message>>("search",{query,account,cursor:more?hitCursor:undefined}) : undefined,
-      !more || firstCursor ? call<Page<Chat> & {revision:string;serverReadMarkers?:boolean}>("chats",{...params,cursor:firstCursor}) : undefined
+      !more || firstCursor ? call<Page<Chat> & {revision:string}>("chats",{...params,cursor:firstCursor}) : undefined
     ]);
     if (version!==listVersion) return;
-    if(first && !more) {
-      listRevision=first.revision;
-      serverReadMarkers=first.serverReadMarkers===true;
-    }
+    if(first && !more) listRevision=first.revision;
     if(first && contactsAvailable!==first.contactsAvailable) {
       contactsAvailable=first.contactsAvailable;
       filters();
@@ -286,7 +339,9 @@ function showTyping() {
 function header() {
   const c = active;
   if (!c) return;
-  if(serverReadMarkers && unreadAfter && c.lastReadID!==unreadAfter) clearUnreadDivider();
+  // The adapter advances the read marker on network confirmation,
+  // including replies acknowledged after this tab closes.
+  if (unreadAfter && c.lastReadID!==unreadAfter) clearUnreadDivider();
   const caption = el("div","","caption");
   const labels=el("span","","chat-labels"), typing=el("small","typing…");
   typing.id="typing";
@@ -294,7 +349,10 @@ function header() {
   caption.append(avatar(c),labels);
   const details=button("Conversation details",()=>chatActions(c,
     unread(c)?"Mark read":"Mark unread",c.isArchived?"Restore":"Archive chat",
-    ()=>change(c,"unread",!unread(c)),()=>change(c,"archive",!c.isArchived)));
+    ()=>change(c,"unread",!unread(c)),()=>change(c,"archive",!c.isArchived),
+    button(c.isPinned?"Unpin chat":"Pin chat",()=>{get<HTMLDialogElement>("dialog").close();void change(c,"pin",!c.isPinned);}),
+    button("Shared media",()=>{get<HTMLDialogElement>("dialog").close();browse(jump,c,"media");}),
+    button("Saved in this chat",()=>{get<HTMLDialogElement>("dialog").close();browse(jump,c,"saved");})));
   details.setAttribute("aria-label","Conversation details");
   details.title="Conversation details";
   details.replaceChildren(caption);
@@ -305,8 +363,10 @@ function header() {
 async function change(c:Chat,field:string,value:boolean) {
   for (const b of get("#actions").querySelectorAll("button")) b.disabled=true;
   try {
-    await call("state",{chat:c.id,field,value,message:c.preview?.id});
+    if(field==="pin") await call("personal",{chat:c.id,field,value});
+    else await call("state",{chat:c.id,field,value,message:c.preview?.id});
     if (active?.id===c.id) {
+      if (field==="pin") c.isPinned=value;
       if (field==="archive") c.isArchived=value;
       if (field==="unread") {
         if(!value) clearUnreadDivider();
@@ -340,16 +400,7 @@ function article(m:Message, byID:Map<string,Message>) {
   if (m.linkedMessageID) {
     const parent=byID.get(m.linkedMessageID);
     const quoted=quote(parent);
-    const b=button("Go to original message",()=>{
-      const original=Array.from(log.querySelectorAll("article")).find(el=>el.dataset.id===m.linkedMessageID);
-      if(!original) {
-        openChat(active,parent ?? {id:m.linkedMessageID!,chatID:m.chatID,timestamp:m.timestamp});
-        return;
-      }
-      original.scrollIntoView({block:"center"});
-      original.classList.add("match");
-      setTimeout(()=>{if(target?.id!==original.dataset.id) original.classList.remove("match");},1500);
-    });
+    const b=button("Go to original message",()=>jump(active!,parent ?? {id:m.linkedMessageID!,chatID:m.chatID,timestamp:m.timestamp}));
     b.setAttribute("aria-label","Go to original message");
     b.replaceChildren(quoted);
     bubble.append(b);
@@ -359,7 +410,7 @@ function article(m:Message, byID:Map<string,Message>) {
   if (m.callType) {
     body.className="call";
     body.append(icon(m.callType==="video"?"videoCall":"voiceCall"),el("span",preview(m)));
-  } else if (m.text) { body.className="captioned"; highlighted(body,m.text,target?.id===m.id ? query : ""); }
+  } else if (m.text) { body.className="captioned"; linkedText(body,m.text,target?.id===m.id ? query : ""); }
   const time=el("time",(m.editedTimestamp?"edited ":"")+clock(m.timestamp));
   time.dateTime=m.timestamp;
   if(!m.callType && m.isSender && m.status && m.status!=="failed") {
@@ -375,14 +426,15 @@ function article(m:Message, byID:Map<string,Message>) {
   appendReactions(m,bubble);
   const c=active!;
   const reply=()=>{
-    if (active?.id!==m.chatID || drafts.get(c.id)?.pending || c.isReadOnly) return;
+    if (active?.id!==m.chatID || c.isReadOnly) return;
     const d=drafts.get(c.id)!;
     if(d.reply?.id!==m.id) delete d.attempt;
     d.reply=m;
+    saveDraft(c.id);
     composer();
     draft.focus();
   };
-  const menu=()=>messageActions(m,bubble,reply,!!c.isReadOnly || !!drafts.get(c.id)?.pending);
+  const menu=()=>messageActions(m,bubble,reply,!!c.isReadOnly);
   item.append(bubble);
   if(m.isSender && m.status==="failed") {
     const warning=button("!",()=>sendFailure(m));
@@ -405,12 +457,14 @@ function article(m:Message, byID:Map<string,Message>) {
     quick.className="quick";
     item.append(quick);
   }
+  bindMessage(item,m,!!c.isReadOnly);
   gesture(bubble,()=>reply(),menu);
   return item;
 }
 // Insert before retained nodes rather than detaching a playing <video> on every sync.
 const rendered=new WeakMap<Element,string>();
 function renderHistory() {
+  unpackAlbums(log);
   const byID=new Map(messages.map(m=>[m.id,m]));
   const existing=new Map([...log.querySelectorAll("article")].map(item=>[item.dataset.id,item]));
   log.querySelectorAll(":scope > :not(article)").forEach(node=>node.remove());
@@ -446,6 +500,7 @@ function renderHistory() {
     log.prepend(more);
   } else if(messages.length) log.prepend(el("p","Start of synced history","history-edge"));
   else log.append(el("p","No synced messages","note"));
+  arrangeAlbums(log,messages);
 }
 
 type Anchor={id:string; offset:number};
@@ -481,6 +536,38 @@ function jumpLatest() {
 // persist message bodies or resurrect a truncated page with the wrong cursor.
 type Snapshot={items:Message[]; older?:string; newer?:string; position?:Anchor};
 const recent=new Map<string,Snapshot>();
+let origin:{chat:Chat;snapshot:Snapshot}|undefined;
+const returnButton=button("Return to reading",()=>{
+  if(origin) openChat(origin.chat,undefined,true,false,false,origin.snapshot);
+});
+returnButton.id="return-position";
+returnButton.hidden=true;
+get("footer").prepend(returnButton);
+function clearReturn() {
+  origin=undefined;
+  returnButton.hidden=true;
+}
+function jump(c:Chat,hit:Message) {
+  closeFind();
+  const position=anchor();
+  if(!origin && active && position) {
+    origin={chat:active,snapshot:{items:messages,older,newer,position}};
+    returnButton.hidden=false;
+  }
+  const row=active?.id===c.id && log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
+  if(!row) return openChat(c,hit);
+  row.scrollIntoView({block:"center"});
+  row.classList.add("match");
+  setTimeout(()=>{if(target?.id!==hit.id) row.classList.remove("match");},1500);
+}
+setupViewer(async m=>{
+  document.querySelector<HTMLDialogElement>("dialog.browse[open]")?.close();
+  const version=threadVersion;
+  try {
+    const c=active?.id===m.chatID ? active : chats.get(m.chatID) || await call<Chat>("chat",{chat:m.chatID});
+    if(!expired && version===threadVersion) jump(c,m);
+  } catch { receipt.textContent="Couldn’t open the original chat."; }
+},()=>messages,m=>active?.id===m.chatID?author(m):m.senderName || "View message");
 function remember() {
   if(!active || target || !messages.length) return;
   recent.delete(active.id);
@@ -494,19 +581,6 @@ function clearUnreadDivider() {
   log.querySelector(".unread-divider")?.remove();
 }
 
-// A confirmed reply covers only events through that reply, even if another
-// message arrives before the acknowledgement or the user switches chats.
-document.addEventListener("replysent",async event=>{
-  if(serverReadMarkers) return;
-  const {chat,message}=(event as CustomEvent).detail;
-  try {
-    await call("state",{chat,field:"unread",value:false,message});
-    if(active?.id===chat) clearUnreadDivider();
-    void load("refresh");
-  } catch {
-    if(active?.id===chat) receipt.textContent="Reply sent. Couldn’t update read status.";
-  }
-});
 // Only one page may be in flight for a thread. Preserve the reading position
 // against an actual bubble, including when dates or quoted messages change height.
 let paging=false, lastTop=0, queuedScroll=false, queuedForward=false, queuedRefresh=false;
@@ -668,7 +742,10 @@ window.addEventListener("popstate",()=>{
   if(history.state?.messages===session && route) openChat(route,undefined,true,false,true);
   else openChat(undefined,undefined,false,false,true);
 });
-function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistory=false) {
+function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistory=false,returning?:Snapshot) {
+  clearSelection();
+  banner.hidden=true;
+  if(!hit) clearReturn();
   if(!fromHistory && c && explicit) {
     route=c;
     if(history.state?.messages!==session) history.pushState({messages:session},"");
@@ -679,7 +756,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   latest.hidden=true;
   loadedCursors.clear();
   queuedRefresh=queuedScroll=queuedForward=false;
-  log.querySelectorAll("audio,video").forEach(node=>(node as HTMLMediaElement).pause());
+  log.querySelectorAll("video").forEach(node=>(node as HTMLMediaElement).pause());
   log.replaceChildren();
   clearPreview();
   clearTimeout(localTimer);
@@ -700,7 +777,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   draft.value=drafts.get(c.id)!.text;
   compose.hidden=true;
   receipt.textContent="";
-  const cached=!hit && !latestOnly && recent.get(c.id);
+  const cached=returning || (!hit && !latestOnly && recent.get(c.id));
   if(cached && (!unreadAfter || cached.position || cached.items.some(m=>m.id===unreadAfter))) {
     messages=cached.items;
     older=cached.older;
@@ -716,7 +793,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   } else void historyPage("first");
 }
 get("#back").onclick=back;
-setupComposer({active:()=>active,quote,accepted:chat=>{
+setupComposer({active:()=>active,quote,latestEditable:()=>messages.findLast(m=>m.isSender && m.canEdit && !!m.text),accepted:chat=>{
   recent.delete(chat);
   if(active?.id===chat) {
     closeFind();
@@ -754,14 +831,7 @@ async function searchThread(cursor?:string) {
     loading.remove();
     for (const hit of page.items) {
       if(hit.chatID!==active?.id) continue;
-      const item=button("",()=>{
-        closeFind();
-        const row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
-        if(!row) return openChat(active,hit);
-        row.scrollIntoView({block:"center"});
-        row.classList.add("match");
-        setTimeout(()=>{if(target?.id!==hit.id) row.classList.remove("match");},1500);
-      });
+      const item=button("",()=>jump(active!,hit));
       item.className="row";
       const caption=el("div","","caption"), line=el("div","","name"), text=el("p");
       line.append(el("strong",author(hit)),el("time",date(hit.timestamp)+" "+clock(hit.timestamp)));
@@ -798,6 +868,8 @@ function toggleFind() {
   find.focus();
 }
 get("#find button").onclick=closeFind;
+get("#browse-all").onclick=()=>browse(jump,undefined,"all",search.value);
+get("#browse-chat").onclick=()=>browse(jump,active,"all",find.value);
 find.oninput=()=>{resultVersion++;clearTimeout(localTimer);localTimer=window.setTimeout(searchThread,250);};
 get("#find").onsubmit=e=>{e.preventDefault();void searchThread();};
 search.oninput=()=>{listVersion++;clearTimeout(timer);timer=window.setTimeout(searchAll,250);};
@@ -850,6 +922,9 @@ document.addEventListener("messagechange",e=>{
 let expired=false;
 let catchup:{inbox:boolean;chat?:string}|undefined;
 reset();
+void loadPersonal().then(saved=>{if(!expired) restoreDrafts(saved);}).catch(()=>{
+  if(!expired) list.prepend(el("p","Couldn’t load drafts","note"));
+});
 // Update names in place while the user is searching.
 let contactsVersion=0;
 async function refreshContacts() {
@@ -1016,6 +1091,10 @@ window.addEventListener("pageshow",keyboardChanged);
 phone.addEventListener("change",scheduleViewport);
 scheduleViewport();
 const events=new EventSource("/events");
+events.addEventListener("incoming",e=>{
+  const data=JSON.parse(e.data);
+  notify(data.chat,data.priority);
+});
 
 events.addEventListener("error",()=>{catchup=undefined;connection.live(false);typingChat="";showTyping();});
 events.addEventListener("typing",e=>{
@@ -1063,8 +1142,11 @@ document.addEventListener("authexpired",()=>{
   ++resultVersion;
   clearTimeout(timer);
   clearTimeout(localTimer);
-  for(const d of drafts.values()) d.uploading?.abort();
-  clearPreview();
+  document.dispatchEvent(new Event("sessionexpired"));
+  clearReturn();
+  clearSelection();
+  banner.hidden=true;
+  clearComposer();
   for(const player of document.querySelectorAll<HTMLMediaElement>("audio,video")) player.pause();
   for(const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
   drafts.clear();

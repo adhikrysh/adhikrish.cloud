@@ -29,6 +29,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
       return;
     }
     const json=(data:unknown)=>res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(data));
+    if(path==="/personal") return json({drafts:{},pins:{},saved:[]});
     if(path==="/accounts") return json([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]);
     if(path==="/chats") {
       chats++;
@@ -78,10 +79,13 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   assert.ok(!scripts.includes("/voice.js"));
   const lake=await list.filter({hasText:"Lake"}).elementHandle();
   const background=page.waitForRequest(r=>r.url().endsWith("/chats"));
+  const incoming='event: incoming\ndata: {"chat":"lake","priority":true}\n\n';
+  events!.write(incoming);
   title="Trail";
   events!.write("data: refresh\n\n");
   await list.filter({hasText:"Trail"}).waitFor();
   assert.equal((await background).postDataJSON().background,true);
+  assert.ok(await page.locator("#inbox-alert").isHidden(),"in-app alerts should default to off");
   assert.ok(await lake.evaluate(row=>row.isConnected),"refresh discarded an unchanged chat");
   const reconnect=page.waitForRequest(r=>r.url().endsWith("/chats"));
   title="Summit";
@@ -150,6 +154,14 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   events!.write("data: refresh\n\n");
   await list.filter({hasText:"Row 31"}).waitFor();
   assert.ok(Math.abs(await anchor.evaluate(el=>el.getBoundingClientRect().top)-y)<2,"inbox jumped during refresh");
+  await page.locator("#profile").click();
+  await page.getByLabel("In-app alerts").selectOption("priority");
+  await page.locator("#profile").click();
+  events!.write(incoming);
+  const banner=page.getByRole("button",{name:"Open new message"});
+  await banner.click();
+  await page.locator("#identity").getByText("Lake").waitFor();
+  assert.ok(await banner.isHidden());
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
 });

@@ -1,14 +1,14 @@
 import {SendError} from "./connection.ts";
 import { type Message, type Chat, get, button, el, icon } from "./ui.ts";
-import { call, upload } from "./actions.ts";
+import { call, edit, upload } from "./actions.ts";
 
 type Item = {file:File; voice?:boolean; duration?:number; waveform?:number[]};
 type Draft = {
-  files?:Item[]; text:string; reply?:Message; pending?:boolean; receipt?:string;
+  files?:Item[]; text:string; reply?:Message; failed?:boolean; receipt?:string;
   uploading?:AbortController;
   attempt?:{transactionID:string; attachment?:Awaited<ReturnType<typeof upload>>};
 };
-type Callbacks = {active:()=>Chat|undefined; quote:(m:Message)=>HTMLElement; accepted:(chat:string)=>void};
+type Callbacks = {latestEditable?:()=>Message|undefined; active:()=>Chat|undefined; quote:(m:Message)=>HTMLElement; accepted:(chat:string)=>void};
 export const drafts=new Map<string,Draft>();
 export const compose=get<HTMLFormElement>("#compose"), draft=get<HTMLTextAreaElement>("#compose textarea");
 const log=get("#history"), receipt=get("#receipt"), attached=get("#attached"), outbox=el("div");
@@ -25,6 +25,79 @@ const discard=button("Discard recording",()=>recording?.finish(false),"close");
 let recording:{finish:(keep:boolean)=>void}|undefined;
 let previews:Item[]|undefined;
 const urls:string[]=[];
+const queues=new Map<string,Draft[]>();
+type SavedDraft={text:string;reply?:string};
+const writes=new Map<string,{timer?:number;busy?:boolean;dirty?:boolean;failed?:boolean}>();
+
+export function restoreDrafts(saved:Record<string,SavedDraft>={}) {
+  for(const [chat,value] of Object.entries(saved)) {
+    if(writes.has(chat)) continue;
+    const d=drafts.get(chat) ?? {text:""};
+    d.text=value.text;
+    if(value.reply) {
+      d.reply={id:value.reply,chatID:chat,text:"Earlier message",timestamp:""};
+    }
+    drafts.set(chat,d);
+    if(current()===d) {draft.value=d.text;composer();}
+  }
+  document.dispatchEvent(new Event("draftchange"));
+}
+
+// Look up a restored quote only when its chat is opened.
+const loadingQuotes=new WeakSet<Message>();
+function loadQuote(d:Draft,m:Message) {
+  if(m.timestamp || loadingQuotes.has(m)) return;
+  loadingQuotes.add(m);
+  void call<{items:Message[]}>("context",{chat:m.chatID,message:m.id}).then(({items})=>{
+    const match=items.find(item=>item.id===m.id);
+    if(match && d.reply===m) {
+      d.reply=match;
+      if(current()===d) composer();
+    }
+  }).catch(()=>{}); // The reply ID still works without a preview.
+}
+
+// Serialize writes within each chat so a slow save can't undo a later clear.
+async function flush(chat:string) {
+  const w=writes.get(chat), d=drafts.get(chat);
+  if(!w?.dirty || w.busy || !d) return;
+  clearTimeout(w.timer);
+  w.dirty=false;
+  w.busy=true;
+  const value=d.text || d.reply ? {text:d.text,reply:d.reply?.id} : null;
+  try { await call("personal",{chat,field:"draft",value}); w.failed=false; }
+  catch { w.failed=true; }
+  finally {
+    w.busy=false;
+    if(writes.get(chat)===w) {
+      if(w.dirty) void flush(chat);
+      else if(current()===d) draftWarning(w.failed);
+    }
+  }
+}
+const warning=el("small","","draft-warning");
+function draftWarning(failed=false) {
+  warning.replaceChildren();
+  if(failed) warning.append("Draft not synced. ",button("Retry save",()=>saveDraft(ui.active()!.id,true)));
+}
+export function saveDraft(chat:string,immediate=false) {
+  if(!writes.has(chat)) writes.set(chat,{});
+  const w=writes.get(chat)!;
+  clearTimeout(w.timer);
+  w.dirty=true;
+  if(immediate) void flush(chat);
+  else w.timer=window.setTimeout(()=>void flush(chat),350);
+  document.dispatchEvent(new CustomEvent("draftchange",{detail:chat}));
+}
+export function clearComposer() {
+  for(const w of writes.values()) clearTimeout(w.timer);
+  writes.clear();
+  for(const q of queues.values()) q[0]?.uploading?.abort();
+  queues.clear();
+  drafts.clear();
+  draftWarning();
+  clearPreview();
+}
 
 function releasePreviews() {
   attached.replaceChildren();
@@ -39,7 +112,7 @@ export function clearPreview() {
 }
 
 function showPreview(d:Draft) {
-  const files=d.pending ? undefined : d.files;
+  const files=d.files;
   attached.hidden=!files?.length;
   draft.placeholder=files?.length ? files.length>1?"caption for first file":"add a caption" : "message";
   if(files===previews) return;
@@ -57,6 +130,8 @@ function showPreview(d:Draft) {
       row.append(media);
     } else row.append(icon("file"));
     row.append(el("small",item.duration ? item.voice?"Voice message":"Audio file" : file.name));
+    row.title=file.name+" · "+Math.ceil(file.size/1024)+" KiB";
+    row.append(el("span",Math.ceil(file.size/1024)+" KiB","file-size"));
     if(i>0) row.append(button("Move "+file.name+" earlier",()=>{
       const next=files.slice();
       next.splice(i,1);
@@ -75,26 +150,37 @@ function showPreview(d:Draft) {
   });
 }
 
-function pendingBubbles(d:Draft) {
+function pendingBubbles(chat:string) {
   outbox.replaceChildren();
-  if(!d.pending) return;
-  const items=d.files?.length ? d.files : [undefined];
-  items.forEach((item,i)=>{
-    const row=el("article","","mine"), bubble=el("div","","bubble");
-    if(item) bubble.append(el("p",item.file.name));
-    if(!i && d.text) bubble.append(el("p",d.text));
-    bubble.append(el("small",i?"Queued":d.receipt));
-    if(!i && d.uploading) bubble.append(button("Cancel upload",()=>d.uploading?.abort()));
-    row.append(bubble);
-    outbox.append(row);
-  });
+  const queue=queues.get(chat);
+  if(!queue) return;
+  for(const d of queue) {
+    const items=d.files?.length ? d.files : [undefined];
+    items.forEach((item,i)=>{
+      const row=el("article","","mine"), bubble=el("div","","bubble");
+      if(item) bubble.append(el("p",item.file.name));
+      if(!i && d.text) bubble.append(el("p",d.text));
+      const head=!i && d===queue[0];
+      bubble.append(el("small",head?d.receipt:"Queued"));
+      if(head && d.uploading) bubble.append(button("Cancel upload",()=>d.uploading?.abort()));
+      if(head && d.failed) {
+        bubble.append(button("Retry",()=>void drain(chat,queue)),button("Dismiss",()=>{
+          queue.shift();
+          if(queue.length) void drain(chat,queue);
+          else {queues.delete(chat);composer();}
+        }));
+      }
+      row.append(bubble);
+      outbox.append(row);
+    });
+  }
 }
 
 export function composer() {
   const d=current();
   if(!d) return;
   const atEnd=log.scrollHeight-log.clientHeight-log.scrollTop<12;
-  const busy=!!d.pending || !!recording;
+  const busy=!!recording;
   draft.disabled=busy;
   draft.required=!d.files?.length;
   const empty=!d.text.trim() && !d.files?.length;
@@ -107,12 +193,14 @@ export function composer() {
   get<HTMLButtonElement>("#attach").disabled=busy;
   showPreview(d);
   if(audio) draft.placeholder="audio without caption";
-  pendingBubbles(d);
-  receipt.textContent=d.pending?"":captionBlocked?"WhatsApp drops audio captions. Remove the text or move another file first.":d.receipt || "";
+  pendingBubbles(ui.active()!.id);
+  draftWarning(writes.get(ui.active()!.id)?.failed);
+  receipt.textContent=captionBlocked?"WhatsApp drops audio captions. Remove the text or move another file first.":d.receipt || "";
   const box=get("#quote");
-  box.hidden=!d.reply || !!d.pending;
+  box.hidden=!d.reply;
+  if(d.reply) loadQuote(d,d.reply);
   if(d.reply) box.replaceChildren(ui.quote(d.reply),button("Cancel reply",()=>{
-    delete d.reply; delete d.attempt; composer();
+    delete d.reply; delete d.attempt; saveDraft(ui.active()!.id); composer();
   },"close"));
   draft.style.height="auto";
   draft.style.height=draft.scrollHeight+"px";
@@ -121,8 +209,23 @@ export function composer() {
 
 // Only the head of the queue can have an ambiguous result. Advance it
 // after Matrix acknowledges its transaction, keeping that ID across retries.
-async function submit(chat:string,d:Draft) {
-  d.pending=true;
+function enqueue(chat:string,d:Draft) {
+  const q=queues.get(chat) ?? [];
+  queues.set(chat,q);
+  q.push(d);
+  drafts.set(chat,{text:""});
+  draft.value="";
+  saveDraft(chat,true);
+  composer();
+  if(!phone.matches) draft.focus();
+  if(q.length===1) void drain(chat,q);
+}
+
+async function drain(chat:string,q:Draft[]) {
+  const d=q[0];
+  delete d.failed;
+  const active=()=>ui.active()?.id===chat && queues.get(chat)===q;
+  const repaint=()=>{if(active()) pendingBubbles(chat);};
   let accepted=false;
   try {
     do {
@@ -131,11 +234,11 @@ async function submit(chat:string,d:Draft) {
       if(item && !attempt.attachment) {
         d.uploading=new AbortController();
         d.receipt="Uploading…";
-        if(current()===d) composer();
+        repaint();
         const {file,...metadata}=item;
         const uploaded=await upload(file,percent=>{
           d.receipt=percent===100?"Finishing upload…":"Uploading "+percent+"%";
-          if(current()===d && outbox.querySelector("small")) outbox.querySelector("small")!.textContent=d.receipt;
+          if(active() && outbox.querySelector("small")) outbox.querySelector("small")!.textContent=d.receipt;
         },d.uploading.signal);
         d.uploading.signal.throwIfAborted();
         if(uploaded.type==="audio" && !asAudio(file)) uploaded.type="file";
@@ -143,7 +246,7 @@ async function submit(chat:string,d:Draft) {
         delete d.uploading;
       }
       d.receipt="Sending…";
-      if(current()===d) composer();
+      repaint();
       const result=await call<{messageID:string}>("send",{chat,text:d.text,message:d.reply?.id,...attempt});
       if(!result.messageID) throw Error("unexpected send response");
       accepted=true;
@@ -151,24 +254,36 @@ async function submit(chat:string,d:Draft) {
       d.files=d.files?.slice(1);
       d.text="";
       delete d.reply;
-      if(current()===d) draft.value="";
+      if(queues.get(chat)!==q) return;
     } while(d.files?.length);
-    delete d.receipt;
+    q.shift();
   } catch(error) {
+    d.failed=true;
     d.receipt=(accepted?"Earlier files were queued. ":"")+
       (d.uploading ? d.uploading.signal.aborted?"Upload cancelled. Remaining files kept.":"Upload failed. Remaining files kept."
         :"Send unconfirmed. "+(error instanceof SendError?error.message+" ":"")+"Check the conversation before retrying.");
   } finally {
     delete d.uploading;
-    d.pending=false;
-    if(current()===d) { composer(); if(!phone.matches) draft.focus(); }
-    if(accepted) ui.accepted(chat);
+    if(queues.get(chat)===q) {
+      const next=drafts.get(chat)!;
+      // Never overwrite text entered while the failed request was in flight.
+      if(d.failed && q.length===1 && !next.text && !next.reply && !next.files?.length && !(active() && recording)) {
+        q.shift();
+        drafts.set(chat,d);
+        if(active()) draft.value=d.text;
+        saveDraft(chat);
+      }
+      if(!q.length) queues.delete(chat);
+      if(ui.active()?.id===chat) composer();
+      if(accepted) ui.accepted(chat);
+      if(q.length && !d.failed) void drain(chat,q);
+    }
   }
 }
 
 function attach(files:File[]) {
   const d=current();
-  if(!d || d.pending || recording || ui.active()?.isReadOnly || compose.hidden || !files.length) return;
+  if(!d || recording || ui.active()?.isReadOnly || compose.hidden || !files.length) return;
   if(files.some(f=>!f.size || f.size>limit)) d.receipt="Choose nonempty files up to 16 MiB each";
   else {
     if(!d.files?.length) delete d.attempt;
@@ -182,7 +297,8 @@ export function setupComposer(callbacks:Callbacks) {
   ui=callbacks;
   outbox.id="outbox";
   outbox.setAttribute("role","status");
-  receipt.before(outbox);
+  receipt.before(outbox,warning);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden) for(const chat of writes.keys()) void flush(chat);});
   send.before(mic,discard,stop);
   picker.multiple=true;
   get("#attach").onclick=()=>picker.click();
@@ -199,11 +315,16 @@ export function setupComposer(callbacks:Callbacks) {
     const d=current();
     if(!d) return;
     d.text=draft.value;
+    saveDraft(ui.active()!.id);
     delete d.attempt;
     delete d.receipt;
     composer();
   };
   draft.onkeydown=e=>{
+    if(e.key==="ArrowUp" && !e.isComposing && !e.shiftKey && !draft.value && !current()?.files?.length && !current()?.reply) {
+      const last=ui.latestEditable?.();
+      if(last?.canEdit) { e.preventDefault(); edit(last); }
+    }
     if(e.key==="Enter" && !e.shiftKey && !e.isComposing && !phone.matches) {
       e.preventDefault();
       compose.requestSubmit();
@@ -212,17 +333,21 @@ export function setupComposer(callbacks:Callbacks) {
   compose.onsubmit=e=>{
     e.preventDefault();
     const chat=ui.active(),d=current();
-    if(!chat || !d || chat.isReadOnly || send.disabled || d.pending || recording || (!d.text.trim() && !d.files?.length)) return;
-    void submit(chat.id,d);
+    if(!chat || !d || chat.isReadOnly || send.disabled || recording || (!d.text.trim() && !d.files?.length)) return;
+    enqueue(chat.id,d);
   };
-  window.addEventListener("pagehide",()=>recording?.finish(false));
+  const flushDrafts=()=>{
+    for(const chat of writes.keys()) void flush(chat);
+  };
+  document.addEventListener("visibilitychange",()=>{if(document.hidden) flushDrafts();});
+  window.addEventListener("pagehide",()=>{flushDrafts();recording?.finish(false);});
 }
 
 // Permission, recording and finalisation all belong to the originating
 // draft. Navigating away discards the recording, even during permission UI.
 async function record() {
   const d=current();
-  if(!d || d.pending || recording || ui.active()?.isReadOnly) return;
+  if(!d || recording || ui.active()?.isReadOnly) return;
   let stream:MediaStream|undefined, node:AudioWorkletNode|undefined;
   let encoder:import("@audio/encode-opus").StreamEncoder|undefined;
   const context=new AudioContext(), parts:BlobPart[]=[], waveform:number[]=[];

@@ -1,0 +1,256 @@
+package runner_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	wa "go.mau.fi/mautrix-whatsapp/pkg/connector"
+	"go.mau.fi/whatsmeow"
+	b "maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
+	n "maunium.net/go/mautrix/bridgev2/networkid"
+	"maunium.net/go/mautrix/bridgev2/simplevent"
+	"maunium.net/go/mautrix/bridgev2/status"
+	"maunium.net/go/mautrix/event"
+	"messages/adapter/runner"
+)
+
+// Only the remote account is simulated. The upstream bridge, its mapping
+// database, room creation, message queue, store and Unix HTTP server are real.
+type account struct {
+	calls   atomic.Int32
+	reply   chan string
+	release chan struct{}
+}
+
+func (*account) Connect(context.Context)                       {}
+func (*account) Disconnect()                                   {}
+func (*account) LogoutRemote(context.Context)                  {}
+func (*account) IsLoggedIn() bool                              { return true }
+func (*account) IsThisUser(_ context.Context, u n.UserID) bool { return u == "self" }
+func (*account) GetUserInfo(_ context.Context, g *b.Ghost) (*b.UserInfo, error) {
+	name := string(g.ID)
+	return &b.UserInfo{Name: &name}, nil
+}
+func (*account) GetChatInfo(context.Context, *b.Portal) (*b.ChatInfo, error) {
+	name := "Chat"
+	kind := database.RoomTypeDM
+	return &b.ChatInfo{Name: &name, Type: &kind, Members: &b.ChatMemberList{IsFull: true, OtherUserID: "peer", MemberMap: b.ChatMemberMap{
+		"self": {EventSender: b.EventSender{Sender: "self", IsFromMe: true, SenderLogin: "self"}, Membership: event.MembershipJoin},
+		"peer": {EventSender: b.EventSender{Sender: "peer"}, Membership: event.MembershipJoin},
+	}}}, nil
+}
+func (*account) GetCapabilities(context.Context, *b.Portal) *event.RoomFeatures {
+	return &event.RoomFeatures{Reply: event.CapLevelFullySupported}
+}
+func (a *account) HandleMatrixMessage(ctx context.Context, msg *b.MatrixMessage) (*b.MatrixMessageResponse, error) {
+	a.calls.Add(1)
+	if msg.Content.Body == "refuse" {
+		return nil, errors.New("fixture refused send")
+	}
+	target := ""
+	if msg.ReplyTo != nil {
+		target = string(msg.ReplyTo.ID)
+	}
+	a.reply <- target
+	select {
+	case <-a.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &b.MatrixMessageResponse{DB: &database.Message{ID: "outbound", SenderID: "self", Timestamp: time.Now()}}, nil
+}
+
+func waitFor(t *testing.T, label string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for !check() {
+		if time.Now().After(deadline) {
+			t.Fatal(label)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestRoundTrip(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "loop-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	writeConfig(t, dir, wa.ExampleConfig)
+	t.Chdir(dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	t.Setenv("TMPDIR", dir)
+	br, s, err := runner.Open("config.yaml", "store", "@owner:messages.invalid", &wa.WhatsAppConnector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	log := br.Log.With().Str("sender", "secret-contact").Logger()
+	log.Info().Msg("private chat")
+	log.Debug().Err(errors.New("failed to download media: download failed with status code 410")).Str("url", "secret-path").Msg("Failed to reupload WhatsApp attachment")
+	log.Error().Err(errors.New("failed to reupload media: secret-file")).Msg("Failed to reupload WhatsApp attachment")
+	for _, failure := range []error{whatsmeow.ErrInvalidMediaEncSHA256, whatsmeow.ErrInvalidUnencryptedMediaSHA256} {
+		log.Debug().Err(fmt.Errorf("%w: %w", b.ErrMediaDownloadFailed, failure)).Msg("Failed to reupload WhatsApp attachment")
+	}
+	log.Error().Err(errors.New("secret-error")).Msg("Failed to reupload WhatsApp attachment")
+	paths, err := filepath.Glob(filepath.Join(dir, "media-diagnostics-*", "status"))
+	if err != nil || len(paths) != 1 {
+		t.Fatal("diagnostic file missing")
+	}
+	got, err := os.ReadFile(paths[0])
+	if err != nil || string(got) != "media download http_410\nmedia storage unknown\nmedia download ciphertext_hash\nmedia download unencrypted_hash\nmedia transfer unknown\n" {
+		t.Fatal("unexpected diagnostic output or privacy leak")
+	}
+	if err = br.StartConnectors(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer br.Stop()
+	user, err := br.GetUserByMXID(ctx, s.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &account{reply: make(chan string, 4), release: make(chan struct{}, 1)}
+	defer close(remote.release)
+	login, err := user.NewLogin(ctx, &database.UserLogin{ID: "self", RemoteName: "fixture"}, &b.NewLoginParams{LoadUserLogin: func(ctx context.Context, l *b.UserLogin) error { l.Client = remote; return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "bridge.sock")
+	stop := make(chan error, 1)
+	go func() { stop <- s.Serve(ctx, socket) }()
+	defer func() {
+		cancel()
+		if err := <-stop; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor(t, "socket", func() bool { _, err := os.Stat(socket); return err == nil })
+	tr := &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(c, "unix", socket)
+	}}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	request := func(method, path, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, "http://local"+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != want {
+			t.Fatalf("%s %s: %d %v %s", method, path, res.StatusCode, err, data)
+		}
+		return string(data)
+	}
+	recv := func(id n.MessageID) (room, eventID string) {
+		t.Helper()
+		result := login.QueueRemoteEvent(&simplevent.PreConvertedMessage{
+			EventMeta: simplevent.EventMeta{Type: b.RemoteEventMessage, PortalKey: n.PortalKey{ID: "peer", Receiver: "self"}, Sender: b.EventSender{Sender: "peer"}, CreatePortal: true},
+			ID:        id, Data: &b.ConvertedMessage{Parts: []*b.ConvertedMessagePart{{Type: event.EventMessage, Content: &event.MessageEventContent{MsgType: event.MsgText, Body: string(id)}}}},
+		})
+		if !result.Queued && !result.Success {
+			t.Fatalf("receive: %+v", result)
+		}
+		waitFor(t, "inbound persistence", func() bool {
+			return s.DB.QueryRow("SELECT room,id FROM events WHERE kind='m.room.message' AND json_extract(raw,'$.content.body')=?", id).Scan(&room, &eventID) == nil
+		})
+		waitFor(t, "upstream mapping", func() bool {
+			var mapped string
+			return br.DB.RawDB.QueryRow("SELECT mxid FROM message WHERE id=?", id).Scan(&mapped) == nil && mapped == eventID
+		})
+		return
+	}
+	room, inbound := recv("inbound")
+	base := "/rooms/" + room
+	send := func(body, txn string, want int) string {
+		t.Helper()
+		raw := request("PUT", base+"/send/m.room.message/"+txn, fmt.Sprintf(`{"msgtype":"m.text","body":%q,"m.relates_to":{"m.in_reply_to":{"event_id":%q}}}`, body, inbound), want)
+		if want != 200 {
+			return ""
+		}
+		var data struct {
+			ID string `json:"event_id"`
+		}
+		if err := json.Unmarshal([]byte(raw), &data); err != nil || data.ID == "" {
+			t.Fatalf("send response: %s", raw)
+		}
+		return data.ID
+	}
+	marker := func() string {
+		var m string
+		_ = s.DB.QueryRow("SELECT event_id FROM receipts WHERE room=? AND user=?", room, s.Owner).Scan(&m)
+		return m
+	}
+	statusOf := func(id string) string {
+		var state string
+		_ = s.DB.QueryRow("SELECT json_extract(raw,'$.content.status') FROM events WHERE kind='com.beeper.message_send_status' AND target=? ORDER BY seq DESC LIMIT 1", id).Scan(&state)
+		return state
+	}
+	checkSend := func(id, state string) {
+		t.Helper()
+		var stored string
+		if err := s.DB.QueryRow("SELECT status FROM sends WHERE event_id=?", id).Scan(&stored); err != nil || stored != state {
+			t.Fatalf("delivery state: got %q, expected %q: %v", stored, state, err)
+		}
+	}
+	send("offline", "offline", 503)
+	login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+	waitFor(t, "connected", func() bool { return strings.Contains(request("GET", "/health", "", 200), `"connected":true`) })
+	request("GET", base+"/messages", "", 200)
+	if marker() != "" {
+		t.Fatal("opening marked read")
+	}
+	failed := send("refuse", "txn-fail", 200)
+	waitFor(t, "missing failure", func() bool { return strings.HasPrefix(statusOf(failed), "FAIL") })
+	if marker() != "" {
+		t.Fatal("failed send marked read")
+	}
+	checkSend(failed, statusOf(failed))
+	send("refuse", "txn-fail", 500)
+	sent := send("!bridge logout", "txn-send", 200)
+	select {
+	case target := <-remote.reply:
+		if target != "inbound" {
+			t.Fatalf("reply destination %q", target)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reply not delivered to connector")
+	}
+	if marker() != "" || statusOf(sent) == "SUCCESS" {
+		t.Fatal("local acceptance confirmed send early")
+	}
+	checkSend(sent, "pending")
+	if send("!bridge logout", "txn-send", 200) != sent {
+		t.Fatal("duplicate pending send")
+	}
+	remote.release <- struct{}{}
+	waitFor(t, "missing confirmation", func() bool { return statusOf(sent) == "SUCCESS" })
+	checkSend(sent, "SUCCESS")
+	_, newer := recv("newer")
+	if marker() != sent || marker() == newer {
+		t.Fatalf("wrong read marker %s", marker())
+	}
+	if send("!bridge logout", "txn-send", 200) != sent || remote.calls.Load() != 2 {
+		t.Fatal("duplicate network attempt")
+	}
+	t.Logf("confirmed %s, refused %s, newer message unread, %d network sends", sent, failed, remote.calls.Load())
+}

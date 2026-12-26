@@ -8,17 +8,6 @@
 .visual video,.visual img,.visual button.photo { display:block; width:100%; height:100%; object-fit:contain; padding:0 }
 .visual button.photo { cursor:zoom-in }
 .visual button.photo:focus-visible { opacity:.75 }
-dialog.lightbox[open] {
-  display:flex; flex-direction:column; height:100dvh; margin:auto; border-radius:0;
-  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)
-}
-.lightbox header { flex:none; justify-content:end; font-size:var(--fs-small) }
-.lightbox header a { margin-right:auto }
-.lightbox header button { min-height:var(--chat-hit); min-width:var(--chat-hit) }
-.stage { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain }
-.stage img { display:block; width:100%; height:100%; object-fit:contain; cursor:zoom-in }
-.stage.enlarged img { max-width:none; width:200%; height:200%; cursor:zoom-out }
-
 .voice { width:var(--chat-audio); display:flex; align-items:center; gap:.6em }
 .voice button { min-width:var(--chat-hit); height:var(--chat-hit); font-size:var(--fs-small); font-variant-numeric:tabular-nums }
 .voice button.play { color:var(--chat-black); background:var(--text); border-radius:50% }
@@ -85,5 +74,90 @@ dialog.lightbox[open] {
   }
   .visual:not(.sticker) .photo img, .visual video:not([controls]) { object-fit:cover }
   .bubble:has(> .visual) > p:not(.captioned) { bottom:8px; right:8px }
-  .lightbox header { min-height:var(--chat-hit) }
+
 }
+
+dialog.lightbox[open] {
+  inset:0; width:100%; height:100dvh; max-width:none; max-height:none; margin:0;
+  border:0; border-radius:0; padding:0; overflow:hidden; background:var(--chat-black); color:var(--bright)
+}
+.stage { position:absolute; inset:0; touch-action:none; user-select:none; -webkit-user-select:none }
+.stage img,.stage video { display:block; width:100%; height:100%; max-width:none; object-fit:contain }
+.stage.enlarged img { cursor:grab }
+.stage.enlarged img:active { cursor:grabbing }
+.viewer-bar {
+  position:absolute; inset:0 0 auto; display:flex; align-items:center;
+  padding:calc(.55em + env(safe-area-inset-top)) calc(.8em + env(safe-area-inset-right)) 2em calc(1em + env(safe-area-inset-left));
+  background:linear-gradient(var(--chat-overlay),transparent); pointer-events:none
+}
+.lightbox button { color:inherit; width:var(--chat-hit); height:var(--chat-hit); border-radius:50%; pointer-events:auto }
+.lightbox button:is(:hover,:focus-visible) { background:var(--chat-overlay) }
+.lightbox svg { width:var(--fs-heading); height:var(--fs-heading) }
+.lightbox .viewer-origin {
+  width:auto; display:block; text-align:left; padding:0 .35em; margin-right:auto;
+  border-radius:var(--fs-micro); flex-shrink:1; font-size:var(--fs-small)
+}
+.viewer-origin > * { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.viewer-origin small { font-size:var(--fs-tiny); opacity:.85 }
+.viewer-prev,.viewer-next { position:absolute; top:50%; transform:translateY(-50%); background:var(--chat-overlay) }
+.viewer-prev { left:calc(.6em + env(safe-area-inset-left)) }
+.viewer-next { right:calc(.6em + env(safe-area-inset-right)) }
+.viewer-caption,.viewer-note {
+  position:absolute; left:50%; transform:translateX(-50%); bottom:calc(1em + env(safe-area-inset-bottom));
+  background:var(--chat-overlay); color:var(--bright); border-radius:var(--chat-corner);
+  padding:.55em 1em; font-size:var(--fs-small); white-space:pre-wrap; overflow-wrap:anywhere;
+  width:max-content; max-width:min(88%,var(--chat-wide)); max-height:25%; overflow:auto
+}
+.watching .viewer-caption { bottom:calc(var(--chat-bar) + env(safe-area-inset-bottom)) }
+.viewer-note { bottom:45% }
+.viewer-note button { width:auto; border-radius:var(--chat-corner) }
+.viewer-caption:empty,.viewer-note:empty { display:none }
+.viewer-bar,.viewer-caption,.viewer-prev,.viewer-next { transition:opacity .18s }
+.lightbox.quiet :is(.viewer-bar,.viewer-bar button,.viewer-caption,.viewer-prev,.viewer-next) { opacity:0; pointer-events:none }
+.visual .expand {
+  position:absolute; top:.3em; right:.3em; width:var(--chat-hit); height:var(--chat-hit);
+  color:var(--bright); background:var(--chat-overlay); border-radius:50%
+}
+.mini-player { display:flex; align-items:center; padding-inline:var(--chat-pad); background:var(--surface); flex:none }
+.mini-player button { height:var(--chat-hit); min-width:var(--chat-hit); color:var(--text) }
+.mini-player button:nth-child(2) { display:block; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left }
+.mini-player small { font-variant-numeric:tabular-nums }
+.album-row { max-width:var(--chat-wide); margin:0 auto .5em; display:flex }
+.album-row.mine { justify-content:flex-end }
+.album {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.14em;
+  width:min(78%,var(--chat-media)); border-radius:var(--chat-corner); overflow:hidden
+}
+.album article { min-width:0; margin:0; display:block; position:relative }
+.album article:first-child:nth-last-child(odd) { grid-column:span 2 }
+.album article .bubble { width:100%; max-width:none; border-radius:0; padding:0 }
+.album .bubble .attachment.visual { width:100%; margin:0; aspect-ratio:1!important; border-radius:0; max-height:none }
+.album article:first-child:nth-last-child(odd) .attachment.visual { aspect-ratio:2!important }
+.album .visual button.photo img { object-fit:cover }
+.album article .quick { display:none }
+.album .bubble > strong { position:absolute; top:.4em; left:.4em; background:var(--chat-overlay); padding:.2em .5em; border-radius:var(--chat-corner); z-index:1; pointer-events:none }
+.album article:is(.match,:focus-visible) { outline:.15em solid var(--text); outline-offset:-.15em; z-index:1 }
+
+/* The video is the bubble. Keep ordinary clips rectangular and use a
+   circular progress track instead of a native control strip for notes. */
+#history .bubble:has(> .visual video):not(:has(.captioned,blockquote,.reactions,strong)) {
+  padding:0; background:transparent; overflow:visible
+}
+#history .bubble > .visual.round-note {
+  width:min(60vw,var(--chat-audio)); border-radius:50%; margin-block:.25em
+}
+.round-note::after {
+  content:""; position:absolute; inset:0; pointer-events:none; border-radius:50%;
+  background:conic-gradient(var(--bright) var(--elapsed,0%),transparent 0);
+  mask-image:radial-gradient(closest-side,transparent 97%,var(--chat-black) 98%)
+}
+.round-note.playing .poster svg { opacity:0 }
+.round-note.playing .poster:focus-visible svg { opacity:.6 }
+.round-note .poster small { bottom:10%; left:50%; transform:translateX(-50%) }
+.round-note .expand { top:5%; right:50%; transform:translateX(50%); background:transparent }
+.round-note .expand svg { filter:drop-shadow(0 0 .2em var(--chat-black)) }
+#history .bubble:has(> .round-note) { background:transparent; color:var(--text); padding:0 }
+#history .bubble:has(> .round-note) > p:not(.captioned) {
+  position:static; background:none; width:fit-content; padding:0; margin-inline:auto
+}
+#history .bubble:has(> .round-note) time { color:var(--muted) }

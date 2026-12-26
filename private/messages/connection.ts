@@ -6,7 +6,7 @@ let first:number|undefined, opened:number|undefined, request:number|undefined, p
 let headers:number|undefined;
 let confirmed:number|undefined, lastSync:number|undefined, failed=0, unknown=0;
 let whatsapp="Checking", stream="Connecting", problem="", problemRoute="";
-const pending=new Map<string,{start:number;chat:string}>();
+const pending=new Map<string,number>();
 const early=new Map<string,{status:Message["status"],time:number}>();
 let sending=0, inboxVersion=0;
 const ms=(n?:number)=>n===undefined?"—":n<1 && n>0?"<1 ms":Math.round(n)+" ms";
@@ -61,16 +61,13 @@ export function live(open:boolean) {stream=open?"Live":"Reconnecting";render();}
 export function observe(id:string,status:Message["status"],time=performance.now()) {
   if(!status || status==="accepted") return;
   const attempt=pending.get(id);
-  if(!attempt) {
+  if(attempt===undefined) {
     if(sending && early.size<100) early.set(id,{status,time});
     return;
   }
   pending.delete(id);
   if(status==="failed") failed++;
-  else {
-    confirmed=Math.max(0,time-attempt.start);
-    document.dispatchEvent(new CustomEvent("replysent",{detail:{chat:attempt.chat,message:id}}));
-  }
+  else confirmed=Math.max(0,time-attempt);
   render();
 }
 
@@ -82,7 +79,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
   if(send){sending++;render();}
   let response:Response|undefined;
   try {
-    response=await fetch("/"+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error"});
+    response=await fetch("/"+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",keepalive:route==="personal" && "field" in data && data.field==="draft"});
     const received=performance.now();
     if(response.status===401 || response.status===403) document.dispatchEvent(new Event("authexpired"));
     if(!response.ok) throw Error("unavailable");
@@ -101,7 +98,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     if(send) {
       const id=result.messageID;
       if(pending.size>=100) {pending.delete(pending.keys().next().value!);unknown++;}
-      pending.set(id,{start,chat:(data as {chat:string}).chat});
+      pending.set(id,start);
       const seen=early.get(id);
       if(seen) observe(id,seen.status,seen.time);
     }

@@ -32,6 +32,10 @@ jobs:
       - run: npm run check
       - run: npx playwright install --with-deps chromium webkit
       - run: npm test
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: private/messages/adapter/go.mod
+          cache-dependency-path: private/messages/adapter/go.sum
       - run: bash ../infra/scripts/messages-test.sh
       - run: npm run build
       - uses: 1password/load-secrets-action@v2
