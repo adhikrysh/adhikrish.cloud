@@ -65,7 +65,16 @@ dialog.lightbox[open] {
 .bubble:has(video[controls]) > p:not(.captioned) { display:none }
 
 .attachment.visual.sticker { width:calc(3 * var(--chat-hit)); background:transparent }
-.bubble:has(> .sticker) { background:transparent; padding:0 }
+.bubble:has(> .sticker) { background:transparent; padding:0; max-width:min(78%, 16em) }
+.bubble:has(> .sticker) blockquote { background:var(--chat-incoming); color:var(--text) }
+.bubble:has(> .sticker) blockquote span {
+  white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+}
+.bubble:has(> .sticker) > p:not(.captioned) {
+  position:static; width:fit-content; padding:.2em 0 0; background:none;
+}
+.bubble:has(> .sticker) > p:not(.captioned) time { color:var(--muted) }
+.mine .bubble:has(> .sticker) > :is(.sticker,p:not(.captioned)) { margin-inline-start:auto }
 
 /* The inline frame is reserved before decoding. Keep the original in the viewer. */
 @media (max-width:720px) {
