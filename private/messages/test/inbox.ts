@@ -89,7 +89,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   const sent: Array<{body:string;url?:string;"m.relates_to"?:{"m.in_reply_to"?:{event_id:string}}}> = [];
   const unexpected:string[]=[];
   const transactions:string[]=[];
-  let redactions=0;
+  let redactions=0,editAttempts=0;
   const drafts:Record<string,unknown>={}, pins:Record<string,boolean>={};
   const saved=new Map<string,{chat:string;message:string}>();
   const upstream=await fixture(t,jwk,async(req,res)=>{
@@ -199,7 +199,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
       return json(history.find(m=>path.endsWith("/"+m.event_id)));
     if(path.startsWith("/rooms/"+first+"/redact/$mine/")) {
       assert.equal(req.method,"PUT");
-      redactions++;
+      if(++redactions===1) return res.writeHead(409).end(JSON.stringify({errcode:"SEND_FAILED"}));
       history.splice(history.findIndex(m=>m.event_id==="$mine"),1);
       return json({event_id:"$deleted"});
     }
@@ -208,6 +208,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
       const content=JSON.parse(body);
       if(content["m.relates_to"]?.rel_type==="m.replace") {
         assert.equal(content["m.relates_to"].event_id,"$mine");
+        if(++editAttempts===1) return res.writeHead(409).end(JSON.stringify({errcode:"SEND_FAILED"}));
         const mine=history.find(item=>item.event_id==="$mine")!;
         mine.content.body=content["m.new_content"].body;
         return json({event_id:"$edited"});
@@ -550,6 +551,9 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await action("Edit");
   await page.getByLabel("Edit text").fill("I’ll meet you at the station at eight.");
   await action("Save edit");
+  await page.getByText(/bridge reported a failure/).waitFor();
+  assert.equal(await page.getByLabel("Edit text").inputValue(),"I’ll meet you at the station at eight.");
+  await action("Save edit");
   await article("mine").getByText(/station at eight/).waitFor();
   await menu("mine");
   await shot("own-actions");
@@ -560,9 +564,13 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await menu("mine");
   await action("Delete");
   await action("Delete for everyone");
+  await page.getByText(/bridge reported a failure/).waitFor();
+  assert.ok(await article("mine").isVisible());
+  await shot("delete-failed");
+  await action("Delete for everyone");
   await article("mine").waitFor({state:"detached"});
-  assert.equal(redactions,1);
-  await page.getByText(/WhatsApp deletion is unconfirmed/).waitFor();
+  assert.equal(redactions,2);
+  await page.getByText(/Deletion confirmed/).waitFor();
   const failed=message("failed","I’ll bring the tickets.",0,true);
   failed.origin_server_ts=Date.now();
   history.push(failed);

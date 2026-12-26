@@ -1,14 +1,15 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {mkdirSync,writeFileSync} from "node:fs";
-import {chromium} from "playwright";
+import {chromium,webkit,devices} from "playwright";
 import {assets,csp} from "../page.ts";
 
-test("reply drafts, concurrent composition, ordered retries and partial forwarding",async t=>{
-  const browser=await chromium.launch();
+for(const mobile of [false,true]) test("reply drafts, ordered retries and partial forwarding on "+(mobile?"iPhone":"desktop"),async t=>{
+  const browser=await (mobile?webkit:chromium).launch();
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1100,height:750}});
+  const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1100,height:750}});
   page.setDefaultTimeout(5000);
+  const suffix=mobile?"-phone":"";
   const errors:string[]=[];
   page.on("pageerror",e=>errors.push(e.message));
   const chats=["Field notes","North","South"].map((title,i)=>({id:String(i),title,direct:true,network:"WhatsApp",accountID:"whatsapp"}));
@@ -41,11 +42,13 @@ test("reply drafts, concurrent composition, ordered retries and partial forwardi
     }
     if(path==="/delete" || path==="/react") {
       operations.push(req.postDataJSON());
+      if(path==="/delete" && operations.length===3) return route.fulfill({status:409,json:{errcode:"SEND_FAILED"}});
       return route.fulfill({json:{event_id:"$action"+operations.length}});
     }
     if(path==="/send") {
       sends.push(req.postDataJSON());
       if(sends.length===1) {await release.promise;return route.abort();}
+      if(sends.length===5 || sends.length===10) return route.fulfill({status:409,json:{errcode:"SEND_FAILED"}});
       if(sends.length===7) return route.abort();
       return route.fulfill({json:{messageID:"$sent"+sends.length}});
     }
@@ -56,6 +59,7 @@ test("reply drafts, concurrent composition, ordered retries and partial forwardi
   const action=(name:string)=>page.getByRole("button",{name,exact:true}).click();
   await page.locator("#list .row").filter({hasText:"Field notes"}).click();
   const input=page.locator("#compose textarea");
+  const submit=()=>mobile?page.getByRole("button",{name:"Send",exact:true}).tap():input.press("Enter");
   await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>("#compose textarea")?.value==="First");
   await page.locator("#quote").getByText(/Meet here/).waitFor();
   const saved=page.waitForResponse(r=>r.url().endsWith("/personal") && r.request().postDataJSON().value?.text==="First edit");
@@ -66,15 +70,15 @@ test("reply drafts, concurrent composition, ordered retries and partial forwardi
   await page.locator("#list .row").filter({hasText:"Field notes"}).click();
   await page.locator("#quote").getByText(/Meet here/).waitFor();
   assert.equal(await input.inputValue(),"First edit");
-  await input.press("Enter");
+  await submit();
   await input.fill("Second");
-  await input.press("Enter");
+  await submit();
   await input.fill("Third");
   assert.equal(sends.length,1);
   release.resolve();
   await page.getByText(/Send unconfirmed/).waitFor();
   assert.equal(await input.inputValue(),"Third");
-  await page.screenshot({path:"test/artifacts/ordered-retry.png"});
+  await page.screenshot({path:"test/artifacts/ordered-retry"+suffix+".png"});
   await action("Retry");
   await page.locator("#outbox article").first().waitFor({state:"detached"});
   assert.deepEqual(sends.map(s=>s.text),["First edit","First edit","Second"]);
@@ -92,11 +96,13 @@ test("reply drafts, concurrent composition, ordered retries and partial forwardi
   assert.equal(sends.length,3);
   await action("Send copies");
   await page.getByText(/Unconfirmed\. Check this chat/).waitFor();
-  await page.screenshot({path:"test/artifacts/forward-retry.png"});
+  await page.screenshot({path:"test/artifacts/forward-retry"+suffix+".png"});
+  await page.getByText(/bridge reported a failure/).waitFor();
   await action("Retry unconfirmed copies");
   await page.locator("dialog[open]").waitFor({state:"detached"});
-  assert.deepEqual(sends.slice(3).map(s=>s.chat),["1","1","2","2","2"]);
-  assert.equal(sends[6].transactionID,sends[7].transactionID);
+  assert.deepEqual(sends.slice(3).map(s=>s.chat),["1","1","2","2","1","2"]);
+  assert.notEqual(sends[4].transactionID,sends[7].transactionID);
+  assert.equal(sends[6].transactionID,sends[8].transactionID);
   assert.equal(sends[7].attachment?.fileName,"map.txt");
   assert.equal(uploads,1);
   const reaction=page.waitForResponse("https://messages.invalid/react");
@@ -108,8 +114,17 @@ test("reply drafts, concurrent composition, ordered retries and partial forwardi
   await action("Delete selected");
   assert.equal(operations.length,1);
   await action("Delete for everyone");
+  await page.locator("dialog blockquote.bad").waitFor();
+  await action("Delete for everyone");
   await page.locator("dialog[open]").waitFor({state:"detached"});
-  assert.deepEqual(operations.slice(1).map(o=>[o.message,o.confirm]),[["$1",true],["$2",true]]);
+  assert.deepEqual(operations.slice(1).map(o=>[o.message,o.confirm]),[["$1",true],["$2",true],["$2",true]]);
+  await input.fill("Keep this draft");
+  await submit();
+  await page.getByText(/bridge reported a failure/).waitFor();
+  assert.equal(await input.inputValue(),"Keep this draft");
+  await submit();
+  await page.locator("#outbox article").first().waitFor({state:"detached"});
+  assert.notEqual(sends[9].transactionID,sends[10].transactionID);
   assert.deepEqual(errors,[]);
-  writeFileSync("test/artifacts/sending.json",JSON.stringify(sends,null,2)+"\n");
+  writeFileSync("test/artifacts/sending"+suffix+".json",JSON.stringify(sends,null,2)+"\n");
 });

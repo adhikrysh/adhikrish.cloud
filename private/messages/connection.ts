@@ -6,8 +6,7 @@ let first:number|undefined, opened:number|undefined, request:number|undefined, p
 let headers:number|undefined;
 let confirmed:number|undefined, lastSync:number|undefined, failed=0, unknown=0;
 let whatsapp="Checking", stream="Connecting", problem="", problemRoute="";
-const pending=new Map<string,number>();
-const early=new Map<string,{status:Message["status"],time:number}>();
+const recentSends=new Set<string>();
 let sending=0, inboxVersion=0;
 const ms=(n?:number)=>n===undefined?"—":n<1 && n>0?"<1 ms":Math.round(n)+" ms";
 
@@ -42,7 +41,7 @@ function render() {
   get("#first-load").textContent=ms(first);
   get("#chat-time").textContent=ms(opened);
   get("#send-time").textContent=ms(confirmed);
-  get("#pending-count").textContent=String(pending.size+sending);
+  get("#pending-count").textContent=String(sending);
   get("#unknown-count").textContent=String(unknown);
   get("#failed-count").textContent=String(failed);
   get("#failed-count").classList.toggle("bad",failed>0);
@@ -58,19 +57,13 @@ window.addEventListener("offline",render);
 export function listShown() { first??=performance.now();render(); }
 export function chatShown(start:number) {opened=performance.now()-start;render();}
 export function live(open:boolean) {stream=open?"Live":"Reconnecting";render();}
-export function observe(id:string,status:Message["status"],time=performance.now()) {
-  if(!status || status==="accepted") return;
-  const attempt=pending.get(id);
-  if(attempt===undefined) {
-    if(sending && early.size<100) early.set(id,{status,time});
-    return;
-  }
-  pending.delete(id);
-  if(status==="failed") failed++;
-  else confirmed=Math.max(0,time-attempt);
-  render();
+export function observe(id:string,status:Message["status"]) {
+  if(status==="failed" && recentSends.delete(id)) {failed++;render();}
 }
 
+export class Rejected extends Error {
+  constructor(){ super("The WhatsApp bridge reported a failure."); }
+}
 export class SendError extends Error {}
 
 export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
@@ -82,6 +75,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     response=await fetch("/"+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",keepalive:route==="personal" && "field" in data && data.field==="draft"});
     const received=performance.now();
     if(response.status===401 || response.status===403) document.dispatchEvent(new Event("authexpired"));
+    if(response.status===409 && (await response.json()).errcode==="SEND_FAILED") throw new Rejected();
     if(!response.ok) throw Error("unavailable");
     const result=await response.json();
     if(version!==undefined && version!==inboxVersion) return result;
@@ -96,16 +90,15 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     if(route==="accounts") whatsapp=result[0]?.status==="connected"?"Connected":result[0]?.status==="disconnected"?"Disconnected":"Unknown";
     if(send && !result.messageID) throw Error("No acknowledgement");
     if(send) {
-      const id=result.messageID;
-      if(pending.size>=100) {pending.delete(pending.keys().next().value!);unknown++;}
-      pending.set(id,start);
-      const seen=early.get(id);
-      if(seen) observe(id,seen.status,seen.time);
+      confirmed=performance.now()-start;
+      if(recentSends.size>=100) recentSends.delete(recentSends.values().next().value!);
+      recentSends.add(result.messageID);
     }
     if(route==="messages"||route==="context") for(const m of result.items) if(m.isSender) observe(m.id,m.status);
     return result;
   } catch(error) {
     if(version!==undefined && version!==inboxVersion) throw error;
+    if(error instanceof Rejected) {if(send) failed++;throw error;}
     if(send) unknown++;
     if(route==="accounts") whatsapp="Unknown";
     if(route==="chats" || route==="accounts" || route==="messages" || send) {
@@ -116,7 +109,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
     if(send) throw new SendError(problem);
     throw error;
   } finally {
-    if(send) {sending--;if(!sending) early.clear();}
+    if(send) {sending--;}
     render();
   }
 }

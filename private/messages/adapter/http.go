@@ -129,14 +129,12 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	reaction := t == event.EventReaction
 	if target != "" {
 		original, err := (&intent{s, s.Owner}).GetEvent(ctx, room, target)
 		if err != nil {
 			respond(w, nil, err)
 			return
 		}
-		reaction = original.Type.Type == event.EventReaction.Type
 		if original.Sender != s.Owner {
 			powers, err := s.GetPowerLevels(ctx, room)
 			if err != nil || powers.GetUserLevel(s.Owner) < powers.Redact() {
@@ -167,13 +165,6 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			duplicate = true
-			var state string
-			if err := tx.QueryRow("SELECT status FROM sends WHERE event_id=?", e.ID).Scan(&state); err != nil {
-				return err
-			}
-			if state != "pending" && state != "SUCCESS" {
-				return errors.New("prior send failed")
-			}
 			return nil
 		}
 		if pending != nil {
@@ -188,20 +179,30 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 	if !duplicate {
 		result := s.br.QueueMatrixEvent(context.WithoutCancel(ctx), e)
 		if !result.Success && !result.Queued {
-			_, _ = s.DB.Exec("UPDATE sends SET status='failed',pending=NULL WHERE event_id=? AND status='pending'", e.ID)
-			w.WriteHeader(502)
-			return
+			err = s.write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+				_, err := tx.Exec("UPDATE sends SET status='failed',pending=NULL WHERE event_id=? AND status='pending'", e.ID)
+				return err
+			})
+			if err != nil {
+				respond(w, nil, err)
+				return
+			}
 		}
 	}
-	if reaction && !s.confirmReaction(ctx, e.ID) {
-		w.WriteHeader(http.StatusBadGateway)
-		return
+	switch s.awaitSend(ctx, e.ID) {
+	case "SUCCESS":
+		respond(w, object{"event_id": e.ID}, nil)
+	case "failed", "FAIL_PERMANENT", "FAIL_RETRIABLE":
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		respond(w, object{"errcode": "SEND_FAILED"}, nil)
+	default:
+		w.WriteHeader(http.StatusGatewayTimeout)
 	}
-	respond(w, object{"event_id": e.ID}, nil)
 }
 
-// Queue acceptance alone cannot tell the browser whether to refresh the badge.
-func (s *Store) confirmReaction(ctx context.Context, key id.EventID) bool {
+// A retry joins the original transaction. A timeout leaves its outcome unknown.
+func (s *Store) awaitSend(ctx context.Context, key id.EventID) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for {
@@ -210,14 +211,14 @@ func (s *Store) confirmReaction(ctx context.Context, key id.EventID) bool {
 		s.mu.Unlock()
 		var state string
 		if err := s.DB.QueryRowContext(ctx, "SELECT status FROM sends WHERE event_id=?", key).Scan(&state); err != nil {
-			return false
+			return ""
 		}
 		if state != "pending" {
-			return state == "SUCCESS"
+			return state
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return ""
 		case <-wake:
 		}
 	}

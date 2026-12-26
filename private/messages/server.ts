@@ -111,6 +111,8 @@ export function inbox(config: {
       reply(200,JSON.stringify(result));
     } catch(error) {
       if (res.headersSent || res.destroyed) return;
+      if (error instanceof Error && "errcode" in error && error.errcode==="SEND_FAILED")
+        return reply(409,JSON.stringify({errcode:"SEND_FAILED"}));
       if (error instanceof RangeError) return reply(413);
       if (error instanceof Invalid || error instanceof SyntaxError || error instanceof URIError) return reply(400);
       reply(503);
