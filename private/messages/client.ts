@@ -122,8 +122,34 @@ document.addEventListener("draftchange",e=>{
   }
 });
 
+const chatMenu=get("#chat-menu");
+function showChatMenu(c:Chat,x:number,y:number) {
+  const option=(name:string,glyph:string,field:string,value:boolean)=>{
+    const item=button(name,()=>{chatMenu.hidePopover();void change(c,field,value);});
+    item.prepend(icon(glyph));
+    return item;
+  };
+  chatMenu.replaceChildren(
+    option(unread(c)?"Mark as read":"Mark as unread",unread(c)?"read":"mail","unread",!unread(c)),
+    option(c.isPinned?"Unpin":"Pin to top","pin","pin",!c.isPinned),
+    option(c.isArchived?"Restore":"Archive",c.isArchived?"restore":"archive","archive",!c.isArchived)
+  );
+  chatMenu.showPopover();
+  const margin=8;
+  chatMenu.style.left=Math.max(margin,Math.min(x,innerWidth-chatMenu.offsetWidth-margin))+"px";
+  chatMenu.style.top=Math.max(margin,y+chatMenu.offsetHeight+margin>innerHeight?y-chatMenu.offsetHeight:y)+"px";
+  chatMenu.querySelector("button")?.focus({preventScroll:true});
+}
 function row(c:Chat,hit?:Message) {
   const b = button("",()=>hit?jump(c,hit):openChat(c));
+  if(!hit) {
+    b.addEventListener("click",e=>{
+      if(e.detail===2 && !phone.matches) {
+        e.stopImmediatePropagation();
+        showChatMenu(chats.get(c.id) ?? c,e.clientX,e.clientY);
+      }
+    },true);
+  }
   b.className = unread(c) ? "row unread" : "row";
   b.dataset.chat = c.id;
   b.dataset.hit = hit?.id || "";
@@ -217,6 +243,71 @@ async function checkAccounts(force=false) {
     accountsAsOf=0;
   } finally { checking=false; if(!expired) filters(); }
 }
+const overview=get("#empty");
+const stamp=(c:Chat)=>c.lastActivity || c.preview?.timestamp || "";
+function showOverview(items:Chat[]) {
+  const box=el("div","","overview");
+  const sorted=items.filter(unread).sort((a,b)=>(Date.parse(stamp(a))||0)-(Date.parse(stamp(b))||0));
+  const directed=sorted.filter(c=>!c.direct && c.directed);
+  const heading=el("h2",sorted.length ? sorted.length+" unread chat"+(sorted.length===1?"":"s") : "No unread chats");
+  if(directed.length) heading.append(el("span",", "+directed.length+" with mentions or replies"));
+  box.append(heading);
+  const first=directed.slice(0,3);
+  const rest=sorted.filter(c=>!first.includes(c));
+  const oldest=rest.filter(c=>stamp(c) && date(stamp(c))!==today()).slice(0,3);
+  const recent=rest.filter(c=>!oldest.includes(c)).reverse().slice(0,3);
+  const groups=first.length
+    ? [["Mentions and replies",first],[oldest.length?"Waiting longest":"Recent unread",oldest.length?oldest:recent]] as const
+    : [["Waiting longest",oldest],["Recent unread",recent]] as const;
+  for(const [title,group] of groups) {
+    if(!group.length) continue;
+    box.append(el("h3",title));
+    for(const c of group) {
+      const item=button("",()=>openChat(c)), caption=el("span","","caption");
+      const t=stamp(c), m=c.preview;
+      caption.append(el("strong",c.title));
+      if(m) caption.append(el("p",(m.isSender?"You: ":!c.direct && m.senderName?m.senderName+": ":"")+preview(m)));
+      item.append(caption);
+      if(t) {
+        const time=el("time",date(t)===today()?clock(t):date(t));
+        time.dateTime=t;
+        time.title="Last activity";
+        item.append(time);
+      }
+      box.append(item);
+    }
+  }
+  overview.replaceChildren(box);
+}
+// Priority can hide groups. Read the unread stream separately without loading any timelines.
+async function overviewForInbox() {
+  if(active || phone.matches || expired) return;
+  if(query || view==="archive") {
+    overview.replaceChildren(el("p","Select a conversation","note"));
+    return;
+  }
+  const version=listVersion;
+  if(view!=="priority" && !chatCursor) return showOverview([...chats.values()]);
+  if(!overview.children.length) overview.replaceChildren(el("p","Checking unread chats…","note"));
+  const items=new Map<string,Chat>(), seen=new Set<string>();
+  let cursor:string|undefined;
+  try {
+    do {
+      const page:Page<Chat>=await call("chats",{view:"unread",account,background:true,cursor});
+      if(version!==listVersion || active || phone.matches || expired) return;
+      for(const c of page.items) if(!c.isArchived && (!account || account===c.accountID)) items.set(c.id,c);
+      cursor=next(page);
+      if(cursor && seen.has(cursor)) throw Error("Repeated inbox cursor");
+      if(cursor) seen.add(cursor);
+    } while(cursor);
+    showOverview([...items.values()]);
+  } catch {
+    if(version===listVersion && !active && !expired) {
+      overview.replaceChildren(el("p","Couldn’t check unread chats","note"));
+    }
+  }
+}
+phone.addEventListener("change",overviewForInbox);
 async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
   const recovery=catchup;
   const version = ++listVersion;
@@ -303,7 +394,7 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
       active = first?.activeChat?.id===active.id ? first.activeChat : chats.get(active.id);
       header();
     }
-    if (!active && !phone.matches && mode==="reset" && !query && batch.length) openChat(batch[0],undefined,false);
+    void overviewForInbox();
     selectRow();
     if(first) {
       connection.listShown();
@@ -321,6 +412,7 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
   }
 }
 function reset() {
+  overview.replaceChildren();
   openChat();
   for (const b of document.querySelectorAll<HTMLButtonElement>("nav button")) b.setAttribute("aria-pressed",String(!query && b.dataset.view===view));
   void load();
@@ -769,7 +861,11 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   thread.hidden=!c;
   document.body.classList.toggle("open",!!c);
   selectRow();
-  if (!c) return finishRecovery();
+  if (!c) {
+    finishRecovery();
+    if(fromHistory) void overviewForInbox();
+    return;
+  }
   if(explicit && list.contains(document.activeElement)) log.focus({preventScroll:true});
   if (!drafts.has(c.id)) drafts.set(c.id,{text:""});
   messages=[];
@@ -878,6 +974,7 @@ document.onkeydown=e=>{
   if(expired || e.isComposing || document.querySelector("dialog[open]") || get("#accounts").matches(":popover-open")) return;
   const field=e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
   if(e.key==="Escape") {
+    if(chatMenu.matches(":popover-open")) return;
     if(!get("#find").hidden) closeFind();
     else if(search.value && (!phone.matches || !active)) {search.value="";searchAll();}
     else if(active) back();

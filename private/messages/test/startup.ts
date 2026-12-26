@@ -32,13 +32,18 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     if(path==="/personal") return json({drafts:{},pins:{},saved:[]});
     if(path==="/accounts") return json([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]);
     if(path==="/chats") {
-      chats++;
+      let body="";
+      for await (const chunk of req) body+=chunk;
+      const summary=JSON.parse(body).view==="unread";
+      if(!summary) chats++;
       await release.promise;
       if(chats===3) await catchUp.promise;
       return json({revision:title,items:[...Array.from({length:extra},(_,i)=>({
         accountID:"whatsapp",network:"WhatsApp",id:"row"+(extra-i),title:"Row "+(extra-i),direct:true
-      })),{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true},
-        {accountID:"whatsapp",network:"WhatsApp",id:"lake",title:"Lake",direct:true}]});
+      })),{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true,unreadCount:2,
+          preview:{text:"Can you check the route?",timestamp:new Date().toISOString()}},
+        {accountID:"whatsapp",network:"WhatsApp",id:"lake",title:"Lake",direct:true,isMarkedUnread:true,
+          preview:{text:"Still free on Saturday?",timestamp:"2022-01-05T11:00:00Z"}}]});
     }
     if(path==="/messages") return json({items:[{id:"$1",chatID:"ridge",text:title,timestamp:new Date().toISOString()}]});
     res.writeHead(404).end();
@@ -69,7 +74,16 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   release.resolve();
   const list=page.locator("#list .row");
   await list.filter({hasText:"Ridge"}).waitFor();
-  if(!mobile) await page.locator("article").waitFor();
+  assert.ok(await page.locator("#thread").isHidden());
+  assert.equal(requests.filter(path=>path==="/messages").length,0);
+  if(mobile) assert.ok(await page.locator("#empty").isHidden());
+  else {
+    await page.locator("#empty strong").first().waitFor();
+    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Lake","Ridge"]);
+    await page.screenshot({path:"test/artifacts/overview.png"});
+    await page.locator("#empty").getByText("Ridge").click();
+    await page.locator("article").waitFor();
+  }
   await page.waitForLoadState("networkidle");
   assert.equal(chats,1,"opening the event stream duplicated the initial list");
   const scripts=requests.filter(k=>k.endsWith(".js"));
@@ -106,6 +120,21 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   openLate.resolve();
   await list.filter({hasText:"Base camp"}).waitFor();
   assert.equal(chats,5);
+  if(!mobile) {
+    await list.filter({hasText:"Base camp"}).dblclick();
+    const menu=page.locator("#chat-menu");
+    await menu.waitFor();
+    assert.deepEqual(await menu.locator("button").allTextContents(),["Mark as read","Pin to top","Archive"]);
+    await page.screenshot({path:"test/artifacts/chat-menu.png"});
+    await page.keyboard.press("Escape");
+    await menu.waitFor({state:"hidden"});
+    assert.ok(await page.locator("#thread").isVisible());
+    await list.filter({hasText:"Base camp"}).dblclick();
+    const pin=page.waitForRequest(r=>r.url().endsWith("/personal") && r.postDataJSON()?.field==="pin");
+    await menu.getByText("Pin to top").click();
+    assert.deepEqual((await pin).postDataJSON(),{chat:"ridge",field:"pin",value:true});
+    await menu.waitFor({state:"hidden"});
+  }
   const selected=page.locator("nav [aria-pressed=true]");
   assert.equal(await selected.getAttribute("data-view"),"priority");
   const all=page.waitForResponse(r=>r.url().endsWith("/chats") && r.request().postDataJSON().view==="all");
@@ -162,6 +191,28 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   await banner.click();
   await page.locator("#identity").getByText("Lake").waitFor();
   assert.ok(await banner.isHidden());
+  if(!mobile) {
+    const old={id:"old",title:"Older reply",network:"WhatsApp",accountID:"whatsapp",direct:false,
+      unreadCount:1,lastActivity:"2020-01-02T12:00:00Z"};
+    await page.route("**/chats",route=>{
+      const {view,cursor}=route.request().postDataJSON();
+      const data=view==="unread" && cursor ? {items:[old,
+        {...old,id:"mention",title:"Design team",directed:true,lastActivity:new Date().toISOString()}
+      ]} : {
+        items:[{...old,id:"new",title:"New reply",lastActivity:new Date().toISOString()},
+          {...old,id:"arch",title:"Archived",isArchived:true}],
+        hasMore:true,oldestCursor:"100"
+      };
+      return route.fulfill({json:data});
+    });
+    await page.locator('[data-view="priority"]').click();
+    await page.locator("#empty").getByText("Older reply").waitFor();
+    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Design team","Older reply"]);
+    assert.equal(await page.locator("#empty h2").textContent(),"3 unread chats, 1 with mentions or replies");
+    assert.equal(await page.locator("#empty").getByText("All unread").count(),0);
+    await page.locator('[data-view="unread"]').click();
+    assert.equal(await selected.getAttribute("data-view"),"unread");
+  }
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
 });
