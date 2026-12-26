@@ -346,7 +346,8 @@ footer { position:relative }
 .overview .caption { display:grid; grid-template-columns: minmax(0, 28%) minmax(0,1fr); align-items:baseline; gap:1em }
 .overview .caption p { margin:0 }
 .overview strong { font-size:var(--fs-small); font-weight:500 }
-.overview h3 { font-size:var(--fs-small); font-weight:450; margin:1.8em 0 .5em; color:var(--muted) }
+.overview h3.pill { margin:2em 0 .55em; font-weight:500; padding:.12em .8em; border-radius:1em }
+.overview .note { text-align:left; padding:1em 0 }
 .overview > button { width:100%; padding:.65em 0; gap:.85em; text-align:left; color:var(--text) }
 .overview > button:is(:hover,:focus-visible) strong { color:var(--bright); text-decoration:underline }
 .overview time { white-space:nowrap }
