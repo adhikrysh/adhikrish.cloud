@@ -121,7 +121,8 @@ the adapter returns success only after storing the bridge confirmation.
 on timeout or lost response, manual retry reuses the transaction ID and
 waits for that same send. a recorded failure returns `409 SEND_FAILED`.
 manual retry then uses a new ID. check the original app before retrying.
-failed edits keep the editor open and failed deletions leave the original
+[send diagnostics](connection.ts) match live failures by message ID even
+when they arrive before the send response. failed edits keep the editor open and failed deletions leave the original
 visible. batch delete and forwarding skip previously confirmed items.
 
 [forwarding](actions.ts) sends new copies after recipient review. a separate
