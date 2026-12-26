@@ -7,7 +7,8 @@ import {call, bindMessage, clearSelection, gesture, chatActions, messageActions,
 import {attachment} from "./media.ts";
 
 import {browse,loadPersonal} from "./browse.ts";
-import {setupViewer} from "./viewer.ts";
+import {placeSpeakers,resetSpeakers,senderDetails,speakerLabels,tint} from "./speakers.ts";
+import {source as mediaSource,setupViewer} from "./viewer.ts";
 import {arrangeAlbums,unpackAlbums} from "./albums.ts";
 import {restoreDrafts,saveDraft,clearComposer,setupComposer, drafts, draft, compose, composer, clearPreview} from "./composer.ts";
 
@@ -487,10 +488,28 @@ async function change(c:Chat,field:string,value:boolean) {
 
 // A search has its own results. The timeline remains live until a specific hit is opened.
 let messages:Message[] = [], older:string|undefined, newer:string|undefined, unreadAfter:string|undefined;
-function author(m:Message) { return m.isSender?"You":(active?.direct ? active.title : m.senderName) || active?.title || ""; }
+let speakerLabel=speakerLabels([]);
+function showSender(m:Message) {
+  const chat=active;
+  if(!chat || chat.id!==m.chatID || !m.senderID) return;
+  const id=m.senderID,name=speakerLabel(m);
+  senderDetails(m,name,()=>browse(jump,chat,"all","",{id,name}));
+}
+function author(m:Message) { return m.isSender?"You":(active?.direct ? active.title : speakerLabel(m)); }
 function quote(m?:Message) {
   const block=el("blockquote");
-  if(m) block.append(el("b",author(m)),el("span",preview(m)));
+  if(m) {
+    if(m.senderID && !active?.direct && !m.isSender) tint(block,m.senderID);
+    if(["image","sticker"].includes(m.attachments?.[0]?.type || "")){
+      const thumb=el("img");
+      thumb.alt="";
+      thumb.loading="lazy";
+      thumb.onerror=()=>thumb.remove();
+      thumb.src=mediaSource(m);
+      block.append(thumb);
+    }
+    block.append(el("b",author(m)),el("span",preview(m)));
+  }
   else block.textContent="Earlier message";
   return block;
 }
@@ -498,9 +517,19 @@ function article(m:Message, byID:Map<string,Message>) {
   const item=el("article","",m.isSender?"mine":""), bubble=el("div","","bubble");
   item.dataset.id=m.id;
   if (target?.id===m.id) item.classList.add("match");
-  if (!active?.direct && !m.isSender && m.senderName && m.senderName!==active?.title) bubble.append(el("strong",m.senderName));
+  if(!active?.direct && !m.isSender && (m.senderID || m.senderName)) {
+    const label=author(m), name=el("strong",label,"speaker-name");
+    if(m.senderID) {
+      tint(name,m.senderID);
+      const link=button(label,()=>showSender(m));
+      link.setAttribute("aria-haspopup","dialog");
+      name.replaceChildren(link);
+    }
+    item.setAttribute("aria-label","From "+label);
+    bubble.append(name);
+  }
   if (m.linkedMessageID) {
-    const parent=byID.get(m.linkedMessageID);
+    const parent=byID.get(m.linkedMessageID) ?? m.replyPreview;
     const quoted=quote(parent);
     const b=button("Go to original message",()=>jump(active!,parent ?? {id:m.linkedMessageID!,chatID:m.chatID,timestamp:m.timestamp}));
     b.setAttribute("aria-label","Go to original message");
@@ -567,6 +596,7 @@ function article(m:Message, byID:Map<string,Message>) {
 const rendered=new WeakMap<Element,string>();
 function renderHistory() {
   unpackAlbums(log);
+  speakerLabel=speakerLabels(messages);
   const byID=new Map(messages.map(m=>[m.id,m]));
   const existing=new Map([...log.querySelectorAll("article")].map(item=>[item.dataset.id,item]));
   log.querySelectorAll(":scope > :not(article)").forEach(node=>node.remove());
@@ -575,8 +605,8 @@ function renderHistory() {
   let day="", cursor=log.firstElementChild;
   function together(i:number) {
     const a=messages[i], b=messages[i+1];
-    return !!a && !!b && !a.callType && !b.callType && a.id!==unreadAfter && a.isSender===b.isSender && (a.isSender || active?.direct || !!a.senderName && a.senderName===b.senderName) &&
-      Date.parse(b.timestamp)-Date.parse(a.timestamp)<300000 && dates[i]===dates[i+1];
+    return !!a && !!b && !a.callType && !b.callType && a.id!==unreadAfter && a.isSender===b.isSender && (a.isSender || active?.direct || !!a.senderID && a.senderID===b.senderID) &&
+      Date.parse(b.timestamp)-Date.parse(a.timestamp)<600000 && dates[i]===dates[i+1];
   }
   for (const [i,m] of messages.entries()) {
     if (dates[i]!==day) {
@@ -585,7 +615,8 @@ function renderHistory() {
     }
     if(i && messages[i-1].id===unreadAfter) log.insertBefore(el("p","Unread messages","day pill unread-divider"),cursor);
     const old=existing.get(m.id);
-    const key=JSON.stringify([m,m.linkedMessageID && byID.get(m.linkedMessageID),target?.id===m.id]);
+    const parent=m.linkedMessageID && (byID.get(m.linkedMessageID) ?? m.replyPreview);
+    const key=JSON.stringify([m,author(m),parent,parent && author(parent),target?.id===m.id]);
     const reuse=old && rendered.get(old)===key && old===cursor;
     const item=reuse?old:article(m,byID);
     item.classList.toggle("continued",together(i-1));
@@ -603,6 +634,7 @@ function renderHistory() {
   } else if(messages.length) log.prepend(el("p","Start of synced history","history-edge"));
   else log.append(el("p","No synced messages","note"));
   arrangeAlbums(log,messages);
+  if(active && !active.direct) placeSpeakers(log,byID,speakerLabel,showSender);
 }
 
 type Anchor={id:string; offset:number};
@@ -638,22 +670,25 @@ function jumpLatest() {
 // persist message bodies or resurrect a truncated page with the wrong cursor.
 type Snapshot={items:Message[]; older?:string; newer?:string; position?:Anchor};
 const recent=new Map<string,Snapshot>();
-let origin:{chat:Chat;snapshot:Snapshot}|undefined;
+const origins:{chat:Chat;snapshot:Snapshot}[]=[];
 const returnButton=button("Return to reading",()=>{
+  const origin=origins.pop();
+  returnButton.hidden=!origins.length;
   if(origin) openChat(origin.chat,undefined,true,false,false,origin.snapshot);
 });
 returnButton.id="return-position";
 returnButton.hidden=true;
 get("footer").prepend(returnButton);
 function clearReturn() {
-  origin=undefined;
+  origins.length=0;
   returnButton.hidden=true;
 }
 function jump(c:Chat,hit:Message) {
   closeFind();
   const position=anchor();
-  if(!origin && active && position) {
-    origin={chat:active,snapshot:{items:messages,older,newer,position}};
+  if(active && position) {
+    if(origins.length>=10) origins.shift();
+    origins.push({chat:active,snapshot:{items:messages,older,newer,position}});
     returnButton.hidden=false;
   }
   const row=active?.id===c.id && log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
@@ -848,7 +883,7 @@ window.addEventListener("popstate",()=>{
 function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistory=false,returning?:Snapshot) {
   clearSelection();
   banner.hidden=true;
-  if(!hit) clearReturn();
+  if(!hit && !returning) clearReturn();
   if(!fromHistory && c && explicit) {
     route=c;
     if(history.state?.messages!==session) history.pushState({messages:session},"");
@@ -860,6 +895,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   loadedCursors.clear();
   queuedRefresh=queuedScroll=queuedForward=false;
   log.querySelectorAll("video").forEach(node=>(node as HTMLMediaElement).pause());
+  resetSpeakers();
   log.replaceChildren();
   clearPreview();
   clearTimeout(localTimer);
@@ -1251,6 +1287,7 @@ document.addEventListener("authexpired",()=>{
   clearTimeout(timer);
   clearTimeout(localTimer);
   document.dispatchEvent(new Event("sessionexpired"));
+  resetSpeakers();
   clearReturn();
   clearSelection();
   banner.hidden=true;

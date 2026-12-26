@@ -1,6 +1,8 @@
 type Message = {
   callType?:"voice"|"video"|"unknown";
   id:string; chatID:string; timestamp:string; senderID?:string; senderName?:string; isSender?:boolean;
+  senderAvatar?:string;
+  replyPreview?:Pick<Message,"id"|"senderID"|"senderName"|"isSender"|"text"|"timestamp"|"attachments"|"chatID">;
   editedTimestamp?:string; canEdit?:boolean; canDelete?:boolean;
   reactions?:{key:string; count:number; mine?:string}[];
   status?:"accepted"|"sent"|"failed"|"delivered";

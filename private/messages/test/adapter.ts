@@ -7,7 +7,8 @@ const chat="!fixture:messages.invalid";
 const backend=matrix({adapterSocket:process.argv[2],whatsappSelf:["@whatsapp_lid-123:messages.invalid"]});
 try {
   await backend.ready();
-  if(process.argv[3]==="browse") await checkBrowse();
+  if(process.argv[3]==="speakers" || process.argv[3]==="removed") await checkSpeakers(process.argv[3]==="removed");
+  else if(process.argv[3]==="browse") await checkBrowse();
   else if(process.argv[3]==="personal") await checkPersonal();
   else if(process.argv[3]==="priority") {
     const page=await backend.handle("/context",{chat,message:"$before"}) as any;
@@ -151,4 +152,39 @@ async function checkPersonal() {
   await backend.handle("/personal",{chat,field:"pin",value:false});
   assert.deepEqual(await backend.handle("/personal",{}),{drafts:{},pins:{[chat]:false},saved:[]});
   console.log("draft and pin persisted across gateway restart, redaction removed saved and reply targets");
+}
+
+async function checkSpeakers(removed:boolean) {
+  const page=await backend.handle("/messages",{chat}) as any;
+  const find=(id:string)=>page.items.find((m:any)=>m.id===id);
+  const avatar=(message:string,version="speaker")=>backend.handle("/avatar",{chat,message,version}) as Promise<Response>;
+  const quote=find("$quote");
+  assert.equal(find("$before"),undefined);
+  assert.equal(quote.senderName,"Taylor");
+  if(removed) {
+    assert.equal(quote.senderAvatar,undefined);
+    assert.equal(quote.replyPreview,undefined);
+    assert.equal((await avatar("$quote")).status,404);
+    console.log("removed avatar overrides stale membership and deleted original loses its preview");
+    return;
+  }
+  assert.equal(quote.senderAvatar,"speaker");
+  const response=await avatar("$quote");
+  assert.equal(response.headers.get("Content-Type"),"image/png");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync("test/fixtures/contact0.png"));
+  await assert.rejects(avatar("$quote","note"),Invalid);
+  for(const id of ["$photo","$reply","$otherEvent","$change"]) assert.equal((await avatar(id)).status,404);
+  assert.equal(quote.replyPreview.id,"$before");
+  assert.equal(quote.replyPreview.senderName,"Taylor");
+  assert.equal(quote.replyPreview.text,"evening tickets");
+  assert.equal(find("$quoteHidden").replyPreview,undefined);
+  assert.equal(find("$quoteDeleted").replyPreview,undefined);
+  assert.equal(find("$quoteLong").replyPreview.text,"🌳".repeat(240));
+  const voice=find("$quoteVoice").replyPreview;
+  assert.equal(voice.isSender,true);
+  assert.deepEqual(voice.attachments,[{type:"audio",voice:true,fileName:"voice.ogg"}]);
+  assert.equal(voice.replyPreview,undefined);
+  const context=await backend.handle("/context",{chat,message:"$quote"}) as any;
+  assert.deepEqual(context.items.find((m:any)=>m.id==="$quote").replyPreview,quote.replyPreview);
+  console.log("validated current sender photo and bounded edited same-room reply previews");
 }

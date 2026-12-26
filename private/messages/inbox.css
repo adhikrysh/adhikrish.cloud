@@ -354,3 +354,50 @@ footer { position:relative }
 @media (max-width:960px) {
   .overview .caption { display:block }
 }
+
+/* One bottom-aligned portrait stays in view for each run of group messages. */
+.with-speaker {
+  position:relative; padding-inline-start:calc(var(--speaker-size) + var(--speaker-gap));
+}
+.speaker-rail {
+  position:absolute; top:0; left:0; display:flex; flex-direction:column-reverse;
+  pointer-events:none; z-index:2;
+}
+.speaker-rail button {
+  pointer-events:auto; position:sticky; bottom:0; padding:0; background:none;
+  width:var(--chat-hit); flex:none; justify-content:start;
+}
+.portrait {
+  position:relative; display:grid; place-items:center; border-radius:50%; overflow:hidden;
+  width:var(--speaker-size); height:var(--speaker-size); font-size:var(--fs-tiny);
+  font-weight:600; color:var(--speaker); background:color-mix(in srgb,var(--speaker) 22%,var(--chat-black));
+}
+.portrait img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.bubble > .speaker-name {
+  display:block; color:var(--speaker,var(--bright)); font-size:var(--fs-small);
+  line-height:1.35; font-weight:600; margin-bottom:.1em;
+}
+.bubble .speaker-name button { display:block; padding:0; background:none; font:inherit; text-align:start }
+.bubble:has(>.visual) > .speaker-name { padding:.28em .55em }
+.bubble:has(>.sticker,>.round-note) > .speaker-name { padding:0 }
+.speaker-name button:hover { text-decoration:underline }
+#history .album .speaker-name { position:absolute; padding:.2em .5em; pointer-events:auto }
+#history .album .speaker-name button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#history .album .speaker-name { max-width:90% }
+#thread blockquote { border-inline-start:.2em solid var(--speaker,var(--muted)); text-align:start }
+#thread blockquote b { color:var(--speaker,inherit) }
+#thread .mine blockquote { --speaker:var(--bg) !important }
+#thread blockquote img { float:left; margin-inline-end:.55em; width:var(--speaker-size); height:var(--speaker-size); border-radius:.35em; object-fit:cover }
+dialog.speaker-card {
+  width:min(94vw,22em); padding:1em; margin:auto; border-radius:var(--chat-corner);
+  background:var(--raised); color:var(--bright); text-align:center;
+}
+.speaker-card .portrait { width:4em; height:4em; margin:0 auto .55em; font-size:var(--fs-title) }
+.speaker-card strong { display:block; color:var(--speaker); font-size:var(--fs-heading); overflow-wrap:anywhere }
+.speaker-card button:first-child { position:absolute; top:.25em; right:.25em; width:var(--chat-hit); height:var(--chat-hit) }
+.speaker-card button:last-child { gap:.6em; margin:.85em auto 0; min-height:var(--chat-hit) }
+@media (max-width:720px) {
+  .with-speaker { --speaker-size:var(--speaker-small) }
+  .with-speaker > .bubble { min-width:0; max-width:calc(100% - var(--speaker-gap)) }
+  .with-speaker .speaker-rail button { width:calc(var(--speaker-size) + var(--speaker-gap)) }
+}

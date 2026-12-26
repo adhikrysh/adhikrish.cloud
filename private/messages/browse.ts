@@ -42,7 +42,7 @@ function midnight(day:string,next=false) {
   return d.getTime();
 }
 
-export function browse(jump:Jump,chat?:Chat,initial:keyof typeof types="all",phrase="") {
+export function browse(jump:Jump,chat?:Chat,initial:keyof typeof types="all",phrase="",person?:{id:string;name:string}) {
   const panel=el("dialog","","browse"), head=el("header"), form=el("form"), body=el("div","","matches");
   const title=chat?.title || (initial==="saved"?"Saved messages":"Search messages");
   panel.setAttribute("aria-label",title);
@@ -61,6 +61,7 @@ export function browse(jump:Jump,chat?:Chat,initial:keyof typeof types="all",phr
   const addPerson=(id:string,name:string)=>{
     if(![...sender.options].some(o=>o.value===id)) sender.add(new Option(name,id));
   };
+  if(person) {addPerson(person.id,person.name);sender.value=person.id;}
   if(chat) void call<Chat>("chat",{chat:chat.id}).then(details=>{
     for(const p of details.participants?.items || []) addPerson(p.id,p.fullName || p.username || p.id);
   }).catch(()=>{ /* Results also supply recent senders. */ });

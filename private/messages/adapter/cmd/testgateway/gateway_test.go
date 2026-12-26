@@ -316,6 +316,43 @@ func TestGateway(t *testing.T) {
 	verify("browse")
 	put("removePhoto", "m.room.redaction", peer, 7500, map[string]any{"redacts": "$photo"})
 	verify("personal")
+
+	picture, err := os.Open("../../../test/fixtures/contact0.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer picture.Close()
+	const avatar = "mxc://messages.invalid/speaker"
+	if err = db.PutMedia(avatar, "image/png", picture); err != nil {
+		t.Fatal(err)
+	}
+	ghost := db.GhostIntent("456")
+	if err = ghost.SetDisplayName(ctx, "Taylor (WA)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = ghost.SetAvatarURL(ctx, avatar); err != nil {
+		t.Fatal(err)
+	}
+	if err = ghost.EnsureJoined(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	// Place the original outside both the current history and context page.
+	for i := range 55 {
+		incoming(fmt.Sprintf("filler%d", i), int64(8000+i), map[string]any{})
+	}
+	incoming("quote", 8100, reply("$before"))
+	incoming("quoteVoice", 8101, reply("$reply"))
+	incoming("quoteHidden", 8102, reply("$otherEvent"))
+	incoming("quoteDeleted", 8103, reply("$photo"))
+	put("long", "m.room.message", peer, 8104, map[string]any{"msgtype": "m.text", "body": strings.Repeat("🌳", 5000)})
+	incoming("quoteLong", 8105, reply("$long"))
+	verify("speakers")
+	// The old membership still carries the avatar. Removal must win.
+	if err = ghost.SetAvatarURL(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	put("removeOriginal", "m.room.redaction", peer, 8200, map[string]any{"redacts": "$before"})
+	verify("removed")
 	t.Log("a failed send left the marker untouched, a confirmed reply advanced it through the reply only with the tab closed")
 	cancel()
 	select {
