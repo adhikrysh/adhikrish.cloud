@@ -40,7 +40,15 @@ time { flex:none; font-variant-numeric:tabular-nums }
 .unread time, .unread p { color:var(--bright) }
 .unread .name:after { content:""; width:8px; height:8px; flex:none; border-radius:50%; background:var(--bright) }
 .note, .day, .more { display:block; margin:12px auto; text-align:center }
-#thread > header { min-height:calc(var(--chat-hit) + .25em); flex:none; width:100%; max-width:calc(var(--chat-wide) + 2 * var(--chat-pad)); padding:0 var(--chat-pad); margin-inline:auto }
+#thread > header {
+  flex:none; min-height:calc(var(--chat-hit) + .25em); margin-bottom:.35em;
+  padding-inline:max(var(--chat-pad), (100% - var(--chat-wide)) / 2);
+  border-bottom:1px solid var(--line);
+}
+@media (min-width:721px) {
+  #thread > header { min-height:calc(var(--chat-hit) + var(--fs-title)); margin-bottom:.6em }
+  #thread #identity strong { font-size:var(--fs-heading); font-weight:500; color:var(--bright) }
+}
 #identity { min-width:0; gap:12px; flex:1; font-size:var(--fs-body) }
 #actions { gap:4px }
 #back { display:none }
@@ -202,7 +210,7 @@ aside header form { flex:1; min-width:0; margin:0; border-radius:var(--chat-corn
 .row:hover .avatar .network { background:var(--surface) }
 .row[aria-current] .avatar .network { background:var(--raised) }
 .row { align-items:center; gap:14px }
-#identity .avatar { width:calc(2 * var(--fs-small)); height:calc(2 * var(--fs-small)); font-size:var(--fs-tiny) }
+
 #identity .network svg { width:var(--fs-tiny); height:var(--fs-tiny) }
 #actions button { min-width:var(--chat-hit); min-height:var(--chat-hit) }
 #identity button:hover strong { color:var(--bright) }
@@ -233,7 +241,7 @@ dialog.context { width:min(290px,94vw) }
 .context .sheet header button { width:var(--chat-hit); justify-content:center }
 @media (pointer:coarse), (max-width:720px) {
   .quick { display:none }
-  #identity .avatar { width:calc(2 * var(--fs-body)); height:calc(2 * var(--fs-body)); font-size:var(--fs-tiny) }
+
   dialog.context { width:100% }
   .context .sheet { padding:10px 14px calc(12px + env(safe-area-inset-bottom)) }
   .context .sheet > button { font-size:var(--fs-body) }
@@ -332,17 +340,16 @@ footer { position:relative }
 }
 #chat-menu button { width:100%; justify-content:start; gap:.85em; color:inherit; font-size:var(--fs-small); min-height:var(--chat-hit) }
 #chat-menu button:is(:hover,:focus-visible) { background:var(--line) }
-.overview { width:min(100%,36em); padding:var(--chat-pad); color:var(--text); min-width:0 }
+.overview { width:min(100%,40em); padding:var(--chat-pad); color:var(--text); min-width:0 }
 .overview h2 { font-size:var(--fs-title); font-weight:500; color:var(--bright) }
 .overview h2 span { color:var(--muted); font-weight:400 }
-.overview .caption { display:flex; align-items:baseline; gap:.75em }
+.overview .caption { display:grid; grid-template-columns: minmax(0, 28%) minmax(0,1fr); align-items:baseline; gap:1em }
 .overview .caption p { margin:0 }
-.overview strong { flex:none; max-width:50%; font-size:var(--fs-small); font-weight:500 }
+.overview strong { font-size:var(--fs-small); font-weight:500 }
 .overview h3 { font-size:var(--fs-small); font-weight:450; margin:1.8em 0 .5em; color:var(--muted) }
 .overview > button { width:100%; padding:.65em 0; gap:.85em; text-align:left; color:var(--text) }
 .overview > button:is(:hover,:focus-visible) strong { color:var(--bright); text-decoration:underline }
 .overview time { white-space:nowrap }
 @media (max-width:960px) {
   .overview .caption { display:block }
-  .overview strong { max-width:100% }
 }

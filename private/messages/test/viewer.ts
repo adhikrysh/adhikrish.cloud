@@ -56,10 +56,13 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   await album.waitFor();
   assert.equal(await album.locator("article").count(),3);
   const header=(await page.locator("#thread > header").boundingBox())!;
-  assert.ok(header.height<=51);
+  assert.equal(await page.locator("#thread > header").evaluate(n=>getComputedStyle(n).borderBottomWidth),"1px");
+  assert.ok((await page.locator("#history").boundingBox())!.y>=header.y+header.height+5);
+  if(mobile) assert.ok(header.height<=52);
   if(!mobile) {
     assert.ok(Math.abs((await page.locator("#thread").boundingBox())!.width-976)<1);
-    assert.equal((await page.locator("#identity .avatar").boundingBox())!.width,28);
+    assert.ok(header.height>=64 && header.height<=76);
+    assert.equal((await page.locator("#identity .avatar").boundingBox())!.width,44);
   }
   assert.ok((await page.locator("#actions button").first().boundingBox())!.height>=44);
   mkdirSync("test/artifacts",{recursive:true});
