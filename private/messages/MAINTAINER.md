@@ -36,7 +36,8 @@ stays text. the inbox reuses unchanged rows in the current tab.
 
 desktop starts with [all unarchived unread chats](client.ts) in the overview,
 including groups outside priority. the overview lists up to three chats per
-section, newest activity first. mentions and replies stay until cleared.
+section. each group shows its newest unread mention or reply, sorted by
+that message’s time. selecting it opens its context without marking it read.
 direct messages need an incoming preview from the last seven days that
 passes the [automated alert filter](ui.ts). older chats remain in unread.
 a double-click on an inbox row opens read, pin and archive actions. on phones

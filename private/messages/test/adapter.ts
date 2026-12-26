@@ -22,6 +22,12 @@ try {
     };
     assert.equal(backend.rooms.get(chat)?.direct,false);
     await verify("priority",true);
+    const group=backend.rooms.get(chat)!;
+    assert.equal(group.preview?.id,"$newer");
+    assert.equal(group.directedMessage?.id,"$groupMention");
+    const context=await backend.handle("/context",{chat,message:group.directedMessage.id}) as any;
+    assert.ok(context.items.some((m:any)=>m.id===group.directedMessage?.id));
+    await verify("priority",true);
     await backend.handle("/state",{chat,field:"archive",value:true});
     await verify("archive",true);
     await verify("priority",false);

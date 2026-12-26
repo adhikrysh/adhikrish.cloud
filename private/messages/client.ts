@@ -249,7 +249,8 @@ const recentWindow=7*24*60*60*1000;
 function showOverview(items:Chat[]) {
   const box=el("div","","overview");
   const sorted=items.filter(unread).sort((a,b)=>(Date.parse(stamp(b))||0)-(Date.parse(stamp(a))||0));
-  const directed=sorted.filter(c=>!c.direct && c.directed);
+  const directedTime=(c:Chat)=>Date.parse(c.directedMessage?.timestamp ?? "") || 0;
+  const directed=sorted.filter(c=>!c.direct && c.directed).sort((a,b)=>directedTime(b)-directedTime(a));
   const heading=el("h2",sorted.length ? sorted.length+" unread chat"+(sorted.length===1?"":"s") : "No unread chats");
   if(directed.length) heading.append(el("span",", "+directed.length+" with mentions or replies"));
   box.append(heading);
@@ -267,15 +268,20 @@ function showOverview(items:Chat[]) {
     if(!group.length) continue;
     box.append(el("h3",title,"pill"));
     for(const c of group) {
-      const item=button("",()=>openChat(c)), caption=el("span","","caption");
-      const t=stamp(c), m=c.preview;
+      const hit=c.direct ? undefined : c.directedMessage;
+      const item=button("",()=>hit?jump(c,hit):openChat(c)), caption=el("span","","caption");
+      const m=c.direct ? c.preview : hit, t=m?.timestamp;
       caption.append(el("strong",c.title));
       if(m) caption.append(el("p",(m.isSender?"You: ":!c.direct && m.senderName?m.senderName+": ":"")+preview(m)));
+      else {
+        item.disabled=true;
+        caption.append(el("p","Message unavailable"));
+      }
       item.append(caption);
       if(t) {
         const time=el("time",date(t)===today()?clock(t):date(t));
         time.dateTime=t;
-        time.title="Last activity";
+        time.title=hit?"Mention or reply":"Last activity";
         item.append(time);
       }
       box.append(item);
@@ -806,6 +812,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     }
   } catch {
     if(version===threadVersion) {
+      if(mode==="first" && target) log.replaceChildren(el("p","Message unavailable","note"));
       if(mode==="older" && edge?.isConnected) {
         edge.disabled=false;
         edge.textContent="Retry loading earlier messages";

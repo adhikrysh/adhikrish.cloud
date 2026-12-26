@@ -14,7 +14,7 @@ type Room = {
   snapshot?: boolean;
   ephemeral?: {events: Event[]};
   state?: {events: Event[]}; timeline?: {events: Event[]}; account_data?: {events: Event[]};
-  unread_notifications?: {notification_count?: number; directed?: boolean};
+  unread_notifications?: {notification_count?: number; directed?: boolean; directed_message?: Event};
 };
 type Batch = {
   next_batch: string;
@@ -59,6 +59,7 @@ export function sync(
     const title=roomNames.get(chat);
     chat.title = (chat.direct && names.title(chat.id,title)) || title || "WhatsApp";
     chat.isPinned = pins.get(chat) ?? names.pinned(chat.id) ?? favourites.has(chat);
+    if(chat.directedMessage?.senderID) chat.directedMessage.senderName=names.sender(chat.directedMessage.senderID);
     const sender=previewSender.get(chat);
     if (sender && chat.preview) chat.preview.senderName=names.sender(sender);
   }
@@ -146,12 +147,16 @@ export function sync(
       if (e.type === "m.fully_read") chat.lastReadID = e.content.event_id;
       if (e.type === "m.marked_unread") chat.isMarkedUnread = !!e.content.unread;
     }
+    if (room.unread_notifications) {
+      const hit=room.unread_notifications.directed_message;
+      chat.directed = room.unread_notifications.directed === true;
+      chat.directedMessage = chat.directed && hit ? convert(hit,id) ?? undefined : undefined;
+    }
     applyNames(chat);
     // Only suppress its badge for an actual phone reply. A local send
     // can still fail, so wait for the private marker for web replies.
     const phoneReply = chat.preview?.isSender && previewSender.get(chat)!==owner;
     chat.unreadCount = phoneReply ? 0 : room.unread_notifications?.notification_count ?? chat.unreadCount;
-    if (room.unread_notifications) chat.directed = room.unread_notifications.directed === true;
     rooms.set(id, chat);
     // A snapshot also arrives for changes to typing, pins and read markers.
     // Only announce a new incoming preview, never the initial sync or a removal.
