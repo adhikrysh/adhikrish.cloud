@@ -166,7 +166,7 @@ async function startWorker() {
   port = 20000 + Math.floor(Math.random() * 20000);
   worker = Bun.spawn(["npx", "vite", "dev", "--mode", "test", "--port", String(port), "--strictPort"], {
     cwd: root,
-    env: { ...env, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, AI_CONFIGS_URL: `http://127.0.0.1:${github.port}`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
+    env: { ...env, WISPR_TEST_URL: "http://127.0.0.1:"+wispr.port, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, AI_CONFIGS_URL: `http://127.0.0.1:${github.port}`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
     stdout: "pipe", stderr: "pipe",
   });
   for (let i = 0; i < 100; i++) {
@@ -252,6 +252,7 @@ afterAll(async () => {
   await stopWorker();
   jwks.stop();
   garmin.server.stop();
+  wispr.stop();
   github.stop();
   calendars.server.stop();
   writeFileSync(join(artifacts, "e2e-report.json"), JSON.stringify({ ranAt: new Date().toISOString(), calls: report }, null, 2));
@@ -1448,3 +1449,72 @@ test("brain agent discovers brain-yeet, saves a learning note and checks links, 
   expect(page.notes).toHaveLength(40);
   expect((await read("?topic=ai&q=observation&offset="+page.next_offset)).notes).toHaveLength(1);
 },15000);
+
+let stamp=1, beats=0, refreshes=0, brokenWispr=false;
+const wispr=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(request){
+  const path=new URL(request.url).pathname;
+  if(path==="/heartbeat" && request.headers.get("authorization")==="Bearer test-heartbeat"){
+    beats++;return new Response("ok");
+  }
+  if(path==="/token"){
+    refreshes++;
+    return Response.json({access_token:"fresh",refresh_token:"rotated",expires_in:3600});
+  }
+  if(request.headers.get("authorization")!=="Bearer fresh")return new Response("",{status:401});
+  const {id,method,params}=await request.json() as any;
+  if(method==="notifications/initialized")return new Response(null,{status:202});
+  if(method==="initialize")return Response.json({id,result:{protocolVersion:"2025-06-18"}});
+  const meeting={id:"sample",title:"sample planning",start:"2026-01-03T18:00:00Z",modified_at:"change"+stamp,finalized:true,has_transcript:true};
+  if(brokenWispr && params.name==="get_meeting")return new Response("",{status:503});
+  const result=params.name==="search_meetings"
+    ? {meetings:[{...meeting,id:"locked",history_locked:true},{...meeting,id:"draft",finalized:false},meeting],has_more:false}
+    : {...meeting,summary:"summary",transcript:params.arguments.view_transcript.start_char?"second "+stamp:"first \n\n(...truncated, 8 chars remaining; continue with view_transcript.start_char=6...)"};
+  return Response.json({id,result:{content:[{type:"text",text:JSON.stringify(result)}]}});
+}});
+
+test("scheduled Wispr sync rotates access, joins pages, verifies edits and skips a failed heartbeat",async()=>{
+  const key=await crypto.subtle.importKey("raw",new Uint8Array(32),"AES-GCM",false,["encrypt"]);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const sealed=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify({client_id:"test",expires_at:1,refresh_token:"test"})));
+  const token=Buffer.from(iv).toString("base64")+"."+Buffer.from(sealed).toString("base64");
+  let db: Database|undefined;
+  for(const f of new Bun.Glob("**/*.sqlite").scanSync(state)){
+    const d=new Database(join(state,f));
+    if(d.query("SELECT 1 FROM sqlite_master WHERE name='wispr_sync'").get()){db=d;break}
+    d.close();
+  }
+  if(!db)throw Error("missing test database");
+  const d=db;
+  d.exec("PRAGMA busy_timeout=3000");
+  d.run("INSERT INTO wispr_sync(singleton,session) VALUES(1,?)",token);
+  const run=async()=>{
+    d.run("UPDATE wispr_sync SET due=0");
+    const params=new URLSearchParams({cron:"*/5 * * * *",time:String(Date.now()),format:"json"});
+    const r=await fetch("http://localhost:"+port+"/cdn-cgi/local/scheduled?"+params);
+    expect(r.status).toBe(brokenWispr ? 500 : 200);
+    await r.text();
+  };
+  const rows=()=>d.query("SELECT b.id,b.body FROM brain b JOIN wispr_notes w ON b.id=w.note").all() as {id:number;body:string}[];
+  await run();
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].body).toContain("first second 1");
+  const old=rows()[0].id;
+  await run();
+  expect(rows()[0].id).toBe(old);
+  expect(refreshes).toBe(1);
+  stamp++;
+  await run();
+  expect(rows()[0].body).toContain("first second 2");
+  expect(rows()[0].id).toBe(old);
+  d.run("UPDATE brain SET body='manual edit', revision=revision+1 WHERE id=?",old);
+  stamp++;
+  brokenWispr=true;
+  await run();
+  expect(beats).toBe(3);
+  brokenWispr=false;
+  await run();
+  expect(beats).toBe(4);
+  expect(rows()[0].body).toContain("first second 3");
+  expect(d.query("SELECT body FROM brain WHERE id=?").get(old)).toEqual({body:"manual edit"});
+  d.close();
+},30000);

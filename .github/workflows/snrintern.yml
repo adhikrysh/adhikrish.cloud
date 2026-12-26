@@ -32,11 +32,14 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          WISPR_HEARTBEAT: op://adhikrish.cloud-ci/uptime-heartbeat/credential
           AI_CONFIGS_TOKEN: op://adhikrish.cloud-ci/ai-configs-write/credential
           CLOUDFLARE_API_TOKEN: op://adhikrish.cloud-ci/cloudflare-deploy/credential
       # Retry only the deploy: a network blip should not need a human. Checks above are deterministic, so they never retry.
       # Safe to repeat: the upload is the same files and applied d1 migrations are skipped.
       - name: deploy (up to 3 tries, 15s then 30s apart)
+        env:
+          WISPR_INITIAL_KEY: ${{ secrets.WISPR_INITIAL_KEY }}
         run: |
           # Confirm the private file is readable before changing the live Worker.
           umask 077
@@ -51,9 +54,13 @@ jobs:
             redirect: "error", signal: AbortSignal.timeout(10000),
           });
           if (!file.ok || !(await file.json()).content) throw new Error("Cannot read AGENTS.md: HTTP " + file.status);
-          writeFileSync(process.argv[2], JSON.stringify({ AI_CONFIGS_TOKEN: token }));
+          const secrets = { AI_CONFIGS_TOKEN: token, WISPR_HEARTBEAT: process.env.WISPR_HEARTBEAT };
+          if (!secrets.WISPR_HEARTBEAT) throw new Error("Missing heartbeat credential");
+          // Only present for initial provisioning. Later deploys preserve the Worker secret.
+          if (process.env.WISPR_INITIAL_KEY) secrets.WISPR_KEY = process.env.WISPR_INITIAL_KEY;
+          writeFileSync(process.argv[2], JSON.stringify(secrets));
           JS
-          unset AI_CONFIGS_TOKEN
+          unset AI_CONFIGS_TOKEN WISPR_INITIAL_KEY WISPR_HEARTBEAT
           for try in 1 2 3; do
             npm run deploy -- --secrets-file "$secrets" && exit 0
             [ "$try" -lt 3 ] && { echo "deploy failed (try $try), retrying in $((15 * try))s"; sleep $((15 * try)); }

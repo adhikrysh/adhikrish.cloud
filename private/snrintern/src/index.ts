@@ -14,13 +14,14 @@ import { coaches, mainRevision, readSkill, skillDirectory, type AgentConfig } fr
 import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
 import * as db from "./db.ts";
+import { backup } from "./wispr.ts";
 import { sync, syncTrack } from "./garmin.ts";
 import { dailyRoute, drawnDays } from "./daily.ts";
 import { meetingsStatement, written } from "./meetings.ts";
 import type { Meeting } from "./day/model.ts";
 import { brainPage, agentsPage, coachPage, dailyPage, rowPage, skillPage, skillsPage, tabPage, type Site } from "./page.ts";
 
-type Env = AgentConfig & { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
+type Env = AgentConfig & Parameters<typeof backup>[0] & { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
 const design = { base, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
@@ -122,6 +123,7 @@ export default {
   // hourly: garmin's recent days, one month further back, and owed intraday detail (src/garmin.ts)
   // three times an hour after it: one run's track from the watch's file
   async scheduled(controller, env) {
+    if (controller.cron === "*/5 * * * *") return backup(env);
     if (controller.cron === "24,39,54 * * * *") await syncTrack(env);
     else await sync(env, controller.scheduledTime);
   },

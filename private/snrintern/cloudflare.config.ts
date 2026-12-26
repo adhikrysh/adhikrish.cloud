@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => ({
     domains: ["seniorintern.adhikrish.cloud"],
     // Hourly: garmin into the health tab (src/garmin.ts): recent days every 3rd hour, history while any is owed, under 50 requests a run.
     // Then one run's track at a time, three times an hour while any is missing. src/index.ts tells the two apart by these words.
-    triggers: [triggers.scheduled({ schedule: "17 * * * *" }), triggers.scheduled({ schedule: "24,39,54 * * * *" })],
+    triggers: [triggers.scheduled({ schedule: "*/5 * * * *" }), triggers.scheduled({ schedule: "17 * * * *" }), triggers.scheduled({ schedule: "24,39,54 * * * *" })],
     // Run next to the d1 database, whose primary is in SJC (san jose; region WNAM), so each request's queries are short
     // trips. aws:us-west-1 is northern california. Placement only moves the default fetch handler, where every request lands.
     placement: { region: "aws:us-west-1" },
@@ -38,6 +38,9 @@ export default defineConfig(({ mode }) => ({
       AI_CONFIGS_URL: mode === "test" && bindings.text(process.env.AI_CONFIGS_URL ?? ""),
       // Garmin Personal API key (garmin connect web > settings > personal api key, 1 year; 1password: Personal > garmin personal api key).
       // The test talks to a fake garmin instead.
+      WISPR_KEY: mode === "test" ? bindings.text("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=") : bindings.secret(),
+      WISPR_HEARTBEAT: mode === "test" ? bindings.text("test-heartbeat") : bindings.secret(),
+      WISPR_TEST_URL: mode === "test" && bindings.text(process.env.WISPR_TEST_URL ?? ""),
       GARMIN_API_KEY: mode === "test" ? bindings.text("test-garmin-key") : bindings.secret(),
       GARMIN_URL: mode === "test" && bindings.text(process.env.GARMIN_URL ?? ""),
       // His calendars' private links, {"<name>": "<link>"} (src/meetings.ts); intended backup: Personal > calendar links (unverified). Whoever has a
