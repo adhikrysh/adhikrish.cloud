@@ -49,7 +49,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
     message("videoCall","Incoming video call. Use the WhatsApp app to answer.",-1100000,false,{"com.beeper.action_message":{type:"call",call_type:"video"}}),
     ...lines.map((line,i)=>message(String(i),line,(i-6)*120000,i%2===1,
       i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {})),
-    {...message("sticker","Sticker",0),type:"m.sticker",content:{body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
+    {...message("sticker","Sticker",0,true),type:"m.sticker",content:{"m.relates_to":{"m.in_reply_to":{event_id:"$2"}},body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
     message("file","route.pdf",1,false,{msgtype:"m.file",url:"mxc://messages.invalid/route",info:{mimetype:"application/pdf",size:132000}}),
     message("photo","This is the view from the trail.",2,false,{msgtype:"m.image",filename:"lake.jpg",url:"mxc://messages.invalid/photo",info:{w:800,h:450,mimetype:"image/jpeg"}}),
     {...message("answer","Let’s get there before sunset.",3),sender:"@whatsapp_lid-42:messages.invalid"},
@@ -299,6 +299,21 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   assert.equal(await article("sticker").count(),1);
   await article("sticker").scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);
+  const sticker=article("sticker"), reply=sticker.locator("blockquote");
+  const ink=()=>reply.evaluate(n=>getComputedStyle(n).color);
+  const original=await ink();
+  assert.equal(original,await page.locator("body").evaluate(n=>getComputedStyle(n).color));
+  if(!mobile) {
+    await reply.hover();
+    assert.equal(await ink(),original);
+    await page.mouse.move(0,0);
+  }
+  assert.ok(await sticker.evaluate(n=>{
+    const img=n.querySelector("img")!.getBoundingClientRect();
+    const time=n.querySelector("time")!.getBoundingClientRect();
+    return time.left>=img.left && time.right<=img.right+1 && time.top>=img.bottom;
+  }));
+  await sticker.locator(".bubble").screenshot({path:"test/artifacts/sticker-reply-"+(mobile?"phone":"desktop")+".png",scale:"css"});
   await article("voice").scrollIntoViewIfNeeded();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const shot=(name:string)=>page.screenshot({path:"test/artifacts/"+name+(mobile?"-phone":"-desktop")+".png",scale:"css"});
@@ -336,7 +351,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await shot("preview");
   await action("Remove attachment");
   await page.locator("textarea").fill("");
-  await action("Go to original message");
+  await article("3").getByRole("button",{name:"Go to original message"}).click();
   assert.ok(await article("2").evaluate(row=>row.classList.contains("match")));
   await shot("reply");
   await article("voice").scrollIntoViewIfNeeded();

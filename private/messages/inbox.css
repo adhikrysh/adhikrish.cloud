@@ -160,7 +160,6 @@ dialog:has(img,video) .sheet { padding:8px }
 #list .row .name .muted { fill:none; color:var(--muted) }
 .preview { display:block; padding:10px; margin-block:6px; background:var(--chat-inset); border-radius:8px }
 .preview small { display:block; color:inherit }
-.bubble button[aria-label="Go to original message"] { display:block; padding:0; width:100% }
 .sheet button small { margin-left:auto }
 @media (max-width:720px) {
   body { overflow:hidden }
@@ -175,7 +174,10 @@ dialog:has(img,video) .sheet { padding:8px }
 .bubble:has(.visual) > p { padding:3px 9px 4px }
 .bubble > .visual { margin:0 }
 .bubble p:empty { display:none }
-.bubble button blockquote { border-left:3px solid currentColor; text-align:left }
+blockquote b, blockquote span { display:block; overflow:hidden; text-overflow:ellipsis }
+blockquote b { font-weight:600; font-size:var(--fs-tiny) }
+.bubble button[aria-label="Go to original message"] { display:block; padding:0; width:100%; color:inherit; text-align:left }
+.bubble button[aria-label="Go to original message"]:is(:hover,:focus-visible) b { text-decoration:underline }
 #attached { gap:10px; padding-block:6px }
 #attached small { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 #attached img, #attached video, #attached audio { max-width:52%; height:calc(2 * var(--chat-hit)); border-radius:8px; object-fit:contain }

@@ -327,7 +327,10 @@ async function change(c:Chat,field:string,value:boolean) {
 let messages:Message[] = [], older:string|undefined, newer:string|undefined, unreadAfter:string|undefined;
 function author(m:Message) { return m.isSender?"You":(active?.direct ? active.title : m.senderName) || active?.title || ""; }
 function quote(m?:Message) {
-  return el("blockquote",m ? author(m)+": "+preview(m) : "Earlier message");
+  const block=el("blockquote");
+  if(m) block.append(el("b",author(m)),el("span",preview(m)));
+  else block.textContent="Earlier message";
+  return block;
 }
 function article(m:Message, byID:Map<string,Message>) {
   const item=el("article","",m.isSender?"mine":""), bubble=el("div","","bubble");
