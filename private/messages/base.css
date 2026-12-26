@@ -8,5 +8,6 @@
   :root {
     --brand-whatsapp: #bae2cab8; --brand-telegram: #b9dff4b8; --brand-signal: #c5cbecb8;
     --brand-instagram: #ffca99b8; --brand-slack: #e4bfdcb8;
+    --chat-mobile-header: 56px; --chat-mobile-avatar: 40px;
     --chat-overlay: #000a; --chat-hit: 44px;
   }
