@@ -95,7 +95,19 @@ func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, e
 	if err := json.Unmarshal([]byte(raw), &e); err != nil {
 		return 0, nil, err
 	}
+	// Adding related events must not turn a local send into imported history.
+	var original struct {
+		TransactionID string `json:"transaction_id"`
+	}
+	if raw := e["unsigned"]; raw != nil {
+		if err := json.Unmarshal(raw, &original); err != nil {
+			return 0, nil, err
+		}
+	}
 	unsigned := object{"related": json.RawMessage(relations)}
+	if original.TransactionID != "" {
+		unsigned["transaction_id"] = original.TransactionID
+	}
 	if edit.Valid {
 		unsigned["m.relations"] = object{"m.replace": json.RawMessage(edit.String)}
 	}
