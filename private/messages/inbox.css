@@ -401,3 +401,12 @@ dialog.speaker-card {
   .with-speaker > .bubble { min-width:0; max-width:calc(100% - var(--speaker-gap)) }
   .with-speaker .speaker-rail button { width:calc(var(--speaker-size) + var(--speaker-gap)) }
 }
+
+.swipe-hint,.archive-undo {
+  position:fixed; z-index:20; background:var(--chat-incoming); color:var(--chat-outgoing);
+  border-radius:var(--chat-corner); padding:.45em .8em; font-size:var(--fs-small)
+}
+.swipe-hint { pointer-events:none; translate:0 -50%; opacity:.75 }
+.swipe-hint.ready,.archive-undo { opacity:1; background:var(--chat-outgoing); color:var(--chat-black) }
+.archive-undo { left:50%; translate:-50%; bottom:calc(env(safe-area-inset-bottom) + 1em); display:flex; align-items:center; gap:1em; white-space:nowrap; padding-block:0 }
+.archive-undo button { color:inherit; text-decoration:underline; min-height:var(--chat-hit) }

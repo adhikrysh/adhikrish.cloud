@@ -6,7 +6,7 @@ import {mkdirSync, writeFileSync} from "node:fs";
 import {chromium,webkit} from "playwright";
 import {assets,csp} from "../page.ts";
 
-for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, cancelled upload, ambiguous send and voice preview",{timeout:25000},async t=>{
+for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, cancelled upload, ambiguous send and voice recording gestures",{timeout:35000},async t=>{
   mkdirSync("test/artifacts",{recursive:true});
   const browser=await driver.launch();
   t.after(()=>browser.close());
@@ -49,11 +49,15 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
       const chat={id:"test"};
       document.querySelector("#thread").hidden=compose.hidden=false;
       document.body.classList.add("open");
-      drafts.set(chat.id,{text:""});
-      setupComposer({active:()=>chat,accepted:()=>{}});
+      drafts.set(chat.id,{text:"",reply:{id:"$quoted",chatID:chat.id,text:"Trip notes",timestamp:"2026-01-01"}});
+      setupComposer({active:()=>chat,accepted:()=>{},
+        quote:m=>Object.assign(document.createElement("blockquote"),{textContent:m.text}),
+        jumpReply:m=>{document.body.dataset.jumped=m.id;}
+      });
       composer();
     `});
     if(req.url().startsWith(origin+"/") && assets.has(path)) return route.continue();
+    if(path==="/personal") return route.fulfill({json:{}});
     if(path==="/upload") {
       uploads.push(req.headers()["x-filename"]);
       if(uploads.length===1) {
@@ -80,6 +84,9 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
     await page.waitForFunction(()=>!document.querySelector("textarea")!.disabled && !document.querySelector("#outbox article"));
     assert.equal(await page.locator("#receipt").textContent(),"");
   };
+  await action("Go to original message");
+  assert.equal(await page.locator("body").getAttribute("data-jumped"),"$quoted");
+  await action("Cancel reply");
   await page.locator("#file").setInputFiles(["one","two"].map(name=>({name,mimeType:"text/plain",buffer:Buffer.from(name)})));
   await page.locator("textarea").fill("first caption");
   await page.evaluate(()=>{
@@ -119,19 +126,79 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   await record();
   assert.ok(requested.has("/opus-wasm.js"));
   await action("Discard recording");
-  await record();
+  const microphone=page.getByRole("button",{name:"Record voice message"});
+  const hold=async()=>{
+    const box=await microphone.boundingBox();
+    assert.ok(box);
+    const x=box.x+box.width/2,y=box.y+box.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.getByText("Recording 0:00",{exact:true}).waitFor();
+    return {x,y};
+  };
+  const cancel=await hold();
+  await page.mouse.move(cancel.x-95,cancel.y,{steps:5});
+  await page.mouse.up();
+  await page.locator("#compose textarea").waitFor();
+  assert.equal(await page.locator("#attached audio").count(),0);
+  await hold();
+  await page.getByText("Recording 0:01",{exact:true}).waitFor();
+  await page.mouse.up();
+  await page.locator("#attached audio").waitFor();
+  await action("Discard recording");
+  await page.setViewportSize({width:390,height:740});
+  const lock=await hold();
+  await page.mouse.move(lock.x,lock.y-90,{steps:5});
+  await page.mouse.up();
+  await page.getByText("Recording 0:01",{exact:true}).waitFor();
+  await action("Pause recording");
+  await page.getByText("Paused 0:01",{exact:true}).waitFor();
+  await page.screenshot({path:artifact+"-paused.png"});
+  // Wait longer than a clock tick. Neither metadata nor the encoded
+  // recording should count the interval the microphone was paused.
+  await page.waitForTimeout(1300);
+  assert.equal(await page.locator(".record-hint").textContent(),"Paused 0:01");
+  await action("Resume recording");
+  await page.getByText("Recording 0:02",{exact:true}).waitFor();
+  await action("Stop recording");
+  await page.locator("#attached audio").waitFor();
+  assert.equal(sends.length,5);
   await page.screenshot({path:artifact+"-audio.png"});
   assert.equal(uploads.length,5);
   await send();
   await accepted();
   const file=sends.at(-1)!.attachment;
-  assert.ok(file.size>0 && file.duration!>=1000 && file.mimeType.startsWith("audio/"));
+  assert.ok(file.size>0 && file.duration!>=2000 && file.duration!<3000 && file.mimeType.startsWith("audio/"));
   assert.equal(file.voice,true);
   assert.equal(file.mimeType,"audio/ogg");
   assert.ok(Number.isInteger(file.duration));
   assert.ok(file.waveform?.length && file.waveform.length<=1024);
   assert.ok(file.waveform.every(sample=>Number.isInteger(sample) && sample>=0 && sample<=1024));
   assert.ok(file.waveform.some(sample=>sample>0));
+  // A permission dialog can outlive the recording. A late stream must be
+  // stopped immediately, with no preview or network send.
+  await page.evaluate(()=>{
+    const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia=async()=>{
+      const stream=await original({audio:true});
+      const [track]=stream.getAudioTracks();
+      document.body.dataset.permission="waiting";
+      await new Promise<void>(resolve=>document.addEventListener("grant",()=>resolve(),{once:true}));
+      const report=()=>{
+        if(track.readyState==="ended") document.body.dataset.permission="stopped";
+        else requestAnimationFrame(report);
+      };
+      report();
+      return stream;
+    };
+  });
+  await action("Record voice message");
+  await page.locator('body[data-permission="waiting"]').waitFor({state:"attached"});
+  await action("Discard recording");
+  await page.evaluate(()=>document.dispatchEvent(new Event("grant")));
+  await page.locator('body[data-permission="stopped"]').waitFor({state:"attached"});
+  assert.equal(await page.locator("#attached audio").count(),0);
+  assert.equal(sends.length,6);
   assert.deepEqual(errors,[]);
   writeFileSync(artifact+".json",JSON.stringify({uploads,sends},null,2)+"\n");
 });

@@ -118,6 +118,19 @@ message and photo version before serving local image bytes. removed or
 unavailable photos fall back to initials. the adapter serves the original
 profile file at display size. it does not fetch external photos.
 
+### gestures and navigation
+
+tap a quoted reply in the conversation or composer to jump to its original.
+[return](client.ts) keeps ten reading positions. swipe left on a writable
+message to reply. on an inbox row swipe right to toggle read state or left
+to archive or restore. [release](actions.ts) past the highlighted threshold
+to commit. archive and restore offer undo for six seconds after confirmation.
+
+[drag a photo](viewer.ts) sideways to browse or vertically to dismiss.
+[hold the microphone](composer.ts) and release for a preview, slide left to
+discard or up to lock. tap also starts hands-free recording. pause and resume
+depend on browser support. sending always takes a separate action.
+
 ## trace one reply
 
 1. Matthew sends “hello”. [whatsmeow](https://github.com/tulir/whatsmeow)

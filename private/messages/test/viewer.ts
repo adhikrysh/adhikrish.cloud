@@ -85,8 +85,20 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   await album.locator(".photo").first().click();
   const viewer=page.locator("dialog.lightbox"),stage=viewer.locator(".stage");
   const action=(name:string)=>viewer.getByRole("button",{name,exact:true}).click();
+  const pointer=(type:string,id:number,x:number,y:number)=>stage.dispatchEvent("pointer"+type,{pointerType:"touch",pointerId:id,clientX:x,clientY:y,bubbles:true});
   await action("Previous media");
   await viewer.getByText("Earlier photo").waitFor();
+  // At the beginning the strip resists the pull and never shows a false neighbor.
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await pointer("down",19,50,300);
+  await pointer("move",19,250,300);
+  const edge=(await stage.locator(".viewer-strip").boundingBox())!;
+  assert.ok(edge.x>0 && edge.x<50);
+  assert.equal(await stage.locator(".viewer-peek").count(),0);
+  await pointer("up",19,250,300);
+  assert.equal((await stage.locator(".viewer-strip").boundingBox())!.x,0);
+  assert.equal(await stage.evaluate(n=>n.getAnimations({subtree:true}).length),0);
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await page.keyboard.press("ArrowRight");
   await viewer.locator('img[alt="frame1"]').waitFor();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".stage img")?.naturalWidth);
@@ -106,7 +118,6 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   await page.mouse.up();
   assert.ok((await img.boundingBox())!.x>detail.x+80);
   await action("Zoom out");
-  const pointer=(type:string,id:number,x:number,y:number)=>stage.dispatchEvent("pointer"+type,{pointerType:"touch",pointerId:id,clientX:x,clientY:y,bubbles:true});
   await pointer("down",20,100,300);
   await pointer("down",21,180,300);
   await pointer("move",21,300,300);
@@ -114,17 +125,62 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   await pointer("up",20,100,300);
   assert.ok((await img.boundingBox())!.width>width*2);
   await action("Zoom out");
+  // Arrow keys pan a zoomed photo and navigate only once reset.
+  await page.keyboard.press("=");
+  const anchor=(await img.boundingBox())!;
+  await page.keyboard.press("ArrowRight");
+  assert.ok((await img.boundingBox())!.x<anchor.x);
+  await page.keyboard.press("0");
+  const settled=()=>page.locator(".lightbox.dragging").waitFor({state:"detached"});
+  const strip=stage.locator(".viewer-strip");
+  const dx=()=>strip.evaluate(n=>n.getBoundingClientRect().left);
+  // Peek at another frame without committing. Its edge must touch this one.
+  await pointer("down",25,width*.8,300);
+  await pointer("move",25,width*.4,300);
+  const adjacent=viewer.locator(".viewer-peek img");
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".viewer-peek img")?.naturalWidth);
+  assert.equal(new URL((await adjacent.getAttribute("src"))!,"https://messages.invalid").searchParams.get("message"),"$2");
+  assert.ok(Math.abs(await dx()+width*.4)<1);
+  assert.ok(Math.abs((await adjacent.boundingBox())!.x-width*.6)<1);
+  await shot("gallery-drag");
+  await pointer("cancel",25,width*.4,300);
+  await settled();
+  assert.equal(await dx(),0);
+  assert.equal(await adjacent.count(),0);
+  // A short pull held still settles back. Moving the same distance in one
+  // event loop turn in the vertical direction dismisses, tested below.
+  await pointer("down",26,140,300);
+  await pointer("move",26,140,348);
+  assert.ok(await viewer.evaluate(n=>Number(getComputedStyle(n).opacity)<1));
+  await page.waitForTimeout(120);
+  await pointer("up",26,140,348);
+  await settled();
+  assert.equal(await viewer.evaluate(n=>getComputedStyle(n).opacity),"1");
   await pointer("down",22,260,300);
+  await pointer("move",22,80,300);
   await pointer("up",22,60,300);
   await viewer.locator('img[alt="frame2"]').waitFor();
+  await viewer.locator(".viewer-peek").waitFor({state:"detached"});
+  assert.equal(await dx(),0);
   await action("Next media");
   await action("Next media");
-  await stage.locator("video[controls]").waitFor();
+  const fullscreenVideo=stage.locator("video[controls]");
+  await fullscreenVideo.waitFor();
+  await fullscreenVideo.evaluate((video:HTMLVideoElement)=>video.pause());
+  await page.keyboard.press("Space");
+  await page.waitForFunction(()=>!document.querySelector<HTMLVideoElement>(".stage video")!.paused);
+  await page.keyboard.press("Space");
+  await page.waitForFunction(()=>document.querySelector<HTMLVideoElement>(".stage video")!.paused);
   await page.keyboard.press("Escape");
   await viewer.waitFor({state:"detached"});
   await album.locator(".photo").last().click();
-  await pointer("down",23,100,300);
-  await pointer("up",23,100,550);
+  // A short flick exceeds the velocity threshold even though its travel
+  // is much smaller than the normal dismissal distance on both screens.
+  await stage.evaluate(n=>{
+    for(const [type,y] of [["down",300],["move",348],["up",348]] as const) {
+      n.dispatchEvent(new PointerEvent("pointer"+type,{pointerType:"touch",pointerId:23,clientX:100,clientY:y,bubbles:true}));
+    }
+  });
   await viewer.waitFor({state:"detached"});
   await page.getByRole("button",{name:"Play audio",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("audio")!.currentTime>0);
