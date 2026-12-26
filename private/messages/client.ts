@@ -162,6 +162,7 @@ async function checkAccounts(force=false) {
   } finally { checking=false; if(!expired) filters(); }
 }
 async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
+  const recovery=catchup;
   const version = ++listVersion;
   if (mode==="reset") list.replaceChildren(el("p","Loading…","note"));
   try {
@@ -184,7 +185,9 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
     }
     const batch=first?.items.filter(belongs) || [];
     let cursor=first && next(first);
-    while(cursor && !batch.length && !query) {
+    // A refreshed first page alone would discard the rows we scrolled into.
+    const retain=mode==="refresh" && list.scrollTop>0 ? chats.size : 1;
+    while(cursor && batch.length<retain && !query) {
       const p=await call<Page<Chat>>("chats",{...params,cursor});
       if (version!==listVersion) return;
       batch.push(...p.items.filter(belongs));
@@ -199,6 +202,9 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
       if (c && belongs(c)) hits.set(JSON.stringify([c.id,m.id]),{c,m});
     }
     const offset = list.scrollTop;
+    const top=list.getBoundingClientRect().top;
+    const anchor=offset>0 && mode==="refresh" ? [...list.querySelectorAll<HTMLElement>(".row")].find(row=>row.getBoundingClientRect().bottom>top) : undefined;
+    const y=anchor?.getBoundingClientRect().top;
     // Keep unchanged buttons and decoded avatars mounted across live updates.
     const existing=new Map<string,HTMLElement>();
     for(const node of [...list.children] as HTMLElement[]) {
@@ -236,13 +242,23 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
     }
     if (!chats.size && !hits.size) list.append(el("p",query?"No matches":view==="priority"?"No priority conversations":"No conversations","note"));
     list.scrollTop = mode==="reset"?0:offset;
+    if(anchor && y!==undefined) {
+      const row=[...list.querySelectorAll<HTMLElement>(".row")].find(n=>n.dataset.chat===anchor.dataset.chat);
+      if(row) list.scrollTop+=row.getBoundingClientRect().top-y;
+    }
     if (active && (first?.activeChat?.id===active.id || chats.has(active.id))) {
       active = first?.activeChat?.id===active.id ? first.activeChat : chats.get(active.id);
       header();
     }
     if (!active && !phone.matches && mode==="reset" && !query && batch.length) openChat(batch[0],undefined,false);
     selectRow();
-    if(first) connection.listShown();
+    if(first) {
+      connection.listShown();
+      if(!more && !query && recovery===catchup && recovery) {
+        recovery.inbox=true;
+        finishRecovery();
+      }
+    }
   } catch (error) {
     if (version!==listVersion) return;
     // Keep the existing rows, reading position and both cursors on a failed page.
@@ -530,6 +546,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   const cursor=mode==="older"?older:mode==="forward"?newer:undefined;
   if((mode==="older" || mode==="forward") && !cursor) return;
   paging=true;
+  const recovery=catchup;
   const version=++threadVersion;
   const edge=log.querySelector<HTMLButtonElement>("button.history-edge");
   if(edge && mode==="older") {edge.disabled=true;edge.textContent="Loading earlier messages…";}
@@ -610,6 +627,10 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     lastTop=log.scrollTop;
     updateLatest();
     requestAnimationFrame(fillHistory);
+    if(recovery && recovery===catchup && (mode==="first" || mode==="refresh")) {
+      recovery.chat=active.id;
+      finishRecovery();
+    }
   } catch {
     if(version===threadVersion) {
       if(mode==="older" && edge?.isConnected) {
@@ -668,7 +689,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   thread.hidden=!c;
   document.body.classList.toggle("open",!!c);
   selectRow();
-  if (!c) return;
+  if (!c) return finishRecovery();
   if(explicit && list.contains(document.activeElement)) log.focus({preventScroll:true});
   if (!drafts.has(c.id)) drafts.set(c.id,{text:""});
   messages=[];
@@ -824,9 +845,9 @@ document.addEventListener("messagechange",e=>{
   void load("refresh");
 });
 let expired=false;
+let catchup:{inbox:boolean;chat?:string}|undefined;
 reset();
-// Refresh names even with a search or a scrolled inbox. Preserve the user's
-// current rows, pagination and keyboard focus until they return to the top.
+// Update names in place while the user is searching.
 let contactsVersion=0;
 async function refreshContacts() {
   const version=++contactsVersion, snapshot=listVersion;
@@ -855,18 +876,61 @@ async function refreshContacts() {
     }
   } catch { /* Keep the names already visible while offline. */ }
 }
+// Only responses started after this stream became ready count as catch-up.
+function finishRecovery() {
+  if(!catchup?.inbox || (active && !target && !newer && catchup.chat!==active.id)) return;
+  catchup=undefined;
+  connection.live(true);
+}
+let scrolling=0, deferred=false;
+list.addEventListener("scroll",()=>{
+  clearTimeout(scrolling);
+  scrolling=window.setTimeout(()=>{
+    scrolling=0;
+    if(deferred || (list.scrollTop<=0 && catchup)) refreshInbox(true);
+  },list.scrollTop<=0?0:160);
+},{passive:true});
+function refreshInbox(fresh:boolean) {
+  if(expired || document.hidden || query || search.value.trim()) return;
+  if(scrolling) {deferred=true;return;}
+  deferred=false;
+  void load("refresh",!fresh && !catchup);
+}
+const pull=get("#pull");
+let start:{x:number;y:number}|undefined;
+list.addEventListener("touchstart",e=>{
+  const point=e.touches[0];
+  start=e.touches.length===1 && list.scrollTop<=0 && !loadingList && !query && !search.value.trim()
+    ? {x:point.clientX,y:point.clientY} : undefined;
+},{passive:true});
+list.addEventListener("touchmove",e=>{
+  if(!start) return;
+  if(e.touches.length!==1) {start=undefined;pull.hidden=true;return;}
+  const point=e.touches[0], dy=point.clientY-start.y;
+  if(list.scrollTop>0 || dy<0 || Math.abs(point.clientX-start.x)>dy) start=undefined;
+  pull.hidden=!start || dy<64;
+},{passive:true});
+list.addEventListener("touchcancel",()=>{start=undefined;pull.hidden=true;});
+list.addEventListener("touchend",async()=>{
+  const refresh=start && !pull.hidden;
+  start=undefined;
+  if(!refresh) return;
+  pull.textContent="Refreshing…";
+  try {await load("refresh");}
+  finally {pull.hidden=true;pull.textContent="Release to refresh";}
+});
 function sync(foreground=false) {
   if (expired || document.hidden) return;
   lastSync=Date.now();
   const modal=document.querySelector("dialog[open]");
-  if(!modal && !search.value.trim() && !query && !list.scrollTop && !document.activeElement?.closest("#list") && !get("#accounts").matches(":popover-open")) void load("refresh",!foreground);
+  if(!query && !search.value.trim()) refreshInbox(foreground);
   else if(foreground) void refreshContacts();
-  if(modal) return;
+  if(modal && !catchup) return;
   if (active && !target && !newer) void historyPage("refresh");
 }
 let lastSync=0;
 setInterval(()=>{
-  if(events.readyState!==EventSource.OPEN || Date.now()-lastSync>=60000) sync();
+  if(catchup || events.readyState!==EventSource.OPEN || Date.now()-lastSync>=60000) sync();
 },8000);
 // iOS sends resize and scroll together during keyboard animations. Read the
 // final visible area once per frame, without interfering with native scrolling.
@@ -903,12 +967,44 @@ function scheduleViewport() {
 }
 // Recheck once after the iOS keyboard and its accessory bar finish moving.
 // A late viewport measurement may have no corresponding resize event.
-let settleTimer=0;
+const report=get("#keyboard-report"), sample=get("#layout-sample"), copy=get("#copy-layout");
+copy.onclick=async()=>{
+  try {
+    await navigator.clipboard.writeText(sample.textContent || "");
+    copy.textContent="Copied";
+  } catch {copy.textContent="Select the numbers below to copy";}
+};
+// Keep only the settled keyboard-open geometry. Opening diagnostics blurs
+// the composer, so measuring when the copy button is tapped is too late.
+function measureKeyboard() {
+  if(expired || document.activeElement!==draft || !main.classList.contains("keyboard") || !viewport) return;
+  const bottom=compose.getBoundingClientRect().bottom;
+  const values={
+    screen:screen.height, inner:innerHeight, visible:viewport.height, top:viewport.offsetTop,
+    scroll:scrollY, main:main.getBoundingClientRect().bottom, composer:bottom,
+    padding:parseFloat(getComputedStyle(get("footer")).paddingBottom),
+    gap:viewport.height+viewport.offsetTop-bottom
+  };
+  sample.textContent=(matchMedia("(display-mode: standalone)").matches?"app ":"browser ")+
+    Object.entries(values).map(([k,v])=>k+"="+Math.round(v)).join(" ");
+  copy.textContent="Copy keyboard measurements";
+  report.hidden=false;
+}
+let settleTimer=0, lateTimer=0;
+function settleKeyboard() {
+  scheduleViewport();
+  requestAnimationFrame(measureKeyboard);
+}
 function keyboardChanged() {
   scheduleViewport();
   clearTimeout(settleTimer);
-  if(phone.matches) settleTimer=window.setTimeout(scheduleViewport,400);
+  clearTimeout(lateTimer);
+  if(phone.matches) {
+    settleTimer=window.setTimeout(settleKeyboard,400);
+    if(document.activeElement===draft) lateTimer=window.setTimeout(settleKeyboard,1100);
+  }
 }
+draft.addEventListener("input",keyboardChanged);
 viewport?.addEventListener("resize",keyboardChanged);
 viewport?.addEventListener("scroll",keyboardChanged);
 document.addEventListener("focusin",keyboardChanged);
@@ -917,8 +1013,8 @@ window.addEventListener("pageshow",keyboardChanged);
 phone.addEventListener("change",scheduleViewport);
 scheduleViewport();
 const events=new EventSource("/events");
-events.addEventListener("open",()=>connection.live(true));
-events.addEventListener("error",()=>{connection.live(false);typingChat="";showTyping();});
+
+events.addEventListener("error",()=>{catchup=undefined;connection.live(false);typingChat="";showTyping();});
 events.addEventListener("typing",e=>{
   const {chat,typing}=JSON.parse(e.data);
   if(chat!==active?.id) return;
@@ -939,7 +1035,12 @@ events.addEventListener("sendstatus",e=>{
 });
 let connectedOnce=false;
 events.addEventListener("ready",e=>{
-  if(connectedOnce) return sync(true);
+  if(connectedOnce) {
+    catchup={inbox:false};
+    connection.live(false);
+    return sync(true);
+  }
+  connection.live(true);
   connectedOnce=true;
   lastSync=Date.now();
   if(loadingList) openingRevision=e.data;

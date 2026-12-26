@@ -52,7 +52,9 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
 }
 /** Added to the home screen, it opens as its own app: black to the top of the screen (the bar keeps clear of the notch, see CSS), named
  * senior intern, with its own icon (apple-touch-icon.png, copied into the served files by vite.config.ts). */
-const HEAD = `<meta name="apple-mobile-web-app-title" content="senior intern">
+const HEAD = `<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="senior intern">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">

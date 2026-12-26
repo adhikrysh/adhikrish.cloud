@@ -64,6 +64,13 @@ background inbox updates can reuse [contact names and pins](sync.ts) for
 waiting for headers outside the gateway, and transfer plus decoding. these
 cannot isolate the tunnel from the rest of the network.
 
+pull down at the top of the inbox for a fresh request. [the client](client.ts)
+waits for scrolling to stop and anchors the visible row during updates.
+after reconnect it waits for the inbox and current conversation to catch up.
+for a keyboard gap, focus the composer for two seconds, dismiss the keyboard,
+then open connection details → session details → copy keyboard measurements.
+only layout numbers and display mode stay in the tab.
+
 ## data model
 
 ```text

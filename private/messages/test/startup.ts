@@ -9,8 +9,10 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   const browser=await (mobile?webkit:chromium).launch();
   const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
   page.setDefaultTimeout(5000);
+  let extra=0;
   const release=Promise.withResolvers<void>();
   let events:ServerResponse|undefined, title="Ridge", chats=0, connections=0;
+  const catchUp=Promise.withResolvers<void>();
   const openLate=Promise.withResolvers<void>();
   const requests:string[]=[];
   const server=createServer(async(req,res)=>{
@@ -31,13 +33,17 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     if(path==="/chats") {
       chats++;
       await release.promise;
-      return json({revision:title,items:[{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true},
+      if(chats===3) await catchUp.promise;
+      return json({revision:title,items:[...Array.from({length:extra},(_,i)=>({
+        accountID:"whatsapp",network:"WhatsApp",id:"row"+(extra-i),title:"Row "+(extra-i),direct:true
+      })),{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title,direct:true},
         {accountID:"whatsapp",network:"WhatsApp",id:"lake",title:"Lake",direct:true}]});
     }
     if(path==="/messages") return json({items:[{id:"$1",chatID:"ridge",text:title,timestamp:new Date().toISOString()}]});
     res.writeHead(404).end();
   });
   t.after(async()=>{
+    catchUp.resolve();
     release.resolve();
     openLate.resolve();
     server.close();
@@ -80,6 +86,9 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   const reconnect=page.waitForRequest(r=>r.url().endsWith("/chats"));
   title="Summit";
   events!.end();
+  await reconnect;
+  assert.equal(await page.locator("aside .connection").textContent(),"Reconnecting");
+  catchUp.resolve();
   await list.filter({hasText:"Summit"}).waitFor();
   assert.equal((await reconnect).postDataJSON().background,false);
   assert.equal(connections,2);
@@ -102,6 +111,18 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   events!.write("data: refresh\n\n");
   await list.filter({hasText:"Overlook"}).waitFor();
   assert.equal(await selected.getAttribute("data-view"),"all");
+  if(mobile) {
+    title="Meadow";
+    await page.locator("#list").evaluate(node=>{
+      for(const [type,y] of [["touchstart",20],["touchmove",115],["touchend",115]] as const) {
+        const event=new Event(type,{bubbles:true});
+        Object.defineProperty(event,"touches",{value:type==="touchend"?[]:[{clientX:40,clientY:y}]});
+        node.dispatchEvent(event);
+      }
+    });
+    await list.filter({hasText:"Meadow"}).waitFor();
+    title="Overlook";
+  }
   const held=Promise.withResolvers<void>(), waiting=Promise.withResolvers<void>();
   await page.route("**/search",async r=>{
     waiting.resolve();
@@ -119,6 +140,16 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   assert.equal(await selected.getAttribute("data-view"),"priority");
   assert.equal(await search.inputValue(),"");
   assert.ok(await selected.evaluate(b=>b.getBoundingClientRect().height>=44));
+  extra=30;
+  events!.write("data: refresh\n\n");
+  await list.filter({hasText:"Row 30"}).waitFor();
+  const anchor=page.locator('[data-chat="row24"]').first();
+  await anchor.evaluate(el=>el.scrollIntoView({block:"start"}));
+  const y=await anchor.evaluate(el=>el.getBoundingClientRect().top);
+  extra++;
+  events!.write("data: refresh\n\n");
+  await list.filter({hasText:"Row 31"}).waitFor();
+  assert.ok(Math.abs(await anchor.evaluate(el=>el.getBoundingClientRect().top)-y)<2,"inbox jumped during refresh");
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
 });
