@@ -72,7 +72,13 @@ outside the loaded page. [photo groups](albums.ts) are visual only. the bridge
 supplies no album ID, so each photo retains its own actions and timestamp.
 
 [reactions](operations.ts) count the owner and peer once each in direct
-chats. groups keep separate sender IDs. [video notes](media.ts) use a round
+chats. groups keep separate sender IDs. the [adapter](adapter/http.go) waits
+up to 15 seconds for a reaction or removal to finish. the bridge acknowledges
+duplicates without assigning a new ID. the [store](adapter/store.go) keeps
+only mapped reactions and hides older unmapped local duplicates with two
+success reports at startup. this sends nothing to WhatsApp.
+
+[video notes](media.ts) use a round
 player when a square frame has a dark circular mask and visible content
 inside the edge. the bridge omits the original flag. ambiguous clips retain
 standard controls.
