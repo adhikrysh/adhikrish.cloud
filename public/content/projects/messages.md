@@ -1,10 +1,6 @@
 # consolidated messages
 
-you remember who you had a conversation with. do you remember which app you had it on?
-
-i find it ridiculous that i can have twenty apps on the same phone just to talk to people. i want one inbox where i can look someone up, see our conversations and reply wherever they wrote to me.
-
-i started with whatsapp. the inbox lives at messages.adhikrish.cloud.
+i find it ridiculous that i can have twenty apps on the same phone just to talk to people. i want one inbox where i can look someone up, see our conversations and reply wherever they wrote to me. i think my personal agent should have that same autonomy.
 
 ## what did i say i'd do?
 
