@@ -21,7 +21,7 @@
   {
     "slug": "messages",
     "title": "consolidated messages",
-    "description": "one inbox for the people i talk to, starting with whatsapp.",
+    "description": "one inbox for me and my personal agent.",
     "website": "https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/messages",
     "website_label": "github",
     "images": {},
