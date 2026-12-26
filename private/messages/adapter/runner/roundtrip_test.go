@@ -307,6 +307,11 @@ func TestRoundTrip(t *testing.T) {
 	if send("!bridge logout", "txn-send", 200) != sent || remote.calls.Load() != 2 {
 		t.Fatal("duplicate network attempt")
 	}
+	// Status events are attached when reading history. Keep the original send identity too.
+	history := request("GET", base+"/messages", "", 200)
+	if !strings.Contains(history, `"transaction_id":"txn-send"`) {
+		t.Fatal("history dropped the local send transaction ID")
+	}
 	react := func(txn string) string {
 		raw := request("PUT", base+"/send/m.reaction/"+txn, fmt.Sprintf(`{"m.relates_to":{"rel_type":"m.annotation","event_id":%q,"key":"😂"}}`, inbound), 200)
 		var result map[string]string

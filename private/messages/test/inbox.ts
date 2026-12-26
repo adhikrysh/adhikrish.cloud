@@ -48,8 +48,8 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
     message("voiceCall","Incoming voice call. Use the WhatsApp app to answer.",-1470000,false,{"com.beeper.action_message":{type:"call",call_type:"voice"}}),
     message("plain","Can we switch to video?",-1390000),
     message("videoCall","Incoming video call. Use the WhatsApp app to answer.",-1100000,false,{"com.beeper.action_message":{type:"call",call_type:"video"}}),
-    ...lines.map((line,i)=>message(String(i),line,(i-6)*120000,i%2===1,
-      i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {})),
+    ...lines.map((line,i)=>({...message(String(i),line,(i-6)*120000,i%2===1,
+      i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {}),unsigned:i===1?{transaction_id:"pending"}:undefined})),
     {...message("sticker","Sticker",0,true),type:"m.sticker",content:{"m.relates_to":{"m.in_reply_to":{event_id:"$2"}},body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
     {...message("restored","Old sticker",0,false,{msgtype:"m.notice","fi.mau.whatsapp.failed_media":{type:"m.sticker"}}),
       unsigned:{"m.relations":{"m.replace":{origin_server_ts:now,content:{"m.new_content":{
@@ -333,6 +333,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.doesNotMatch(await article("restored").locator("time").innerText(),/edited/);
   assert.match(await article("changed").innerText(),/After/);
   assert.match(await article("changed").locator("time").innerText(),/edited/);
+  assert.equal(await article("1").locator(".delivery.accepted").count(),1,"local send awaiting confirmation");
+  for(const id of ["3","sticker","answer"]) {
+    assert.equal(await article(id).locator(".delivery.sent").count(),1,"synced WhatsApp history is already sent: "+id);
+  }
   assert.equal(await article("sticker").count(),1);
   await article("sticker").scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);

@@ -70,6 +70,11 @@ views. Read positions, tags, pending sends and media have separate tables.
 History sorts by timestamp then local sequence. A late import changes the
 timeline without pretending an old message just arrived.
 
+the [gateway](matrix.ts) shows a waiting clock only for a local send with a
+transaction ID. WhatsApp history and linked device messages start as sent.
+the [adapter](adapter/queries.go) preserves that ID when attaching reactions,
+edits and status reports. explicit failure and delivery reports take priority.
+
 [personal state](adapter/schema.sql) lives in the connector’s store and its
 backups. draft text and reply IDs survive a restart. unsent files and the
 [send queue](composer.ts) live in the tab. deleting a message removes its

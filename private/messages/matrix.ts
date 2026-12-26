@@ -121,7 +121,8 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       id: event.event_id, chatID: room, isSender: self.has(event.sender),
       senderID:event.sender, senderName:names.sender(event.sender),
       ...permissions(event,index?.rooms.get(room),self),
-      status:event.sender===owner?"accepted":undefined,
+      // Only local sends wait for a bridge status. History can also use the owner ID.
+      status:event.sender===owner && event.unsigned?.transaction_id ? "accepted" : self.has(event.sender) ? "sent" : undefined,
       timestamp: new Date(event.origin_server_ts).toISOString(),
       editedTimestamp: !recovery && edit?.origin_server_ts ? new Date(edit.origin_server_ts).toISOString() : undefined,
       callType: callType==="voice" || callType==="video" || callType==="unknown" ? callType : undefined,
