@@ -72,6 +72,16 @@ func (a *account) HandleMatrixMessage(ctx context.Context, msg *b.MatrixMessage)
 	return &b.MatrixMessageResponse{DB: &database.Message{ID: "outbound", SenderID: "self", Timestamp: time.Now()}}, nil
 }
 
+func (*account) PreHandleMatrixReaction(_ context.Context, m *b.MatrixReaction) (b.MatrixReactionPreResponse, error) {
+	return b.MatrixReactionPreResponse{SenderID: "self", Emoji: m.Content.RelatesTo.Key, MaxReactions: 1}, nil
+}
+func (*account) HandleMatrixReaction(context.Context, *b.MatrixReaction) (*database.Reaction, error) {
+	return &database.Reaction{}, nil
+}
+func (*account) HandleMatrixReactionRemove(context.Context, *b.MatrixReactionRemove) error {
+	return nil
+}
+
 func waitFor(t *testing.T, label string, check func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
@@ -251,6 +261,51 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if send("!bridge logout", "txn-send", 200) != sent || remote.calls.Load() != 2 {
 		t.Fatal("duplicate network attempt")
+	}
+	react := func(txn string) string {
+		raw := request("PUT", base+"/send/m.reaction/"+txn, fmt.Sprintf(`{"m.relates_to":{"rel_type":"m.annotation","event_id":%q,"key":"😂"}}`, inbound), 200)
+		var result map[string]string
+		if err := json.Unmarshal([]byte(raw), &result); err != nil {
+			t.Fatal(err)
+		}
+		id := result["event_id"]
+		waitFor(t, "reaction success", func() bool { return statusOf(id) == "SUCCESS" })
+		return id
+	}
+	first := react("first")
+	duplicate := react("duplicate")
+	active := func() string {
+		var id string
+		if err := s.DB.QueryRow("SELECT coalesce(group_concat(id),'') FROM events WHERE kind='m.reaction' AND target=? AND redacted=0", inbound).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if active() != first {
+		t.Fatal("duplicate acknowledgement changed the removable reaction")
+	}
+	// Replay the local row left behind by an older adapter, then restart the store.
+	waitFor(t, "duplicate confirmations", func() bool {
+		var n int
+		return s.DB.QueryRow("SELECT count(*) FROM events WHERE target=? AND kind='com.beeper.message_send_status'", duplicate).Scan(&n) == nil && n >= 2
+	})
+	if _, err := s.DB.Exec(`INSERT INTO events(id,room,sender,ts,kind,raw)
+ SELECT ?,room,sender,ts+1,kind,json_set(raw,'$.event_id',?) FROM events WHERE id=?`, duplicate, duplicate, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if active() != first {
+		t.Fatal("stale duplicate survived restart")
+	}
+	request("PUT", base+"/redact/"+duplicate+"/stale", "{}", 502)
+	if active() != first {
+		t.Fatal("rejected removal hid original")
+	}
+	request("PUT", base+"/redact/"+first+"/undo", "{}", 200)
+	if active() != "" {
+		t.Fatal("undo returned before removing reaction")
 	}
 	t.Logf("confirmed %s, refused %s, newer message unread, %d network sends", sent, failed, remote.calls.Load())
 }

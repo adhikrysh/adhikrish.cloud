@@ -80,7 +80,42 @@ func (s *Store) Start(ctx context.Context) error {
 	if !strings.Contains(s.GhostTemplate, "{{.}}") {
 		return errors.New("unsupported ghost username template")
 	}
-	return s.DB.PingContext(ctx)
+	// Older versions stored duplicate acknowledgements as new reactions.
+	// Repair only local sends with repeated success and no connector mapping.
+	if s.br == nil {
+		return s.DB.PingContext(ctx)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT e.room,e.id FROM sends s JOIN events e ON e.id=s.event_id
+ WHERE s.status='SUCCESS' AND e.kind='m.reaction' AND e.sender=? AND e.redacted=0
+ AND (SELECT count(*) FROM events a WHERE a.room=e.room AND a.target=e.id
+ AND a.kind='com.beeper.message_send_status' AND json_extract(a.raw,'$.content.status')='SUCCESS')>1`, s.Owner)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var room id.RoomID
+			var key id.EventID
+			if err = rows.Scan(&room, &key); err != nil {
+				return err
+			}
+			mapped, err := s.br.DB.Reaction.GetByMXID(ctx, key)
+			if err != nil {
+				return err
+			}
+			if mapped != nil {
+				continue
+			}
+			if _, err = tx.Exec("UPDATE events SET redacted=1 WHERE id=?", key); err != nil {
+				return err
+			}
+			if err = changed(tx, room); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	})
 }
 func (s *Store) PreStop()           { s.connected.Store(false) }
 func (s *Store) Stop()              { s.PreStop() }
@@ -153,6 +188,14 @@ func (s *Store) SendMessageStatus(ctx context.Context, st *b.MessageStatus, info
 			var e event.Event
 			if err = json.Unmarshal([]byte(pending.String), &e); err != nil {
 				return err
+			}
+			// bridgev2 also reports success for a duplicate. Only the
+			// mapped event can be removed by a subsequent redaction.
+			if e.Type.Type == event.EventReaction.Type {
+				mapped, err := s.br.DB.Reaction.GetByMXID(context.WithoutCancel(ctx), e.ID)
+				if err != nil || mapped == nil {
+					return err
+				}
 			}
 			return insert(tx, &e)
 		}

@@ -129,12 +129,14 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
+	reaction := t == event.EventReaction
 	if target != "" {
 		original, err := (&intent{s, s.Owner}).GetEvent(ctx, room, target)
 		if err != nil {
 			respond(w, nil, err)
 			return
 		}
+		reaction = original.Type.Type == event.EventReaction.Type
 		if original.Sender != s.Owner {
 			powers, err := s.GetPowerLevels(ctx, room)
 			if err != nil || powers.GetUserLevel(s.Owner) < powers.Redact() {
@@ -191,5 +193,32 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if reaction && !s.confirmReaction(ctx, e.ID) {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
 	respond(w, object{"event_id": e.ID}, nil)
+}
+
+// Queue acceptance alone cannot tell the browser whether to refresh the badge.
+func (s *Store) confirmReaction(ctx context.Context, key id.EventID) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for {
+		s.mu.Lock()
+		wake := s.wake
+		s.mu.Unlock()
+		var state string
+		if err := s.DB.QueryRowContext(ctx, "SELECT status FROM sends WHERE event_id=?", key).Scan(&state); err != nil {
+			return false
+		}
+		if state != "pending" {
+			return state == "SUCCESS"
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wake:
+		}
+	}
 }
