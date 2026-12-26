@@ -19,10 +19,19 @@
     "category": "ai & infra"
   },
   {
+    "slug": "senior-intern",
+    "title": "senior intern",
+    "description": "a shared memory and workspace for my personal ai agents.",
+    "website": "https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/snrintern",
+    "website_label": "github",
+    "images": {},
+    "category": "ai & infra"
+  },
+  {
     "slug": "adhikrish-cloud",
     "title": "*.adhikrish.cloud",
     "status": "since dec 2024",
-    "description": "an old thinkpad and a cloudflare account: photos, files, backups and my agent's data, with no open ports.",
+    "description": "self-hosting photos, files and backups on an old thinkpad with no open ports.",
     "website": "https://github.com/adhikrysh/adhikrish.cloud",
     "website_label": "github",
     "images": {},

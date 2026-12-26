@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>senior intern | adhikrish rk</title>
+<meta name="description" content="a shared memory and workspace for my personal ai agents.">
+<meta property="og:title" content="senior intern | adhikrish rk">
+<meta property="og:description" content="a shared memory and workspace for my personal ai agents.">
+<meta property="og:image" content="https://adhikrish.cloud/og.png">
+<meta property="og:type" content="article">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://adhikrish.cloud/og.png">
+<meta name="theme-color" content="#080807">
+<link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-d2c62bf5320a.png">
+<link rel="preload" href="/assets/inter-latin-c940764593d0.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="canonical" href="https://adhikrish.cloud/src/senior-intern">
+<style>
+
+  @font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 300 700;
+    font-display: swap;
+    src: url('/assets/inter-latin-c940764593d0.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+  /* The only sizes and colours on any page: the public site, admin and senior intern all use these and nothing else. */
+  :root {
+    --fs-title: 24px;   /* page titles */
+    --fs-heading: 20px; /* write-up section headings */
+    --fs-body: 17px;    /* text, row titles */
+    --fs-small: 14px;   /* nav, second lines, labels, captions, code */
+    --fs-tiny: 12px;    /* dates, pills, the schema link */
+    --fs-micro: 10px;   /* asides meant to be barely seen: what a daily item feeds */
+    --bg: #080807;
+    --surface: #121210; /* code, the search box */
+    --raised: #181816;  /* the search box when hovered or focused */
+    --line: #252522;    /* borders, empty bars */
+    --ghost: #3a3a35;   /* barely there: the schema link, empty circles, goal lines */
+    --faint: #6a6a66;   /* labels */
+    --hover: #787878;   /* a link under the pointer or the keyboard */
+    --muted: #8a8a8a;   /* secondary text */
+    --text: #d8d4c8;
+    --bright: #efebe0;  /* emphasis */
+    --good: #6f9e6a;
+    --bad: #c4553f;
+    /* Optional user-assigned graph groups. Reserve green and red for state. */
+    --action-radius: 999px;
+    --editor-width: 580px;
+    --editor-height: 12em;
+    --editor-edge: 24px;
+    --graph-gap: 12px;
+    --graph-hit: 44px;
+    --graph-round: 20px;
+    --graph-min: 260px;
+    --graph-results: 360px;
+    --graph-panel: 21em;
+    --graph-row: 36px;
+    --graph-space: 8px;
+    --graph-inset: 6px;
+    --graph-check: 1.2em;
+    --graph-chevron: .45em;
+    --graph-stroke: .1em;
+    --graph-blue: #87bcff;
+    --graph-lilac: #c4a3ff;
+    --graph-gold: #f4c566;
+    --graph-pink: #efa7d8;
+    --graph-cyan: #82dce7;
+  }
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  ::selection { background: rgba(255, 100, 0, 0.25); }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-size: var(--fs-body);
+    font-weight: 380;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    line-height: 1.6;
+    letter-spacing: -0.012em;
+    padding: 40px 28px 80px;
+  }
+  .reading { max-width: 640px; margin-inline: auto; }
+  nav { display: flex; gap: 18px; }
+  nav a { color: var(--muted); font-size: var(--fs-small); }
+  /* every page below the top starts with an arrow back to its parent, never a link with the parent's name */
+  nav a.back { font-size: var(--fs-body); line-height: 1; text-decoration: none; padding: 4px 16px 4px 0; margin-block: -4px; }
+  a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; transition: color 220ms ease; }
+  a:hover { color: var(--hover); }
+  /* no focus box: a focused link or group dims like a hovered one, so the keyboard still shows where it is */
+  :focus-visible { outline: none; }
+  a:focus-visible, summary:focus-visible { color: var(--hover); }
+  main, article { margin-top: 56px; }
+  h1 { font-size: var(--fs-title); font-weight: 450; line-height: 1.3; letter-spacing: -0.024em; }
+  /* a white pill for labels and dates; green for good, red for bad. nothing else is coloured. */
+  .pill { display: inline-block; font-size: var(--fs-tiny); font-weight: 380; line-height: 1.6; padding: 0 9px; border-radius: 10px; background: var(--text); color: var(--bg); white-space: nowrap; letter-spacing: 0; }
+  .good { color: var(--good); }
+  .bad { color: var(--bad); }
+  /* outlined pills: black with a white, green or red border and words; the border is inset so they match the filled pill's size */
+  .pill.outline, .pill.good, .pill.bad { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
+  .pill.outline { color: var(--text); }
+  .pill.good { color: var(--good); }
+  .pill.bad { color: var(--bad); }
+  @media (max-width: 720px) {
+    body { padding-top: 32px; }
+    main, article { margin-top: 48px; }
+  }
+  @media (max-width: 360px) {
+    body { padding-inline: 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) { a { transition: none; } }
+  /* two columns: title and everything under it on the left, the date or number on the right, alone */
+  /* only a row's title, its first span, is underlined; times, pills and coloured words beside it are not */
+  nav { flex-wrap: wrap; }
+  nav .external { margin-left: auto; }
+  h2 { margin-top: 48px; line-height: 1; }
+  h1 + h2 { margin-top: 36px; }
+
+  .project h1 { overflow-wrap: anywhere; }
+  .project-meta { margin-top: 14px; }
+  .project-meta .last-edited { color: var(--muted); font-size: var(--fs-tiny); margin-top: 8px; }
+  .readme { margin-top: 44px; line-height: 1.75; }
+  .readme p, .readme ul, .readme ol { margin-block: 24px; }
+  .readme > :first-child { margin-top: 0; }
+  .readme h2 { font-size: var(--fs-heading); font-weight: 550; line-height: 1.4; color: var(--bright); letter-spacing: -0.02em;
+               margin: 56px 0 16px; }
+  .readme h2 + p { margin-top: 0; }
+  .readme h3 { font-size: var(--fs-body); font-weight: 550; line-height: 1.5; margin: 32px 0 12px; }
+  .readme ul, .readme ol { padding-left: 22px; }
+  .readme li + li { margin-top: 10px; }
+  .readme li::marker { color: var(--faint); }
+  .readme a { color: inherit; overflow-wrap: anywhere; }
+  .readme strong { font-weight: 550; color: var(--bright); }
+  .readme code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+  .readme :not(pre) > code { overflow-wrap: anywhere; padding: 1px 5px; background: var(--surface); border-radius: 3px; }
+  .readme pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px 18px; margin-block: 28px;
+                background: var(--surface); border: 1px solid var(--line); border-radius: 4px; line-height: 1.7; font-size: var(--fs-small); }
+  .readme pre code { font-size: inherit; }
+  .readme .table-scroll { max-width: 100%; overflow-x: auto; margin-block: 28px; }
+  .readme table { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
+  .readme th, .readme td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .readme figure { margin-block: 36px; }
+  .readme picture { display: block; }
+  .readme img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+  .readme figcaption { color: var(--muted); font-size: var(--fs-small); margin-top: 12px; }
+  /* Inline svg diagrams: drawn in the page palette, scroll sideways on narrow phones instead of shrinking text.
+     Their text sizes are svg units that each label was measured against its box with, so they stay off the scale. */
+  .readme figure.diagram { overflow-x: auto; }
+  .readme figure.diagram svg { display: block; width: 100%; min-width: 560px; height: auto; }
+  .readme .d-box { fill: var(--surface); stroke: var(--ghost); }
+  .readme .d-store { fill: #0d0d0b; stroke: var(--ghost); }
+  .readme .d-t { fill: #e6e2d6; font-size: 13px; font-weight: 550; }
+  .readme .d-s { fill: var(--muted); font-size: 11px; }
+  .readme .d-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 400; }
+  .readme .d-line { stroke: var(--faint); stroke-width: 1.2; fill: none; }
+  .readme .d-dash { stroke-dasharray: 4 4; }
+  .readme .d-arrow { fill: var(--faint); }
+  .readme .d-warn { fill: #d9a441; font-size: 11px; }
+</style>
+</head>
+<body>
+  <div class="reading">
+    <nav aria-label="site">
+      <a class="back" href="/src" aria-label="back to things i've built">←</a>
+      <a class="external" href="https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/snrintern" target="_blank" rel="noopener noreferrer" aria-label="github (opens in a new tab)" title="opens in a new tab">github</a>
+    </nav>
+    <main class="project">
+      <h1>senior intern</h1>
+      <div class="readme">
+<p>tell one agent what you did at the gym and ask another to plan your
+next session. unless the second one can see what you told the first,
+you're the one keeping the training log. senior intern gives my agents a
+place to read and update the same records i can see and edit myself.</p>
+<h2 id="one-workout-two-accounts-of-it">one workout, two accounts of
+it</h2>
+<p>say you did squats this morning. you tell an agent how much you
+lifted, how many reps you got and how hard the last set felt. your watch
+knows when you started and what your heart did for the next hour. now
+you've logged the same workout twice.</p>
+<figure class="diagram">
+<svg viewBox="0 0 600 184" role="img" aria-label="an agent's lifting log and garmin's measurements meet in one training session">
+<defs><marker id="intern-match" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path class="d-arrow" d="M0 0L6 3L0 6Z"/></marker></defs>
+<g text-anchor="middle">
+<rect class="d-box" x="4" y="5" width="206" height="72" rx="6"/>
+<text class="d-t" x="107" y="34">agent</text>
+<text class="d-s" x="107" y="54">sets, reps, weight, effort</text>
+<rect class="d-box" x="4" y="107" width="206" height="72" rx="6"/>
+<text class="d-t" x="107" y="136">garmin</text>
+<text class="d-s" x="107" y="156">start, duration, heart rate</text>
+<path class="d-line" d="M210 41H244V143H210M244 92H358" marker-end="url(#intern-match)"/>
+<text class="d-s" x="301" y="81">match starts</text>
+<rect class="d-store" x="362" y="46" width="234" height="92" rx="6"/>
+<text class="d-t" x="479" y="82">one training session</text>
+<text class="d-s" x="479" y="104">lifts alongside measurements</text>
+</g>
+</svg>
+<figcaption>how the two logs fit together (schematic). either one can arrive first.</figcaption>
+</figure>
+
+<p>every hour senior intern pulls activities from garmin. for entries
+with a start time it pairs the closest starts on the same local day, up
+to two hours apart. it tries entries with just a date afterwards. so it
+doesn't matter if the watch calls it strength training and the agent
+calls it leg day.</p>
+<p>there's a tradeoff here. if you trained twice that morning and only
+told the agent the date, there's no way to tell from the date alone
+which workout you meant. if you left the watch at home, the lifts still
+count.</p>
+<p>the same hourly job brings in sleep, resting heart rate and the
+samples behind the graphs. you can look at how your resting heart rate
+this week compares with your own last three months, then pull up what
+you did on a particular day.</p>
+<h2 id="what-a-task-is-for">what a task is for</h2>
+<p>the planner lets you work backwards from something you want to do
+years from now, down to what you're doing this afternoon. the useful bit
+is going the other way. pick a task on today's calendar. which goal for
+the week does it move?</p>
+<p>say you want to run a marathon. this week you want to get a long run
+in. you put it down for saturday morning. those are three entries, each
+with its own timescale. the run points to the week's goal, which points
+to the marathon. move the run to sunday and the goal stays put. a task
+can also stand on its own. buying toothpaste doesn't need to serve a
+life goal.</p>
+<h2 id="a-second-brain">a second brain</h2>
+<p>a training log has a pretty good answer to “how much did i squat last
+time?” it's a lousy place to keep an explanation of why you changed your
+program.</p>
+<p>brain holds markdown notes. you can link to the explanation from a
+write-up of an experiment. open the explanation later and a backlink
+takes you straight to the experiment. rename the note and its old title
+still works.</p>
+<p>there's a small problem with sharing notes with agents. an agent can
+read a note, spend a few minutes working on it and write straight over a
+correction you made in the meantime. so it sends back the revision it
+read along with the edit. if the revision has changed, the server
+rejects the edit and the agent has to read the note again.</p>
+<h2 id="it-started-as-a-google-sheet">it started as a google sheet</h2>
+<p>i kept the idea of a tab per subject. people, predictions and
+training each have their own fields. the definition of a tab is itself a
+record in d1, cloudflare's sql database. the server checks each row
+against that definition. adding a column takes one request and leaves
+the old rows alone.</p>
+<figure class="diagram">
+<svg viewBox="0 0 600 176" role="img" aria-label="the browser and agents use the same cloudflare worker to read and write d1">
+<defs><marker id="intern-api" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path class="d-arrow" d="M0 0L6 3L0 6Z"/></marker></defs>
+<g text-anchor="middle">
+<rect class="d-box" x="4" y="6" width="136" height="60" rx="6"/>
+<text class="d-t" x="72" y="41">browser</text>
+<rect class="d-box" x="4" y="110" width="136" height="60" rx="6"/>
+<text class="d-t" x="72" y="145">agents</text>
+<path class="d-line" d="M144 36H254" marker-start="url(#intern-api)" marker-end="url(#intern-api)"/>
+<path class="d-line" d="M144 140H254" marker-start="url(#intern-api)" marker-end="url(#intern-api)"/>
+<text class="d-s" x="199" y="25">https</text>
+<text class="d-s" x="199" y="129">https</text>
+<rect class="d-box" x="258" y="6" width="154" height="164" rx="6"/>
+<text class="d-t" x="335" y="68">cloudflare worker</text>
+<text class="d-s" x="335" y="89">verify identity</text>
+<text class="d-s" x="335" y="107">check writes</text>
+<path class="d-line" d="M416 88H480" marker-start="url(#intern-api)" marker-end="url(#intern-api)"/>
+<text class="d-s" x="448" y="77">sql</text>
+<rect class="d-store" x="484" y="42" width="112" height="92" rx="6"/>
+<text class="d-t" x="540" y="83">d1</text>
+<text class="d-s" x="540" y="103">shared records</text>
+</g>
+</svg>
+<figcaption>where an edit goes (schematic). cloudflare access sits in front of the worker, which checks the signed identity on each request.</figcaption>
+</figure>
+
+<p>when an agent picks up a conversation about squats, it can list the
+tabs and their fields with <code>GET /api</code>, read the logging rules
+at <code>GET /api/_docs/training</code> and fetch the last session from
+<code>GET /api/training</code>. you can switch agents halfway through
+the week and leave the training log where it is.</p>
+<p>the whole thing runs on cloudflare. the
+<a href="/src/adhikrish-cloud">thinkpad that hosts my files</a> can be
+down and i can still open the day's plan.</p>
+      </div>
+    </main>
+  </div>
+<!-- cloudflare web analytics: visit counts, no cookies -->
+<script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "5afdcbbc1c1e4d9b9aeb8116ad429e3b"}'></script>
+<!-- navigation-preload:start -->
+<script>
+(() => {
+  const warmed = new Set();
+  const warm = link => {
+    const href = link?.getAttribute('href');
+    if (!href || !/^\/(?:src(?:\/[a-z0-9-]+)?|)$/.test(href)) return;
+    const url = new URL(href, location.href).href;
+    if (url === location.href || warmed.has(url)) return;
+    warmed.add(url);
+    fetch(url, { credentials: 'same-origin', priority: 'low' })
+      .then(response => {
+        if (!response.ok) throw new Error('preload failed');
+        return response.arrayBuffer();
+      })
+      .catch(() => warmed.delete(url));
+  };
+  const connection = navigator.connection;
+  if (!connection?.saveData && !['slow-2g', '2g'].includes(connection?.effectiveType)) {
+    document.querySelectorAll('a[href^="/src"]').forEach(warm);
+  }
+  for (const type of ['pointerover', 'focusin', 'touchstart']) {
+    document.addEventListener(type, event => warm(event.target.closest?.('a')), { passive: true });
+  }
+})();
+</script>
+<!-- navigation-preload:end -->
+</body>
+</html>

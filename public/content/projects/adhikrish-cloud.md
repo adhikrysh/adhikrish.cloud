@@ -1,10 +1,10 @@
 # *.adhikrish.cloud
 
-everything i self-host lives under one domain now: this site, an uptime dashboard, the api my personal agent writes to, and the photos, files and backups that run on an old thinkpad t480 in singapore. i work from palo alto, so two constraints drive every decision: nothing on the box is exposed to the internet, and every round trip across the pacific costs about 110 ms. the interesting part isn't the happy path. it's what happens when the power cuts out, the box reboots, or a path in breaks.
+my photos, files and backups live on an old thinkpad t480 in singapore. i work from palo alto. how do you get to your files from the other side of the pacific without opening a port on your home network? and when the power comes back after an outage, who's there to turn the laptop back on?
 
 ## what runs where
 
-the split is simple. anything that has to keep working when the thinkpad is off runs on cloudflare, and that now includes my agent's data. the thinkpad keeps what needs a big local disk: photos, files and their backups. everything on cloudflare fits inside the free plan.
+anything that has to keep working when the thinkpad is off runs on cloudflare. that includes this site, the uptime dashboard and <a href="/src/senior-intern">senior intern</a>, the workspace my agents share. the thinkpad keeps what needs a big local disk: photos, files and their backups. everything on cloudflare fits inside the free plan.
 
 <figure class="diagram">
 <svg viewBox="0 0 600 300" role="img" aria-label="cloudflare runs the public site, the uptime dashboard and senior intern as workers, the last two with a d1 database, the access login and the tunnel endpoint; the thinkpad runs nginx proxy manager and the self-hosted apps">
@@ -29,7 +29,7 @@ the split is simple. anything that has to keep working when the thinkpad is off 
 <figcaption>schematic. the bottom row only exists while the thinkpad is on; the top row doesn't care.</figcaption>
 </figure>
 
-all of it is one repo, [adhikrysh/adhikrish.cloud](https://github.com/adhikrysh/adhikrish.cloud). `public/` is this site, `private/` is the uptime worker, senior intern and the server's compose files, and `design/` is the css both halves share. ci deploys each piece only when its own files change.
+all of it is one repo, [adhikrysh/adhikrish.cloud](https://github.com/adhikrysh/adhikrish.cloud). `public/` is this site, `private/` is the private apps and the server's compose files, and `design/` is the css both halves share. ci deploys each piece only when its own files change.
 
 ## no open ports
 
@@ -119,16 +119,6 @@ the old setup watched itself from the inside: uptime kuma and beszel ran on the 
 - **uptime.adhikrish.cloud.** a public page, linked from the home page next to github. a worker requests each app through access and the tunnel, in parallel, every five minutes, and the page only reads what it stored, so a visit never touches the thinkpad. it shows whether each one answered and how fast, plus its last 24 hours and its uptime over 30 days, kept in a d1 database. it tells apart an app that's down (a 5xx from the proxy), a tunnel that's down (cloudflare's 530), and a probe that access refused.
 
 the tunnel alert covers the whole box; the uptime page covers each app on its own. beszel keeps cpu, memory, disk and temperature history on the box.
-
-## senior intern
-
-senior intern is the data store for my personal agents, dots and instinct. it holds people i've met, predictions i want to be scored on, training sessions, weigh-ins, recommendations (books, movies, shows) and my health. it started as a google sheet. tabs are data too: a tab's definition lives in d1 and every row is a json document checked against it, so a new tab or column is one `PUT`, with no migration and no deploy. the agents write to it with plain http calls, and i read it as a page per subject, each drawn for what it holds: a board beside three days by the hour for my plans, a map for people, a timeline for predictions, graphs for training and health.
-
-it's a worker, so it stays up when the thinkpad doesn't, and it costs nothing: the free plan allows 100,000 requests and 100,000 row writes a day, and even a row per day of health data keeps it tiny. access sits in front of it. each agent carries its own service token, and the worker still checks the signed jwt that access attaches to every request it lets through, which is also how every row records who wrote it last. `GET /api` lists every tab with its fields, so a new tab is something the agents discover on their own, not a new endpoint. backups come from d1 itself, which can restore the database to any minute in the last 30 days.
-
-health fills itself. an hourly cron in the same worker asks garmin's official personal api for the days it doesn't have yet, using a key i made in garmin connect, so there's no unofficial library and nothing runs on the thinkpad. each day lands as its numbers plus its streams (heart rate every two minutes, overnight hrv, body battery), and the streams get their own table because garmin only keeps them for about four months. the page compares this week with my own last 3 months, number by number, and only colours a change that's bigger than how much that number normally moves. the line on top is one number for the week, half heart (hrv and resting heart rate) and half sleep score, where 50 is my usual. it's all arithmetic on what garmin measured, so it never calls a model. it says how the week is going, not whether i'm healthy.
-
-the same cron brings in every activity on the watch and merges it with the sessions the agent logged. a session is the same one when both start within two hours on the same day, whatever each side calls it, and each side keeps what only it knows: the watch has the heart rate, distance and pace, the agent has the lifts and how it felt. either one alone is still a session, so a run i never mentioned and a gym day i forgot to record both count.
 
 ## latency
 

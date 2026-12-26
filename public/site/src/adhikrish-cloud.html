@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>*.adhikrish.cloud | adhikrish rk</title>
-<meta name="description" content="an old thinkpad and a cloudflare account: photos, files, backups and my agent&#x27;s data, with no open ports.">
+<meta name="description" content="self-hosting photos, files and backups on an old thinkpad with no open ports.">
 <meta property="og:title" content="*.adhikrish.cloud | adhikrish rk">
-<meta property="og:description" content="an old thinkpad and a cloudflare account: photos, files, backups and my agent&#x27;s data, with no open ports.">
+<meta property="og:description" content="self-hosting photos, files and backups on an old thinkpad with no open ports.">
 <meta property="og:image" content="https://adhikrish.cloud/og.png">
 <meta property="og:type" content="article">
 <meta name="twitter:card" content="summary_large_image">
@@ -170,18 +170,16 @@
       <h1>*.adhikrish.cloud</h1>
       <div class="project-meta"><span class="pill">since dec 2024</span></div>
       <div class="readme">
-<p>everything i self-host lives under one domain now: this site, an
-uptime dashboard, the api my personal agent writes to, and the photos,
-files and backups that run on an old thinkpad t480 in singapore. i work
-from palo alto, so two constraints drive every decision: nothing on the
-box is exposed to the internet, and every round trip across the pacific
-costs about 110 ms. the interesting part isn't the happy path. it's what
-happens when the power cuts out, the box reboots, or a path in
-breaks.</p>
+<p>my photos, files and backups live on an old thinkpad t480 in
+singapore. i work from palo alto. how do you get to your files from the
+other side of the pacific without opening a port on your home network?
+and when the power comes back after an outage, who's there to turn the
+laptop back on?</p>
 <h2 id="what-runs-where">what runs where</h2>
-<p>the split is simple. anything that has to keep working when the
-thinkpad is off runs on cloudflare, and that now includes my agent's
-data. the thinkpad keeps what needs a big local disk: photos, files and
+<p>anything that has to keep working when the thinkpad is off runs on
+cloudflare. that includes this site, the uptime dashboard and
+<a href="/src/senior-intern">senior intern</a>, the workspace my agents
+share. the thinkpad keeps what needs a big local disk: photos, files and
 their backups. everything on cloudflare fits inside the free plan.</p>
 <figure class="diagram">
 <svg viewBox="0 0 600 300" role="img" aria-label="cloudflare runs the public site, the uptime dashboard and senior intern as workers, the last two with a d1 database, the access login and the tunnel endpoint; the thinkpad runs nginx proxy manager and the self-hosted apps">
@@ -209,10 +207,10 @@ their backups. everything on cloudflare fits inside the free plan.</p>
 <p>all of it is one repo, <a
 href="https://github.com/adhikrysh/adhikrish.cloud" target="_blank"
 rel="noopener noreferrer">adhikrysh/adhikrish.cloud</a>.
-<code>public/</code> is this site, <code>private/</code> is the uptime
-worker, senior intern and the server's compose files, and
-<code>design/</code> is the css both halves share. ci deploys each piece
-only when its own files change.</p>
+<code>public/</code> is this site, <code>private/</code> is the private
+apps and the server's compose files, and <code>design/</code> is the css
+both halves share. ci deploys each piece only when its own files
+change.</p>
 <h2 id="no-open-ports">no open ports</h2>
 <p>no port is forwarded on the router and my home ip isn't in dns.
 <code>cloudflared</code> runs as a container on the thinkpad and keeps
@@ -385,47 +383,6 @@ probe that access refused.</li>
 <p>the tunnel alert covers the whole box; the uptime page covers each
 app on its own. beszel keeps cpu, memory, disk and temperature history
 on the box.</p>
-<h2 id="senior-intern">senior intern</h2>
-<p>senior intern is the data store for my personal agents, dots and
-instinct. it holds people i've met, predictions i want to be scored on,
-training sessions, weigh-ins, recommendations (books, movies, shows) and
-my health. it started as a google sheet. tabs are data too: a tab's
-definition lives in d1 and every row is a json document checked against
-it, so a new tab or column is one <code>PUT</code>, with no migration
-and no deploy. the agents write to it with plain http calls, and i read
-it as a page per subject, each drawn for what it holds: a board beside
-three days by the hour for my plans, a map for people, a timeline for
-predictions, graphs for training and health.</p>
-<p>it's a worker, so it stays up when the thinkpad doesn't, and it costs
-nothing: the free plan allows 100,000 requests and 100,000 row writes a
-day, and even a row per day of health data keeps it tiny. access sits in
-front of it. each agent carries its own service token, and the worker
-still checks the signed jwt that access attaches to every request it
-lets through, which is also how every row records who wrote it last.
-<code>GET /api</code> lists every tab with its fields, so a new tab is
-something the agents discover on their own, not a new endpoint. backups
-come from d1 itself, which can restore the database to any minute in the
-last 30 days.</p>
-<p>health fills itself. an hourly cron in the same worker asks garmin's
-official personal api for the days it doesn't have yet, using a key i
-made in garmin connect, so there's no unofficial library and nothing
-runs on the thinkpad. each day lands as its numbers plus its streams
-(heart rate every two minutes, overnight hrv, body battery), and the
-streams get their own table because garmin only keeps them for about
-four months. the page compares this week with my own last 3 months,
-number by number, and only colours a change that's bigger than how much
-that number normally moves. the line on top is one number for the week,
-half heart (hrv and resting heart rate) and half sleep score, where 50
-is my usual. it's all arithmetic on what garmin measured, so it never
-calls a model. it says how the week is going, not whether i'm
-healthy.</p>
-<p>the same cron brings in every activity on the watch and merges it
-with the sessions the agent logged. a session is the same one when both
-start within two hours on the same day, whatever each side calls it, and
-each side keeps what only it knows: the watch has the heart rate,
-distance and pace, the agent has the lifts and how it felt. either one
-alone is still a session, so a run i never mentioned and a gym day i
-forgot to record both count.</p>
 <h2 id="latency">latency</h2>
 <p>before tuning anything, i timed a request from palo alto (in march,
 over about 13,600 km of fibre):</p>
