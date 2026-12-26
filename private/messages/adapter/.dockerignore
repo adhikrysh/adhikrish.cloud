@@ -1,0 +1,13 @@
+**
+!go.mod
+!go.sum
+!*.go
+!schema.sql
+!runner/
+!runner/*.go
+!cmd/
+!cmd/*/
+!cmd/*/*.go
+!migration/
+!migration/*.go
+**/*_test.go

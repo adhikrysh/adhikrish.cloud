@@ -1,3 +1,4 @@
+import {fixture} from "./socket.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
@@ -13,7 +14,7 @@ async function listen(server: Server) {
   return "http://127.0.0.1:" + a.port;
 }
 
-for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + (mobile ? "iPhone" : "desktop"), async t => {
+for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on " + (mobile ? "iPhone" : "desktop"), async t => {
   const {privateKey, publicKey} = await generateKeyPair("RS256");
   const jwk = await exportJWK(publicKey);
   const issuer = "https://example.invalid", audience = "inbox";
@@ -89,20 +90,30 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   const unexpected:string[]=[];
   const transactions:string[]=[];
   let redactions=0;
-  const fake = createServer(async(req,res)=>{
+  const drafts:Record<string,unknown>={}, pins:Record<string,boolean>={};
+  const saved=new Map<string,{chat:string;message:string}>();
+  const upstream=await fixture(t,jwk,async(req,res)=>{
     const url = new URL(req.url!,"http://localhost");
-    const path = decodeURIComponent(url.pathname).replace(/^\/_matrix\/client\/v3/,"");
+    const path = decodeURIComponent(url.pathname);
     const json = (value: unknown) => res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(value));
-    if (path==="/keys") return json({keys:[{...jwk,kid:"1"}]});
-    if(path==="/_matrix/provision/v4/whoami") {
-      assert.equal(req.headers.authorization,"Bearer bridge");
-      assert.equal(url.searchParams.get("user_id"),self);
-      return json({logins:[{state:{state_event:online?"CONNECTED":"BAD_CREDENTIALS"}}]});
-    }
-    assert.equal(req.headers.authorization,"Bearer matrix");
+    if(path==="/health") return json({connected:online});
+    assert.equal(req.headers.authorization,undefined);
     let body="";
     for await(const part of req) body+=part;
-    if(path.includes("/thumbnail/messages.invalid/contact")) {
+    if(path==="/personal") {
+      if(req.method==="GET") return json({drafts,pins,saved:[...saved.values()]});
+      const {chat,field,value,message}=JSON.parse(body);
+      if(field==="draft") {
+        if(value===null) delete drafts[chat];
+        else drafts[chat]=value;
+      } else if(field==="pin") pins[chat]=value;
+      else if(field==="saved") {
+        if(value) saved.set(message,{chat,message});
+        else saved.delete(message);
+      } else assert.fail(field);
+      return json({ok:true});
+    }
+    if(path.includes("/media/messages.invalid/contact")) {
       const num=path.slice(-1);
       const photo=readFileSync("test/fixtures/"+(num==="1"?"lake.jpg":"contact"+num+".png"));
       return res.writeHead(200,{"Content-Type":num==="1"?"image/jpeg":"image/png","Content-Length":photo.length}).end(photo);
@@ -140,6 +151,19 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
     if (path==="/search") {
       assert.equal(req.method,"POST");
       const search=JSON.parse(body).search_categories.room_events;
+      if(!search.search_term) {
+        const {kind,after,before,forward}=search.filter;
+        const results=history.filter(e=>{
+          const content=e.content as Record<string,any>;
+          if(after!==undefined && e.origin_server_ts<after || before!==undefined && e.origin_server_ts>=before) return false;
+          if(kind==="saved") return saved.has(e.event_id);
+          if(kind==="voice") return !!content["org.matrix.msc3245.voice"];
+          if(kind==="media") return ["m.image","m.video"].includes(content.msgtype);
+          if(kind==="link") return /https?:/.test(content.body);
+          return !kind || content.msgtype==="m."+kind;
+        }).map(result=>({result}));
+        return json({search_categories:{room_events:{results:forward?results:results.reverse()}}});
+      }
       assert.equal(search.search_term,"tickets");
       assert.ok(search.filter.rooms.includes(first) && !search.filter.rooms.includes(unrelated));
       return json({search_categories:{room_events:{results:[{result:hit,rank:1}],count:1}}});
@@ -160,14 +184,14 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
     if(path.endsWith("/account_data/m.marked_unread")) return json({});
     for(const [id,file] of files) {
       if(path==="/rooms/"+first+"/event/$"+id) return json(history.find(m=>m.event_id==="$"+id));
-      if(path.endsWith("/download/messages.invalid/"+id)) {
+      if(path.endsWith("/media/messages.invalid/"+id)) {
         const bytes=readFileSync("test/fixtures/"+file.name);
         return res.writeHead(200,{"Content-Type":file.mime,"Content-Length":bytes.length}).end(bytes);
       }
     }
     if(path==="/rooms/"+first+"/event/$file") return json(history.find(m=>m.event_id==="$file"));
-    if(path.endsWith("/download/messages.invalid/route")) return res.end("example pdf");
-    if(path==="/_matrix/media/v3/upload") {
+    if(path.endsWith("/media/messages.invalid/route")) return res.end("example pdf");
+    if(path==="/upload") {
       uploaded=body;
       return json({content_uri:"mxc://messages.invalid/demo"});
     }
@@ -196,13 +220,11 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
     unexpected.push(req.method+" "+path);
     res.writeHead(404).end();
   });
-  const upstream=await listen(fake);
-  const config={whatsappSelf:["@whatsapp_lid-42:messages.invalid"],origin:"",issuer,audience,owner:"owner",prober:"monitor",certs:upstream+"/keys",upstream,token:"matrix",bridge:{origin:upstream,key:"bridge"}};
+  const config={whatsappSelf:["@whatsapp_lid-42:messages.invalid"],origin:"",issuer,audience,owner:"owner",prober:"monitor",...upstream};
   const server=inbox(config);
   const origin=config.origin=await listen(server);
   t.after(()=>{
     server.close(); server.closeAllConnections();
-    fake.close(); fake.closeAllConnections();
   });
   const post=(path:string,token:string,data:unknown,site=origin)=>fetch(origin+path,{
     method:"POST",headers:{...headers(token),origin:site,"content-type":"application/json"},body:JSON.stringify(data)
@@ -324,9 +346,14 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.mouse.move(1,1);
   await page.screenshot({path:"test/artifacts/"+(mobile?"phone":"desktop")+".png",scale:"css"});
   await action("Open photo");
+  const image=page.locator(".stage img");
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".stage img")?.naturalWidth);
+  const imageBounds=(await image.boundingBox())!;
+  assert.equal(imageBounds.height,page.viewportSize()!.height);
   await action("Zoom in");
-  await page.locator(".stage.enlarged").waitFor();
+  assert.ok((await image.boundingBox())!.width>=imageBounds.width*2);
   await action("Zoom out");
+  assert.equal((await image.boundingBox())!.width,imageBounds.width);
   await shot("viewer");
   await action("Close");
   await action("Play audio");
@@ -439,7 +466,9 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await action("Play audio");
   await page.waitForFunction(()=>!document.querySelector("audio")!.paused);
   await back(); await select("Sunday ride");
-  assert.ok(await leaving.evaluate((a:HTMLAudioElement)=>a.paused),"audio continued after navigation");
+  assert.ok(await leaving.evaluate((a:HTMLAudioElement)=>!a.paused),"audio stopped after navigation");
+  await action("Stop playback");
+  assert.ok(await leaving.evaluate((a:HTMLAudioElement)=>a.paused));
   assert.equal(await page.locator("textarea").inputValue(),"");
   await back(); await select("Mira Shah");
   assert.equal(await page.locator("textarea").inputValue(),"hello");
@@ -453,7 +482,6 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.waitForFunction(()=>!(document.querySelector("#compose textarea") as HTMLTextAreaElement).disabled);
   assert.equal(await page.locator("#receipt").textContent(),"");
   assert.deepEqual(reads,[],"typing, an unsuccessful send and local acceptance must not mark read");
-  const readConfirmed=page.waitForResponse(origin+"/state");
   signalEvent={type:"com.beeper.message_send_status",sender:bot,content:{status:"SUCCESS","m.relates_to":{event_id:"$sent1"}}};
   revision++;wake?.();
   await page.locator(".connection:visible").first()[mobile?"tap":"click"]();
@@ -461,7 +489,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await page.locator("#diagnostics summary")[mobile?"tap":"click"]();
   await page.waitForFunction(()=>/Send confirmation\s*<?\d/.test(document.querySelector<HTMLElement>("#diagnostics")!.innerText));
   signalEvent=undefined;
-  assert.ok((await readConfirmed).ok());
+  assert.deepEqual(reads,[],"the adapter owns automatic read markers");
+  // A tab opened before the adapter rollout can still send its old marker.
+  const previous=await post("/state",owner,{chat:first,field:"unread",value:false,message:"$sent1"});
+  assert.ok(previous.ok);
   assert.deepEqual(reads,["$sent1"]);
   const diagnostics=await page.locator("#diagnostics").innerText();
   assert.doesNotMatch(diagnostics,/ThinkPad/i);
@@ -498,11 +529,12 @@ for (const mobile of [false, true]) test("WhatsApp via Access and Matrix on " + 
   await action("Close search");
   await back();
   await page.locator("aside input").fill("tickets");
+  const alreadyHere=await article("match").count()>0;
   await select("train tickets");
   await page.locator(".match").waitFor();
   await article("before").waitFor();
   await article("after").waitFor();
-  assert.equal(contextRequests,1);
+  assert.equal(contextRequests,alreadyHere?0:1,"only reload context for messages outside the loaded conversation");
   await action("Jump to latest");
   await article("burst60").waitFor();
   history.push(message("mine","I’ll meet you at the station.",0,true));

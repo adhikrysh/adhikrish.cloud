@@ -72,7 +72,7 @@ export function bridgeStatus(e:{type:string;sender?:string;content:Record<string
 }
 
 // Fold the surrounding events in timeline order. Do not issue a request per bubble.
-export function decorate(items:Message[],events:Event[],self:Set<string>) {
+export function decorate(items:Message[],events:Event[],self:Set<string>,direct:boolean) {
   const byId=new Map(items.map(m=>[m.id,m]));
   const senders=new Map<string,Map<string,{key:string;mine?:string}>>();
   for(const e of events) {
@@ -86,7 +86,8 @@ export function decorate(items:Message[],events:Event[],self:Set<string>) {
     }
     if(e.type!=="m.reaction" || relation.rel_type!=="m.annotation" || typeof relation.key!=="string" || !relation.key) continue;
     const group=senders.get(target.id) ?? new Map();
-    group.set(self.has(e.sender)?owner:e.sender,{key:relation.key,mine:e.sender===owner?e.event_id:undefined});
+    // A direct chat has one peer, even when imports and live events use different peer IDs.
+    group.set(self.has(e.sender)?owner:direct?"peer":e.sender,{key:relation.key,mine:e.sender===owner?e.event_id:undefined});
     senders.set(target.id,group);
   }
   for(const [id,group] of senders) {

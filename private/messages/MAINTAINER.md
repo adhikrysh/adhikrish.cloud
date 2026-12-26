@@ -1,57 +1,38 @@
 # messages
 
 ```text
-WhatsApp <---- WhatsApp protocol over TLS ----> mautrix-whatsapp
-                                                   | SQLite
-                                                   +--> bridge.db
-                                                   |
-                                      Matrix HTTP  | both ways
-                                                   v
-                                               Synapse
-                                                   | SQLite + files
-                                                   +--> events, media
-                                                   |
-                                         Matrix HTTP /sync, /send
-                                                   |
-browser -- HTTPS --> Cloudflare Access              |
-                        |                          |
-                        +-- static GET --> Worker  |
-                        |                          |
-                        +-- tunnel --> nginx       |
-                                        | HTTP     |
-                                        v          v
-                                      our Node gateway
-                                        | Unix socket
-                                        v
-                                      contacts helper
-                                        | read-only SQLite
-                                        v
-                                      bridge.db
+WhatsApp
+  ↕ encrypted WhatsApp protocol through a local CONNECT proxy
+whatsmeow                      linked device, keys, encryption
+  ↕ Go calls
+mautrix-whatsapp               translates WhatsApp operations
+  ↕ Go calls
+bridgev2                       sender, chat and message ID mappings
+  ├─► bridge.db                upstream SQLite schema and session
+  ↕ MatrixConnector + MatrixAPI (Go interfaces)
+our adapter
+  ├─► store.db + media/        local timeline, search, files
+  ↕ HTTP over a private Unix socket
+Node gateway                   checks Cloudflare Access signatures
+  ↕ HTTPS via nginx and Cloudflare Tunnel
+browser                        static files from Cloudflare
 ```
-
-[whatsmeow](https://github.com/tulir/whatsmeow) handles the linked device.
-[mautrix](https://github.com/mautrix/whatsapp/tree/5175488) translates chats.
-[Synapse](https://github.com/element-hq/synapse) stores Matrix events.
-we wrote the [browser](client.ts), [gateway](server.ts) and [contact lookup](../infra/scripts/messages-contacts.ts).
 
 ## API
 
-the gateway checks the signed Access token. the browser never gets Matrix credentials.
-
-| browser request | gateway action |
+| browser | gateway asks the adapter for |
 |---|---|
-| `POST /chats`, `/messages` | list joined chats, then page through one room |
-| `POST /search`, `/context` | keyword search in Synapse, then load surrounding events |
-| `POST /send` | write a Matrix event. [bridge status](operations.ts) confirms send and delivery separately |
-| `GET /events` | server-sent events tell tabs to refresh |
-| `POST /upload`, `GET /media` | upload up to 16 MiB or stream an attachment |
-| `GET /health` | checks Matrix sync and WhatsApp connection. says nothing about history coverage |
+| `/chats`, `/events` | one shared incremental `/sync` feed, then server-sent updates |
+| `/messages`, `/context`, `/search` | chronological pages, neighbors, SQLite full-text matches |
+| `/browse` | [filtered history](adapter/queries.go) by chat, sender, date, words and type |
+| `/personal` | [drafts, local pin overrides and saved message references](adapter/personal.go) |
+| `/send`, `/edit`, `/react`, `/delete` | an operation with a unique transaction ID |
+| `/upload`, `/media` | local bytes, including range requests for playback |
+| `/health` | connector status and database access |
 
 [call cards](client.ts) use only structured voice and video events from the
 [gateway](matrix.ts). a call start gives no outcome or duration. plain text
 stays text. the inbox reuses unchanged rows in the current tab.
-when `/chats` returns `serverReadMarkers: true`, the gateway handles
-confirmed replies and the browser skips the duplicate read update.
 
 priority keeps pinned groups and groups with unread personal mentions or
 replies to the owner. archive wins. the adapter supplies `directed` from
@@ -64,66 +45,101 @@ background inbox updates can reuse [contact names and pins](sync.ts) for
 waiting for headers outside the gateway, and transfer plus decoding. these
 cannot isolate the tunnel from the rest of the network.
 
-pull down at the top of the inbox for a fresh request. [the client](client.ts)
-waits for scrolling to stop and anchors the visible row during updates.
-after reconnect it waits for the inbox and current conversation to catch up.
-for a keyboard gap, focus the composer for two seconds, dismiss the keyboard,
-then open connection details → session details → copy keyboard measurements.
-only layout numbers and display mode stay in the tab.
+## data
 
-## data model
+[bridge.db](https://github.com/mautrix/go/blob/v0.34.0/bridgev2/database/upgrades/00-latest.sql)
+belongs to upstream. A portal maps a network chat and account to a room.
+A message maps the remote ID and part to a local event ID.
 
-```text
-bridge.db                         homeserver.db
-portal.id       WhatsApp chat
-portal.mxid --------------------> rooms.room_id
-message.room_id = portal.id           |
-message.mxid -------------------> events.event_id
-                                      +--> event_json    body
-                                      +--> event_search  index
-```
+[store.db](adapter/schema.sql) belongs to us. Each connector process has its
+own directory. Events keep the original payload and index the room, sender,
+time and relationships. Messages, edits, reactions and participants are SQL
+views. Read positions, tags, pending sends and media have separate tables.
+History sorts by timestamp then local sequence. A late import changes the
+timeline without pretending an old message just arrived.
 
-match the bridge and receiver too. media bytes live in `media_store/`.
-the [upstream schema](https://github.com/mautrix/go/blob/v0.34.0/bridgev2/database/upgrades/00-latest.sql) owns these mappings.
+[personal state](adapter/schema.sql) lives in the connector’s store and its
+backups. draft text and reply IDs survive a restart. unsent files and the
+[send queue](composer.ts) live in the tab. deleting a message removes its
+bookmark and any draft reference. local pin choices override imported pins.
+in-app alerts default to off. the [event stream](sync.ts) announces only the
+chat ID and priority. the browser keeps the preference on this device.
 
-## read state
+[search](browse.ts) uses local dates, including the first midnight and excluding
+midnight after the last date. pass the returned cursor with the same filters
+and direction. [the viewer](viewer.ts) and [voice player](audio.ts) can seek
+outside the loaded page. [photo groups](albums.ts) are visual only. the bridge
+supplies no album ID, so each photo retains its own actions and timestamp.
 
-search is the only toolbar action. tap the name for manual read and archive
-controls. [the sending tab](connection.ts) advances the read marker through
-the reply when WhatsApp confirms it. opening, scrolling and local acceptance
-leave unread alone. closing the tab before confirmation can miss that update.
+[reactions](operations.ts) count the owner and peer once each in direct
+chats. groups keep separate sender IDs. [video notes](media.ts) use a round
+player when a square frame has a dark circular mask and visible content
+inside the edge. the bridge omits the original flag. ambiguous clips retain
+standard controls.
 
-## when the inbox looks wrong
+## trace one reply
 
-- **duplicate chats**. [sync](sync.ts) keys chats by Matrix room. compare
-  `whatsapp_history_sync_conversation.history_chat_jid`, the current
-  `whatsmeow_lid_map` and original message IDs. two rooms can share a phone
-  history. the unnamed one may hold most of it. keep both until verified.
-- **missing history**. check staged rows in `whatsapp_history_sync_message`,
-  then message mappings, then room membership. [late batches](https://github.com/mautrix/whatsapp/blob/5175488/pkg/connector/wadb/conversation.go#L101)
-  can miss the initial import. forced catch-up can [clear staged rows](https://github.com/mautrix/whatsapp/blob/5175488/pkg/connector/backfill.go#L784).
-  preserve them before experimenting. faster joins only expose existing events.
-- **wrong sender**. after pairing, verify owner aliases (`../infra/scripts/messages-self.ts`) and rerun the gateway script (`../infra/scripts/messages-gateway.sh`) if stale.
+1. Matthew sends “hello”. [whatsmeow](https://github.com/tulir/whatsmeow)
+   decrypts it. [mautrix-whatsapp](https://github.com/mautrix/whatsapp/blob/5175488/pkg/connector/handlewhatsapp.go#L450)
+   calls `QueueRemoteEvent`. [bridgev2](https://github.com/mautrix/go/blob/v0.34.0/bridgev2/portal.go#L3142)
+   finds Matthew's room and calls our [SendMessage](adapter/intent.go).
+2. Our [store](adapter/store.go) saves event $A with content
+   `{"msgtype":"m.text","body":"hello"}`. The bridge saves the mapping
+   between $A and WhatsApp's ID. The gateway sees the changed room.
+3. You reply “hey”. The browser references $A. Our [socket handler](adapter/http.go)
+   records $B as pending and calls `QueueMatrixEvent`. The bridge uses $A
+   to find the WhatsApp ID to quote. [The connector sends it](https://github.com/mautrix/whatsapp/blob/5175488/pkg/connector/handlematrix.go#L139).
+4. Success advances the local read marker through $B, even after closing the
+   tab. A later message stays unread. Opening a chat and failed sends leave
+   the marker alone. A delivery receipt is a separate event. Never replay
+   an uncertain send automatically.
 
-## deployment
+[forwarding](actions.ts) sends new copies after recipient review. a separate
+transaction ID per message and recipient lets a manual retry skip confirmed
+copies. check the destination before retrying after a lost acknowledgement.
+closing the sheet stops remaining copies. a send already in flight may finish.
 
-[GitHub Actions](../../.github/workflows/messages.yml) tests and deploys the browser files on a push to main or a manual run on main. It loads the Cloudflare token from the CI vault after tests and build. Use GitHub Actions for releases. Never use a personal 1Password session for deployment.
+## operate
 
-The ThinkPad runs the gateway separately. Roll out any required gateway changes before shipping a browser that depends on them. The local operations files below stay on the host or in the infrastructure checkout.
-
-## operations
+- update the adapter and gateway before the browser. the first start creates
+  the history index. check [gateway tests](test/adapter.ts) for restart,
+  redaction and room isolation. [browser modules](modules.ts) determine both
+  the built assets and the worker routes.
+- [viewer tests](test/viewer.ts) check touch, mouse, keyboard and continuous
+  audio. [search tests](test/browse.ts) cover daylight saving and returning to
+  a reading position. [send tests](test/sending.ts) interrupt a batch and retry.
 
 - fresh launches open priority. [inbox tests](test/inbox.ts) check the initial filter and switching to all.
 - [mobile checks](test/mobile.ts) simulate keyboard movement in WebKit.
-  verify on iPhone that opening the keyboard keeps your place, older
+  verify on iPhone that the composer stays just above the keyboard toolbar, older
   messages load without a jump and tapping a cropped photo shows it in full.
 
-initialize (`../infra/scripts/messages-init.sh`) only on a fresh install.
-preserve both databases and registrations. pair privately (`../infra/scripts/messages-link.sh`).
-WhatsApp encryption ends on the node. local files are readable and Cloudflare
-can see browser traffic. snapshots (`../infra/config/messages/backup.ts`) include credentials.
-
-run `npm run check && npm test && npm run build` here and the
-[isolated Synapse test](../infra/scripts/messages-test.sh) on Docker.
-update the gateway (`../infra/compose/messages-gateway.yml`) before the
-[static routes](cloudflare.config.ts). keep API and media on the proxy (`../infra/config/nginx/messages.conf`).
+- Compose runs one WhatsApp login. Never
+  start a second copy of its session. The link command
+  is only for an empty account. Telegram has a separate executable and
+  offline startup tests. The current gateway serves WhatsApp.
+- For a build, run `docker build --target whatsapp -t messages-whatsapp:local adapter`.
+  Install the gateway files on the node, then run messages-gateway.sh.
+  Browser releases use [GitHub Actions](../../.github/workflows/messages.yml).
+- Run `npm run check && npm test && npm run build` here. In `adapter/` run
+  `go test -tags 'fts5 goolm' ./...`. [The round trip](adapter/runner/roundtrip_test.go)
+  substitutes the network so tests cannot message real contacts.
+- [Offline import](adapter/migration/import.go) reads snapshots into a new
+  directory, reconciles verified aliases and checks every bridge mapping.
+  Preserve originals. Files absent from the snapshot may remain unavailable.
+- [Attachment recovery](adapter/cmd/whatsapp/recovery.go) checks at login
+  and every five minutes. It tries identical local bytes, then WhatsApp,
+  then a phone re-upload through the same login. A missing phone copy
+  stays eligible for local matching. Keys stay in the bridge database.
+  `media_recovery` tracks attempts. Verify playback through `/attachment`.
+  Read the last 16 transfer errors with
+  `docker compose exec whatsapp sh -c 'cat /tmp/media-diagnostics-*/status'`.
+  Only stage and category survive, in memory until restart. For a confirmed
+  transfer failure, `MEDIA_RETRY_ONCE` takes comma-separated SHA-256 hex
+  digests of `event_id:attempts` without a newline. A request consumes its
+  token. Phone refusals and unanswered requests remain excluded.
+- Backups include linked-device keys.
+  Test with messages-backup-test.sh.
+  Restore both databases and media together with the service stopped.
+  Local disk is readable. Cloudflare handles browser traffic. No Beeper
+  Cloud account or Matrix homeserver is required for this path.

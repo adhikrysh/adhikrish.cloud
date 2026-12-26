@@ -1,3 +1,4 @@
+import {modules} from "./modules.ts";
 import {voiceAssets} from "./voice-assets.ts";
 import {icons as appIcons, iconLinks} from "./icons.ts";
 import { readFileSync } from "node:fs";
@@ -5,12 +6,13 @@ import { stripTypeScriptTypes } from "node:module";
 import { page } from "../../design/html.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-const browserModule = (name:string) => stripTypeScriptTypes(read(name+".ts")).replaceAll('"./connection.ts"', '"./connection.js"')
-  .replaceAll('"./ui.ts"', '"./ui.js"').replaceAll('"./actions.ts"', '"./actions.js"').replaceAll('"./media.ts"', '"./media.js"').replaceAll('"./composer.ts"', '"./composer.js"');
+const browserModule = (name:string) => stripTypeScriptTypes(read(name+".ts"))
+  .replace(/"\.\/([a-z]+)\.ts"/g,'"./$1.js"');
 export const script = browserModule("client");
 export const ui = browserModule("ui");
 export const actions = browserModule("actions");
 const icons = {
+  expand:"M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5",
   voiceCall:"M6 3h3l2 5-2.5 2.5a15 15 0 0 0 5 5L16 13l5 2v3a3 3 0 0 1-3 3A18 18 0 0 1 3 6a3 3 0 0 1 3-3Z",
   videoCall:"M5 5h9q2 0 2 2v10q0 2-2 2H5q-3 0-3-3V8q0-3 3-3ZM16 10l6-4v12l-6-4",
   pin:"M15 3l6 6-3 1-4 5-1 5-9-9 5-1 5-4 1-3ZM8 16l-6 6",
@@ -29,6 +31,7 @@ const icons = {
   forward:"M14 5l7 7-7 7v-4q-8-1-11 4Q3 9 14 9Z",
   refresh:"M20 5v6h-6M4 19v-6h6M4 9a8.5 8.5 0 0 1 16 1M20 15a8.5 8.5 0 0 1-16-1",
   clip:"M20 11 11 20a5.7 5.7 0 0 1-8-8L13 2a4 4 0 0 1 5.7 5.7L9 17.4a2 2 0 0 1-2.8-2.8l9-9",
+  filter:"M3 6h18M6 12h12M9 18h6",
   search:"M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
   archive:"M3 4h18v5H3zM5 9v11h14V9M10 13h4",
   restore:"M4 11v9h16v-9M12 15V3m-5 5 5-5 5 5",
@@ -47,16 +50,16 @@ export const html = page({
   design: { base: read("../../design/base.css")+"\n"+read("base.css"), list: read("../../design/list.css") },
   title: "Messages", nav:"", viewport: ", viewport-fit=cover",
   head: '<link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Messages">'+
-    ["ui","actions","media","composer","connection"].map(name=>`<link rel="modulepreload" href="/${name}.js">`).join("")+
+    modules.map(name=>`<link rel="modulepreload" href="/${name}.js">`).join("")+
     '<script type="module" src="/client.js"></script>',
-  css: read("inbox.css")+"\n"+read("media.css")+"\n"+read("composer.css"),
+  css: read("inbox.css")+"\n"+read("media.css")+"\n"+read("composer.css")+"\n"+read("browse.css"),
   body: `<svg class="symbols" aria-hidden="true">${Object.entries(icons).map(([name,d]) =>
     `<symbol id="i-${name}" viewBox="0 0 24 24"><path d="${d}"/></symbol>`).join("")}</svg>
   <aside>
     <header>
       <button id="profile" title="Accounts" aria-label="Accounts" popovertarget="accounts">${icon("profile")}</button>
       <div popover id="accounts" aria-label="Messaging accounts"><p>Checking accounts…</p></div>
-      <form role="search">${icon("search")}<input type="search" placeholder="search" aria-label="Search chats and messages" autocomplete="off"><kbd>/</kbd></form>
+      <form role="search">${icon("search")}<input type="search" placeholder="search" aria-label="Search chats and messages" autocomplete="off"><button type="button" id="browse-all" aria-label="Search filters" title="Search filters">${icon("filter")}</button></form>
       <button class="connection" popovertarget="diagnostics" aria-label="Connection details">Checking</button>
     </header>
     <nav aria-label="Streams">${["Priority","Unread","All","Archive"].map(label=>`<button data-view="${label.toLowerCase()}">${label}</button>`).join("")}</nav>
@@ -70,7 +73,7 @@ export const html = page({
       <button class="connection" popovertarget="diagnostics" aria-label="Connection details">Checking</button>
       <div id="actions"></div>
     </header>
-    <form id="find" hidden>${icon("search")}<input type="search" aria-label="Search this chat" placeholder="Search this chat"><button type="button" aria-label="Close search">${icon("close")}</button></form>
+    <form id="find" hidden>${icon("search")}<input type="search" aria-label="Search this chat" placeholder="Search this chat"><button type="button" aria-label="Close search">${icon("close")}</button><button type="button" id="browse-chat" aria-label="Filter this chat" title="Filter this chat">${icon("filter")}</button></form>
     <div id="history" tabindex="0" aria-label="Messages"></div>
     <footer>
       <small role="status" id="action-status"></small>
@@ -126,10 +129,7 @@ export const csp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none';
 export const assets = new Map<string,[string|Buffer,string]>([
   ["/", [html,"text/html"]], ["/client.js",[script,"text/javascript"]],
   ...voiceAssets,
-  ["/connection.js",[browserModule("connection"),"text/javascript"]],
-  ["/composer.js",[browserModule("composer"),"text/javascript"]],
-  ["/media.js",[browserModule("media"),"text/javascript"]],
-  ["/ui.js",[ui,"text/javascript"]], ["/actions.js",[actions,"text/javascript"]],
+  ...modules.map((name):[string,[string,string]]=>["/"+name+".js",[browserModule(name),"text/javascript"]]),
   ["/manifest.webmanifest",[manifest,"application/manifest+json"]]
 ]);
 for(const {src,type} of appIcons) assets.set(src,[readFileSync(new URL("."+src,import.meta.url)),type]);

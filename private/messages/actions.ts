@@ -1,3 +1,4 @@
+import {savedAction} from "./browse.ts";
 import { type Message, type Chat, type Page, preview, get, button, el, icon, emoji, networkLabel, download } from "./ui.ts";
 
 import {requestJSON as call} from "./connection.ts";
@@ -39,9 +40,9 @@ function task(label:string, run:()=>Promise<void>) {
   });
   return b;
 }
-export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string,read:()=>void,archive:()=>void) {
+export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string,read:()=>void,archive:()=>void,...extras:HTMLElement[]) {
   const people=el("div","Loading…");
-  show(chat.title,button(readLabel,()=>{close();read();}),button(archiveLabel,()=>{close();archive();}),people);
+  show(chat.title,button(readLabel,()=>{close();read();}),button(archiveLabel,()=>{close();archive();}),...extras,people);
   try {
     const details=await call<Chat>("chat",{chat:chat.id});
     people.replaceChildren();
@@ -50,32 +51,111 @@ export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string
   } catch { people.textContent="Couldn’t load participants"; }
 }
 
-function forward(text:string) {
-  const input=el("input"), results=el("div");
+export function forward(messages:Message[]) {
+  const input=el("input"), results=el("div"), chosen=el("div","","destinations");
+  const selected=new Map<string,Chat>();
+  const review=button("Review recipients",()=>confirmForward(messages,[...selected.values()]));
+  review.disabled=true;
   input.placeholder="Search destinations";
+  input.setAttribute("aria-label",input.placeholder);
   let sequence=0;
-  const search=async()=>{
+  const refresh=()=>{
+    chosen.replaceChildren();
+    for(const c of selected.values()) {
+      chosen.append(button("Remove "+c.title,()=>{selected.delete(c.id);refresh();}));
+    }
+    for(const b of results.querySelectorAll<HTMLButtonElement>("button[data-chat]")) b.setAttribute("aria-pressed",String(selected.has(b.dataset.chat!)));
+    review.disabled=!selected.size;
+  };
+  const search=async(cursor?:string)=>{
     const version=++sequence;
+    if(!cursor) results.replaceChildren();
     try {
-      const p=await call<Page<Chat>>("chats",{query:input.value});
+      const p=await call<Page<Chat>>("chats",{query:input.value,cursor});
       if(sequence!==version) return;
-      results.replaceChildren();
       for (const c of p.items) {
         if(c.isReadOnly) continue;
         const b=button(c.title,()=>{
-          const transactionID=crypto.randomUUID();
-          show("Forward text to "+c.title, networkLabel(c,c.network+" / "+c.accountID), el("p",text),
-            task("Send text",async()=>{await call("send",{chat:c.id,text,transactionID});}));
+          if(selected.has(c.id)) selected.delete(c.id);
+          else selected.set(c.id,c);
+          refresh();
         });
+        b.dataset.chat=c.id;
         b.append(networkLabel(c,c.network+" / "+c.accountID));
         results.append(b);
       }
-      if (!p.items.length) results.append(el("p","No chats found"));
-    } catch { if(sequence===version) results.textContent="Couldn’t load chats"; }
+      if(p.hasMore && p.oldestCursor) {
+        const more=button("More chats",()=>{more.remove();void search(p.oldestCursor);});
+        results.append(more);
+      }
+      if (!results.childElementCount) results.append(el("p","No writable chats found"));
+      refresh();
+    } catch { if(sequence===version) results.append(button("Retry search",()=>void search())); }
   };
-  input.oninput=search;
-  show("Forward text",input,results);
+  input.oninput=()=>void search();
+  show("Forward copies",chosen,review,input,results);
+  input.focus();
   void search();
+}
+
+// /send accepts a local upload reference, never a source message or a remote URL.
+async function copyAttachment(m:Message) {
+  const file=m.attachments![0];
+  if(file.size && file.size>16*1024*1024) throw Error();
+  const r=await fetch("/attachment",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({chat:m.chatID,message:m.id,index:0}),redirect:"error"});
+  if(!r.ok) throw Error();
+  const blob=await r.blob();
+  if(!blob.size || blob.size>16*1024*1024) throw Error();
+  const copy=new File([blob],file.fileName || file.type,{type:file.mimeType || blob.type});
+  const result=await upload(copy,()=>{},new AbortController().signal);
+  if(file.type==="file" || (result.type==="audio" && m.text)) result.type="file";
+  return file.voice && !m.text && file.duration && /^audio\/ogg/.test(copy.type)
+    ? {...result,voice:true,duration:file.duration,waveform:file.waveform ?? []} : result;
+}
+
+function confirmForward(messages:Message[],targets:Chat[]) {
+  const rows=el("div","","forward-results");
+  const uploaded=new Map<Message,Awaited<ReturnType<typeof copyAttachment>>>();
+  const jobs=targets.flatMap(chat=>messages.map(m=>{
+    const row=el("p"), status=el("small");
+    row.append(el("strong",chat.title),networkLabel(chat,chat.network+" / "+chat.accountID),el("span",preview(m)),status);
+    rows.append(row);
+    return {chat,m,status,transactionID:crypto.randomUUID(),done:false};
+  }));
+  const send=button("Send copies",async()=>{
+    // Closing the sheet must not submit any further copies.
+    send.textContent="Sending… Close to stop remaining copies";
+    send.disabled=true;
+    let failed=false;
+    for(const job of jobs) {
+      if(!panel.open || !send.isConnected) return;
+      if(job.done) continue;
+      const {m,status,chat,transactionID}=job;
+      status.textContent="Sending…";
+      try {
+        if(m.attachments?.length && !uploaded.has(m)) uploaded.set(m,await copyAttachment(m));
+        if(!panel.open || !send.isConnected) return;
+        const result=await call<{messageID:string}>("send",{chat:chat.id,text:m.text ?? "",attachment:uploaded.get(m),transactionID});
+        if(!result.messageID) throw Error("Missing confirmation");
+        job.done=true;
+        status.textContent="Queued";
+      } catch {
+        failed=true;
+        status.textContent=m.attachments?.length && !uploaded.has(m) ? "Media could not be copied. Maximum file size is 16 MiB." : "Unconfirmed. Check this chat before retrying.";
+      }
+    }
+    if(!panel.open || !send.isConnected) return;
+    if(!failed) {
+      clearSelection();
+      close();
+    } else {
+      send.textContent="Retry unconfirmed copies";
+      send.disabled=false;
+    }
+  });
+  send.className="forward-send";
+  show("Confirm recipients",el("p","Each recipient gets a new copy without the original sender’s name."),rows,send);
 }
 
 function operation(m:Message,route:string,fields:Record<string,unknown>={}) {
@@ -111,7 +191,7 @@ export function appendReactions(m:Message,bubble:HTMLElement) {
   }
   bubble.append(strip);
 }
-function edit(m:Message) {
+export function edit(m:Message) {
   const text=el("textarea");
   text.value=m.text || "";
   text.setAttribute("aria-label","Edit text");
@@ -119,6 +199,9 @@ function edit(m:Message) {
   text.oninput=()=>{save.disabled=!text.value.trim() || text.value===m.text;};
   save.disabled=true;
   show("Edit message",text,save);
+  text.onkeydown=e=>{
+    if(e.key==="Enter" && !e.shiftKey && !e.isComposing) {e.preventDefault();save.click();}
+  };
   text.focus();
 }
 function confirmDelete(m:Message) {
@@ -132,15 +215,26 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
   if(!noReply) options.push(button("Reply",()=>{close();reply();}));
   if(m.text && !m.callType) {
     const text=m.text;
-    options.push(task("Copy text",()=>navigator.clipboard.writeText(text)),button("Forward text",()=>forward(text)));
+    options.push(task("Copy text",()=>navigator.clipboard.writeText(text)));
   }
   m.attachments?.forEach((file,index)=>{
     const save=button("Download "+(file.fileName || file.type),()=>download(m,index,save));
     options.push(save);
   });
-  const glyphs=[...(!noReply?["reply"]:[]),...(m.text && !m.callType?["copy","forward"]:[])];
+  const glyphs=[...(!noReply?["reply"]:[]),...(m.text && !m.callType?["copy"]:[])];
   options.forEach((b,i)=>b.prepend(icon(glyphs[i] || "file")));
-  if(!noReply) {
+  if((m.attachments?.length || m.text) && !m.callType) {
+    const b=button(m.attachments?.length?"Forward media":"Forward text",()=>forward([m]));
+    b.prepend(icon("forward"));
+    options.push(b);
+  }
+  if(!m.callType) {
+    const save=savedAction(m), select=button("Select",()=>{close();selectMessage(m);});
+    save.prepend(icon("archive"));
+    select.prepend(icon("read"));
+    options.push(save,select);
+  }
+  if(!noReply && !m.callType) {
     const bar=el("div","","emoji");
     for(const key of emoji) {
       const choice=task(key,react(m,key));
@@ -230,3 +324,99 @@ export async function upload(file:File, progress:(percent:number)=>void, signal:
   const type=mimeType.split("/")[0];
   return {uploadID,fileName:file.name,mimeType,size:file.size,type:["image","video","audio"].includes(type)?type:"file"};
 }
+
+const selected=new Map<string,Message>();
+const toolbar=el("div","","selection");
+toolbar.hidden=true;
+toolbar.setAttribute("role","group");
+toolbar.setAttribute("aria-label","Selected messages");
+get("#compose").before(toolbar);
+
+export function clearSelection() {
+  selected.clear();
+  toolbar.replaceChildren();
+  toolbar.hidden=true;
+  get("#history").querySelectorAll(".selected").forEach(el=>el.classList.remove("selected"));
+}
+
+function deleteSelection(messages:Message[]) {
+  const jobs=messages.map(m=>({run:operation(m,"delete",{confirm:true}),row:el("blockquote",preview(m)),done:false}));
+  const confirm=task("Delete for everyone",async()=>{
+    for(const job of jobs) {
+      if(!panel.open || !confirm.isConnected) return;
+      if(job.done) continue;
+      try {
+        await job.run();
+        job.done=true;
+        job.row.textContent="Deletion requested";
+      } catch { job.row.classList.add("bad"); }
+    }
+    if(jobs.some(job=>!job.done)) throw Error();
+    clearSelection();
+  });
+  show("Delete selected messages?",el("p","This requests deletion for everyone. Other copies may remain."),
+    ...jobs.map(job=>job.row),button("Cancel",close),confirm);
+}
+
+export function selectMessage(m:Message) {
+  if(m.callType) return;
+  if(selected.has(m.id)) selected.delete(m.id);
+  else selected.set(m.id,m);
+  if(!selected.size) return clearSelection();
+  const messages=[...selected.values()].sort((a,b)=>a.timestamp.localeCompare(b.timestamp));
+  get("#history").querySelectorAll<HTMLElement>("article").forEach(item=>item.classList.toggle("selected",selected.has(item.dataset.id!)));
+  toolbar.hidden=false;
+  toolbar.replaceChildren(button("Cancel selection",clearSelection,"close"),el("span",messages.length+" selected"));
+  const text=messages.flatMap(m=>m.text?[m.text]:[]).join("\n");
+  if(text) toolbar.append(button("Copy selected text",async()=>{
+    try { await navigator.clipboard.writeText(text); clearSelection(); }
+    catch {get("#receipt").textContent="Couldn't copy text.";}
+  },"copy"));
+  if(messages.some(m=>m.attachments?.length)) {
+    const save=button("Download selected files",async()=>{
+      const files=messages.flatMap(m=>m.attachments?.map((_,index)=>({m,index})) ?? []);
+      for(const {m,index} of files) {
+        if(!await download(m,index,save)) return;
+      }
+      clearSelection();
+    },"file");
+    toolbar.append(save);
+  }
+  toolbar.append(button("Forward selected",()=>forward(messages),"forward"));
+  if(messages.every(m=>m.canDelete)) toolbar.append(button("Delete selected",()=>deleteSelection(messages),"delete"));
+}
+
+export async function quickReact(m:Message) {
+  try { await react(m,"❤️")(); }
+  catch { get("#receipt").textContent="Reaction unconfirmed"; }
+}
+
+export function bindMessage(item:HTMLElement,m:Message,readOnly:boolean) {
+  if(m.callType) return;
+  if(selected.has(m.id)) {
+    selected.set(m.id,m);
+    item.classList.add("selected");
+  }
+  item.addEventListener("click",e=>{
+    if(!selected.size) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    selectMessage(m);
+  },true);
+  item.addEventListener("keydown",e=>{
+    if(e.target===item && (e.key===" " || (e.key==="Enter" && selected.size))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      selectMessage(m);
+    }
+  },true);
+  if(!readOnly) item.addEventListener("dblclick",e=>{
+    if(!selected.size && !(e.target as Element).closest("button,a,video,audio,input")) void quickReact(m);
+  });
+}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && selected.size && !panel.open) {
+    e.stopImmediatePropagation();
+    clearSelection();
+  }
+},true);

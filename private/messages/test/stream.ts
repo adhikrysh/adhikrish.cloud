@@ -1,3 +1,4 @@
+import {fixture} from "./socket.ts";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createServer, type Server} from "node:http";
@@ -6,7 +7,7 @@ import {generateKeyPair, exportJWK, SignJWT} from "jose";
 import {mkdirSync, writeFileSync} from "node:fs";
 import {inbox} from "../server.ts";
 
-test("owner can seek in local attachments even when Synapse only serves whole files", {timeout:15000}, async t=>{
+test("owner can seek in local attachments even when the adapter only serves whole files", {timeout:15000}, async t=>{
   async function listen(server:Server) {
     server.listen(0,"127.0.0.1");
     await once(server,"listening");
@@ -26,11 +27,10 @@ test("owner can seek in local attachments even when Synapse only serves whole fi
   const data=Buffer.alloc(240000);
   for(let i=0;i<data.length;i++) data[i]=i%251;
   const probe=Promise.withResolvers<void>(), cancelled=Promise.withResolvers<void>();
-  const upstream=await listen(createServer((req,res)=>{
+  const upstream=await fixture(t,jwk,(req,res)=>{
     const url=new URL(req.url!,"http://localhost"), path=decodeURIComponent(url.pathname);
     const json=(value:unknown)=>res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(value));
-    if (path==="/keys") return json({keys:[{...jwk,kid:"1"}]});
-    assert.equal(req.headers.authorization,"Bearer matrix");
+    assert.equal(req.headers.authorization,undefined);
     if (path.endsWith("/sync")) {
       if (url.searchParams.has("since")) return;
       return json({next_batch:"1",rooms:{join:{[chat]:{state:{events:[
@@ -43,8 +43,13 @@ test("owner can seek in local attachments even when Synapse only serves whole fi
       return json({type:"m.room.message",event_id:id,room_id:chat,
         content:{msgtype:"m.audio",url:"mxc://"+host+"/"+id.slice(1),info:{mimetype:"audio/ogg"}}});
     }
-    if (path.includes("/download/messages.invalid/")) {
-      assert.equal(req.headers.range,undefined);
+    if (path.includes("/media/messages.invalid/")) {
+      assert.ok(!req.headers.range || /^bytes=\d*-\d*$/.test(req.headers.range));
+      if (id==="seek") {
+        assert.equal(req.headers.range,"bytes=201000-");
+        return res.writeHead(206,{"Content-Type":"audio/ogg","Content-Range":"bytes 201000-239999/240000",
+          "Content-Length":"39000"}).end(data.subarray(201000));
+      }
       res.setHeader("Content-Type",id==="unsafe"?"image/svg+xml":"audio/ogg; codecs=opus");
       if (id!=="unknown") res.setHeader("Content-Length",data.length);
       res.write(data.subarray(0,500));
@@ -55,9 +60,9 @@ test("owner can seek in local attachments even when Synapse only serves whole fi
       return res.end(data.subarray(500));
     }
     res.writeHead(404).end();
-  }));
+  });
   const origin=await listen(inbox({origin:"https://messages.invalid",issuer,audience,
-    owner:"owner",prober:"monitor",certs:upstream+"/keys",upstream,token:"matrix",bridge:{origin:upstream,key:"bridge"}}));
+    owner:"owner",prober:"monitor",...upstream}));
   const get=(id:string,range="",jwt=owner,room=chat)=>fetch(origin+"/media?"+
     new URLSearchParams({chat:room,message:"$"+id}),{headers:{"cf-access-jwt-assertion":jwt,...(range?{range}:{})}});
   assert.equal((await get("clip","","")).status,403);
@@ -67,7 +72,7 @@ test("owner can seek in local attachments even when Synapse only serves whole fi
   assert.equal((await get("unsafe")).status,415);
   const report=[];
   for(const [id,range,start,end] of [
-    ["probe","bytes=0-1",0,1],["clip","bytes=400-130000",400,130000],
+    ["seek","bytes=201000-",201000,239999],["probe","bytes=0-1",0,1],["clip","bytes=400-130000",400,130000],
     ["clip","bytes=-1024",238976,239999],["clip","bytes=201000-",201000,239999],
     ["clip","bytes=230000-300000",230000,239999],["clip","bytes=-999999",0,239999],
     ["clip","",0,239999],["unknown","bytes=0-1",0,239999],["clip","bytes=0-1,4-5",0,239999]

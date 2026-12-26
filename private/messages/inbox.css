@@ -40,7 +40,7 @@ time { flex:none; font-variant-numeric:tabular-nums }
 .unread time, .unread p { color:var(--bright) }
 .unread .name:after { content:""; width:8px; height:8px; flex:none; border-radius:50%; background:var(--bright) }
 .note, .day, .more { display:block; margin:12px auto; text-align:center }
-#thread > header { width:100%; max-width:calc(var(--chat-wide) + 2 * var(--chat-pad)); padding:0 var(--chat-pad); margin-inline:auto }
+#thread > header { min-height:calc(var(--chat-hit) + .25em); flex:none; width:100%; max-width:calc(var(--chat-wide) + 2 * var(--chat-pad)); padding:0 var(--chat-pad); margin-inline:auto }
 #identity { min-width:0; gap:12px; flex:1; font-size:var(--fs-body) }
 #actions { gap:4px }
 #back { display:none }
@@ -116,12 +116,12 @@ textarea { font-size:var(--fs-body); resize:none; padding:6px 0; max-height:140p
 .mine time { color:var(--faint) }
 .mine blockquote { background:var(--chat-inset) }
 .mine mark { background:var(--bg); color:var(--text) }
-#identity strong { font-size:var(--fs-heading) }
+#identity strong { font-size:var(--fs-body) }
 #list .caption p { margin:4px 0 }
 #list .unread strong { color:var(--bright) }
 #history .more { font-size:var(--fs-tiny); text-decoration:underline; text-underline-offset:3px }
 .bubble button:hover, .bubble button:focus-visible { color:var(--hover); background:none }
-@media (max-width:720px) { #identity strong { font-size:var(--fs-body) } }
+
 
 .name small { margin:0; max-width:38% }
 .network, .caption .network { display:inline-flex; align-items:center; gap:7px; min-width:0 }
@@ -203,7 +203,9 @@ aside header form { flex:1; min-width:0; margin:0; border-radius:var(--chat-corn
 .row:hover .avatar .network { background:var(--surface) }
 .row[aria-current] .avatar .network { background:var(--raised) }
 .row { align-items:center; gap:14px }
-#identity .avatar { width:calc(var(--chat-hit) - 4px); height:calc(var(--chat-hit) - 4px) }
+#identity .avatar { width:calc(2 * var(--fs-small)); height:calc(2 * var(--fs-small)); font-size:var(--fs-tiny) }
+#identity .network svg { width:var(--fs-tiny); height:var(--fs-tiny) }
+#actions button { min-width:var(--chat-hit); min-height:var(--chat-hit) }
 #identity button:hover strong { color:var(--bright) }
 article.continuing { margin-bottom:.14em }
 article.continuing:not(.mine) .bubble { border-bottom-left-radius:calc(var(--chat-corner) / 3) }

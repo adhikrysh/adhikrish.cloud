@@ -1,0 +1,32 @@
+dialog.browse,dialog.browse:has(img,video) {
+  display:flex; flex-direction:column; width:min(100%,var(--editor-width));
+  height:min(85dvh,var(--visible-height,100dvh)); max-height:var(--visible-height,100dvh);
+  background:var(--raised); padding:var(--graph-gap); gap:var(--graph-gap);
+}
+dialog.browse:not([open]) { display:none }
+.browse header { min-height:var(--chat-hit); padding:0 var(--graph-space); justify-content:space-between }
+.browse header strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.browse form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:0; padding:0; background:none; gap:var(--graph-space); font-size:var(--fs-small) }
+.browse form :is(input,select,button) { width:100%; min-width:0; padding:var(--graph-space); background:var(--surface); color:var(--text); font:inherit; border:0; border-radius:var(--graph-space); min-height:var(--chat-hit) }
+.browse form :is(input,select):focus-visible { outline:thin solid var(--text) }
+.browse [type=search] { grid-column:1/-1 }
+.browse-filters { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--graph-space) }
+.browse-filters select { grid-column:1/-1 }
+.browse-filters label { min-width:0 }
+.browse form button[aria-expanded=true] { color:var(--bright); background:var(--line) }
+.browse form button[type=submit] { background:var(--bright); color:var(--bg) }
+.matches { overflow-y:auto; overscroll-behavior:contain; min-height:0 }
+.tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--graph-inset) }
+.tiles :is(.note,.more) { grid-column:1/-1 }
+.tiles button:not(.more) { aspect-ratio:1; padding:0; overflow:hidden; background:var(--surface); position:relative }
+.tiles :is(img,video) { width:100%; height:100%; object-fit:cover; position:absolute; inset:0 }
+.tiles span { position:absolute; bottom:var(--graph-inset); background:var(--chat-overlay); color:var(--bright); font-size:var(--fs-tiny); border-radius:var(--action-radius); padding:var(--graph-inset) var(--graph-space) }
+#accounts > button { display:flex; justify-content:start; width:100%; min-height:var(--chat-hit); color:var(--text) }
+#browse-all { padding:var(--graph-inset) }
+#return-position { display:flex; margin:0 auto var(--graph-space); background:var(--raised); color:var(--bright); border-radius:var(--action-radius); font-size:var(--fs-small); min-height:var(--chat-hit) }
+#inbox-alert { position:fixed; bottom:var(--editor-edge); left:50%; transform:translateX(-50%); max-width:90vw; background:var(--raised); color:var(--bright); z-index:2 }
+.bubble a { color:inherit; text-decoration:underline }
+@media (max-height:500px) { dialog.browse { overflow-y:auto } .matches { flex:none; overflow:visible } }
+#accounts label { display:flex; align-items:center; justify-content:space-between; padding:var(--graph-gap); font-size:var(--fs-small) }
+#accounts select { color:var(--text); background:var(--surface); font:inherit; padding:var(--graph-space); border:0; border-radius:var(--graph-space) }
+.caption em { color:var(--bright) }

@@ -1,7 +1,6 @@
+import {openViewer,source} from "./viewer.ts";
+import {audioPlayer,playbackIcon,duration} from "./audio.ts";
 import {button, download, el, icon, type Message} from "./ui.ts";
-
-type FileInfo = NonNullable<Message["attachments"]>[number];
-const duration = (seconds:number) => Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
 
 function documentButton(m:Message,index:number) {
   const file=m.attachments![index], name=file.fileName || "Download";
@@ -17,115 +16,32 @@ function documentButton(m:Message,index:number) {
   return b;
 }
 
-function lightbox(src:string,name:string) {
-  const dialog=el("dialog","","lightbox"), bar=el("header"), stage=el("div","","stage");
-  const image=el("img"), link=el("a","Download");
-  image.alt=name;
-  image.src=link.href=src;
-  link.download=name;
-  dialog.setAttribute("aria-label",name);
-  const zoom=button("Zoom in",()=>{
-    const enlarged=stage.classList.toggle("enlarged");
-    zoom.textContent=enlarged?"Zoom out":"Zoom in";
-    if(enlarged) {
-      stage.scrollLeft=(stage.scrollWidth-stage.clientWidth)/2;
-      stage.scrollTop=(stage.scrollHeight-stage.clientHeight)/2;
+// The bridge drops the video-note flag. Look for a black circular mask on
+// a decoded square frame. A dark frame alone is insufficient evidence.
+function hasRoundMask(video:HTMLVideoElement) {
+  if(!video.videoWidth || video.videoWidth!==video.videoHeight) return false;
+  const sample=el("canvas");
+  sample.width=sample.height=64;
+  const ctx=sample.getContext("2d");
+  if(!ctx) return false;
+  try {
+    ctx.drawImage(video,0,0,64,64);
+    const pixels=ctx.getImageData(0,0,64,64).data;
+    let outside=0,lit=0;
+    for(let i=0;i<4096;i++) {
+      const radius=Math.hypot(i%64-31.5,Math.floor(i/64)-31.5);
+      const level=Math.max(pixels[4*i],pixels[4*i+1],pixels[4*i+2]);
+      if(radius>33 && level>20) outside++;
+      if(radius>28 && radius<31 && level>32) lit++;
     }
-  });
-  image.onclick=()=>zoom.click();
-  bar.append(link,zoom,button("Close",()=>dialog.close(),"close"));
-  stage.append(image);
-  stage.onclick=e=>{if(e.target===stage) dialog.close();};
-  dialog.append(bar,stage);
-  dialog.onclose=()=>dialog.remove();
-  document.body.append(dialog);
-  dialog.showModal();
-}
-
-function playbackIcon(playing:boolean) {
-  const svg=icon("file"), path=document.createElementNS(svg.namespaceURI,"path");
-  svg.setAttribute("viewBox","0 0 24 24");
-  path.setAttribute("d",playing?"M6 4h4v16H6zM14 4h4v16h-4z":"M6 4l13 8-13 8z");
-  svg.replaceChildren(path);
-  return svg;
-}
-
-let voiceRate=1;
-function audioPlayer(root:HTMLElement,file:FileInfo,src:string,failed:()=>void) {
-  root.classList.add("voice");
-  const audio=el("audio"), seek=el("input"), speed=button(voiceRate+"×",()=>{
-    voiceRate=voiceRate===2 ? 1 : voiceRate+.5;
-    for(const player of document.querySelectorAll<HTMLAudioElement>(".voice audio")) {
-      player.defaultPlaybackRate=player.playbackRate=voiceRate;
-      player.closest(".voice")!.querySelector('[aria-label="Playback speed"]')!.textContent=voiceRate+"×";
-    }
-  });
-  speed.setAttribute("aria-label","Playback speed");
-  const track=el("div","","track"), wave=el("div","","wave"), elapsed=el("small");
-  const play=button("",()=>{
-    if(!audio.paused) return audio.pause();
-    if(audio.ended) audio.currentTime=0;
-    void audio.play().catch(error=>{if(error.name==="NotSupportedError") failed();});
-  });
-  play.className="play";
-  audio.preload="none";
-  audio.defaultPlaybackRate=audio.playbackRate=voiceRate;
-  audio.onerror=failed;
-  audio.src=src;
-  seek.type="range";
-  seek.min="0";
-  seek.step="any";
-  seek.setAttribute("aria-label","Seek audio");
-  const samples=file.waveform || [];
-  const peak=samples.reduce((high,s)=>Math.max(high,s),1);
-  const count=Math.min(48,samples.length);
-  for(let i=0;i<count;i++) {
-    const bar=el("i");
-    const level=samples.slice(Math.floor(i*samples.length/count),Math.floor((i+1)*samples.length/count))
-      .reduce((high,s)=>Math.max(high,s),0);
-    bar.style.height=Math.max(10,100*level/peak)+"%";
-    wave.append(bar);
-  }
-  let pending:number|undefined;
-  const update=()=>{
-    const position=pending??audio.currentTime;
-    const total=Number.isFinite(audio.duration)?audio.duration:(file.duration || 0)/1000;
-    seek.disabled=!total;
-    seek.max=String(total);
-    seek.value=String(position);
-    seek.setAttribute("aria-valuetext",duration(position)+" of "+duration(total));
-    wave.style.setProperty("--played",(total?100*position/total:0)+"%");
-    elapsed.textContent=position && position<total ? duration(position)+" / "+duration(total) : total?duration(total):"";
-  };
-  audio.onloadedmetadata=()=>{
-    if(pending!==undefined) audio.currentTime=pending;
-    pending=undefined;
-    update();
-  };
-  seek.oninput=()=>{
-    if(audio.readyState) audio.currentTime=seek.valueAsNumber;
-    else {
-      pending=seek.valueAsNumber;
-      audio.preload="metadata";
-    }
-    update();
-  };
-  const state=()=>{
-    play.setAttribute("aria-label",audio.paused?"Play audio":"Pause audio");
-    play.replaceChildren(playbackIcon(!audio.paused));
-    update();
-  };
-  audio.onplay=audio.onpause=audio.onended=state;
-  audio.ontimeupdate=audio.ondurationchange=update;
-  state();
-  track.append(wave,seek,elapsed);
-  root.append(play,track,speed,audio);
+    return outside<12 && lit>120;
+  } catch { return false; }
 }
 
 export function attachment(m:Message,index:number):HTMLElement {
   const file=m.attachments![index], name=file.fileName || file.type;
   const root=el("div","","attachment");
-  const src="/media?"+new URLSearchParams({chat:m.chatID,message:m.id});
+  const src=source(m);
   const mime=file.mimeType?.split(";")[0].trim().toLowerCase() || "";
   const sticker=file.type==="sticker";
   const kind=sticker?"image":mime.split("/")[0] || file.type;
@@ -134,13 +50,13 @@ export function attachment(m:Message,index:number):HTMLElement {
     root.style.removeProperty("aspect-ratio");
     root.replaceChildren(el("small","Preview unavailable"),documentButton(m,index));
   };
-  if(kind==="audio" || file.voice) audioPlayer(root,file,src,failed);
+  if(kind==="audio" || file.voice) audioPlayer(root,m,index,failed);
   else if(kind==="video" || (kind==="image" && mime!=="image/svg+xml")) {
     root.classList.add("visual");
     const ratio=file.width && file.height ? file.width/file.height : 4/3;
     root.style.aspectRatio=String(Math.max(.75,Math.min(2,ratio)));
     if(kind==="image") {
-      const img=el("img"), open=button("",()=>lightbox(src,name));
+      const img=el("img"), open=button("",()=>openViewer(m.chatID,m,index));
       open.className="photo";
       if(sticker) root.classList.add("sticker");
       open.setAttribute("aria-label",sticker?"Open sticker":"Open photo");
@@ -162,19 +78,59 @@ export function attachment(m:Message,index:number):HTMLElement {
         if(Number.isFinite(video.duration)) length.textContent=duration(video.duration);
       };
       const poster=button("",()=>{
+        if(!video.paused) return video.pause();
         load();
         void video.play().catch(error=>{if(error.name==="NotSupportedError") failed();});
       });
       poster.className="poster";
       poster.setAttribute("aria-label","Play video");
       poster.append(playbackIcon(false),length);
-      video.onplay=()=>{video.controls=true; poster.hidden=true;};
+      let round=false;
+      const displayNote=()=>{
+        video.controls=false;
+        poster.hidden=false;
+        poster.setAttribute("aria-label",video.paused?"Play video note":"Pause video note");
+        root.classList.toggle("playing",!video.paused);
+      };
+      const inspect=()=>{
+        if(round || !hasRoundMask(video)) return;
+        round=true;
+        root.classList.add("round-note");
+        root.style.aspectRatio="1";
+        displayNote();
+      };
+      // WebKit may deliver loadeddata before the decoded frame is paintable.
+      video.onloadeddata=()=>{
+        inspect();
+        if(!round && video.videoWidth===video.videoHeight) {
+          requestAnimationFrame(()=>requestAnimationFrame(inspect));
+          video.requestVideoFrameCallback?.(inspect);
+        }
+      };
+      video.onplay=()=>{
+        if(round) return displayNote();
+        video.controls=true;
+        poster.hidden=true;
+      };
+      video.onpause=()=>{if(round) displayNote();};
+      video.ontimeupdate=()=>{
+        if(!round && video.currentTime>.1 && video.currentTime<1) inspect();
+        if(!round || !Number.isFinite(video.duration) || !video.duration) return;
+        root.style.setProperty("--elapsed",100*video.currentTime/video.duration+"%");
+        length.textContent=duration(Math.ceil(video.duration-video.currentTime));
+      };
       video.onended=()=>{
+        if(round) {video.currentTime=0; displayNote();return;}
         video.controls=false;
         poster.hidden=false;
         poster.setAttribute("aria-label","Replay video");
       };
-      root.append(video,poster);
+      const expand=button("Open video",()=>{
+        video.pause();
+        openViewer(m.chatID,m,index);
+      },"expand");
+      expand.className="expand";
+      root.append(video,poster,expand);
       // Ask for a frame just after zero so iOS shows the first frame before play.
       const load=()=>{
         observer.disconnect();
@@ -189,7 +145,7 @@ export function attachment(m:Message,index:number):HTMLElement {
   const player=root.querySelector<HTMLMediaElement>("audio,video");
   player?.addEventListener("play",()=>{
     if(!player.isConnected) { player.pause(); return; }
-    for(const other of document.querySelectorAll<HTMLMediaElement>(".attachment audio,.attachment video"))
+    for(const other of document.querySelectorAll<HTMLMediaElement>("audio,video"))
       if(other!==player && !other.paused) other.pause();
   });
   return root;
