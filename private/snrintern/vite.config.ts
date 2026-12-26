@@ -16,6 +16,10 @@ function headers() {
   mkdirSync(files, { recursive: true });
   // every name changes with what's in the file (a hash), so a browser may keep it forever
   writeFileSync(join(files, "_headers"), "/_*\n  Cache-Control: public, max-age=31536000, immutable\n");
+  writeFileSync(join(files, "manifest.webmanifest"), JSON.stringify({
+    id: "/", name: "senior intern", start_url: "/daily", scope: "/", display: "standalone",
+    icons: [{ src: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }]
+  }));
   copyFileSync(here("apple-touch-icon.png"), join(files, "apple-touch-icon.png")); // the home screen icon, at the path ios asks for
 }
 

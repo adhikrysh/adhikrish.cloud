@@ -258,6 +258,24 @@ afterAll(async () => {
   rmSync(state, { recursive: true, force: true });
 });
 
+test("home screen tabs share one standalone app", async () => {
+  const token = await me();
+  const fixture = await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json();
+  const tabs = ["brain", ...Object.keys(fixture).filter(key => !fixture[key].hidden)];
+  for (const path of ["/", ...tabs.map(key => "/" + key)]) {
+    const {status, body} = await call("home screen " + path, path, { token });
+    expect(status).toBe(200);
+    expect(body).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">');
+    for (const tab of tabs) expect(body).toMatch(new RegExp('<a href="/' + tab + '"(?: class="on" aria-current="page")?>'));
+  }
+  const response = await fetch(`http://localhost:${port}/manifest.webmanifest`, {
+    headers: { "cf-access-jwt-assertion": token }, redirect: "manual"
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toMatch(/^application\/(manifest\+)?json/);
+  expect(await response.json()).toMatchObject({start_url: "/daily", scope: "/", display: "standalone"});
+});
+
 test("the schema and rows are in place", async () => {
   const { body } = await call("list tabs", "/api", { token: await me() });
   expect(Object.fromEntries(body.tabs.map((t: any) => [t.slug, t.rows]))).toEqual({ people: 3, companies: 2, events: 1, predictions: 4, training: 4, body: 2, recommendations: 0, health: 0, daily: 0, notes: 0, exercises: 3 });

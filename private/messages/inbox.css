@@ -316,3 +316,8 @@ footer { position:relative }
   #thread #compose { background:var(--raised) }
   #thread #send { box-shadow:inset 0 0 0 4px var(--raised) }
 }
+
+#pull { text-align:center; color:var(--muted); padding:.4em; font-size:var(--fs-small) }
+#keyboard-report { padding-block:.5em }
+#copy-layout { padding-inline:0; color:var(--bright); min-height:var(--chat-hit) }
+#layout-sample { display:block; font-size:var(--fs-tiny); user-select:all; -webkit-user-select:all }

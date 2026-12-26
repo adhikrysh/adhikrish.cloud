@@ -75,6 +75,12 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await page.evaluate(()=>{Object.defineProperty(visualViewport!,"height",{configurable:true,value:430});});
   await page.waitForFunction(()=>Math.abs(visualViewport!.height-document.querySelector("#compose")!.getBoundingClientRect().bottom-4)<=1,null,{timeout:1200});
   assert.ok(Math.abs(await bottom())<=1);
+  await page.waitForFunction(()=>document.querySelector("#layout-sample")?.textContent?.includes("visible=430"));
+  assert.ok(!(await page.locator("#layout-sample").textContent())!.includes("Mom"));
+  // No viewport event, even after the first settle timer has fired.
+  await page.evaluate(()=>Object.defineProperty(visualViewport!,"height",{configurable:true,value:444}) && true);
+  await page.waitForFunction(()=>document.querySelector("#layout-sample")?.textContent?.includes("visible=444"),null,{timeout:1800});
+  assert.ok(Math.abs(await gap()-4)<=1);
   await resize(386);
   const initial=await log.evaluate(n=>n.scrollHeight);
   photo.resolve();
@@ -118,5 +124,10 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await page.locator("#list .row").first().waitFor();
   await page.waitForTimeout(550);
   assert.equal(await menu.count(),0,"detached chat opened a menu");
+  await page.locator("aside .connection").tap();
+  await page.locator("#diagnostics summary").tap();
+  await page.locator("#copy-layout").waitFor();
+  assert.match(await page.locator("#layout-sample").innerText(),/^browser screen=\d+ inner=\d+ visible=\d+ top=\d+ scroll=\d+ main=\d+ composer=\d+ padding=4 gap=4$/);
+  await page.screenshot({path:"test/artifacts/keyboard-measurements.png",scale:"css"});
   assert.deepEqual(errors,[]);
 });

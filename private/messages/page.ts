@@ -60,6 +60,7 @@ export const html = page({
       <button class="connection" popovertarget="diagnostics" aria-label="Connection details">Checking</button>
     </header>
     <nav aria-label="Streams">${["Priority","Unread","All","Archive"].map(label=>`<button data-view="${label.toLowerCase()}">${label}</button>`).join("")}</nav>
+    <small hidden role="status" id="pull">Release to refresh</small>
     <div id="list" aria-label="Chats"></div>
   </aside>
   <section id="thread" hidden>
@@ -111,6 +112,10 @@ export const html = page({
         <dt>Unconfirmed attempts</dt><dd id="unknown-count"></dd>
         <dt>Failed sends</dt><dd id="failed-count"></dd>
       </dl>
+      <div id="keyboard-report" hidden>
+        <button id="copy-layout">Copy keyboard measurements</button>
+        <code id="layout-sample"></code>
+      </div>
     </details>
   </div>
   <dialog aria-label="Actions"></dialog>
