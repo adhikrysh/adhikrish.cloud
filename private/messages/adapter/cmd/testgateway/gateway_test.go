@@ -149,7 +149,7 @@ func TestGateway(t *testing.T) {
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport}
 	cursor := ""
-	poll := func(wantUnread, wantEvents int, directed ...bool) {
+	poll := func(wantUnread, wantEvents int, directed ...bool) string {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://adapter/sync?since="+url.QueryEscape(cursor), nil)
 		if err != nil {
@@ -166,8 +166,11 @@ func TestGateway(t *testing.T) {
 				Join map[string]struct {
 					Timeline struct{ Events []event.Event }
 					Unread   struct {
-						Count    int  `json:"notification_count"`
-						Directed bool `json:"directed"`
+						Count           int  `json:"notification_count"`
+						Directed        bool `json:"directed"`
+						DirectedMessage *struct {
+							ID string `json:"event_id"`
+						} `json:"directed_message"`
 					} `json:"unread_notifications"`
 				}
 			}
@@ -183,6 +186,13 @@ func TestGateway(t *testing.T) {
 			t.Fatalf("directed=%v, want %v", view.Unread.Directed, directed[0])
 		}
 		cursor = page.Next
+		if view.Unread.Directed != (view.Unread.DirectedMessage != nil) {
+			t.Fatal("inconsistent directed message")
+		}
+		if view.Unread.Directed {
+			return view.Unread.DirectedMessage.ID
+		}
+		return ""
 	}
 	poll(1, 1)
 	for i := range 10 {
@@ -224,13 +234,17 @@ func TestGateway(t *testing.T) {
 	poll(3, 1, false)
 	incoming("direct", 4400, mention(phone))
 	incoming("later", 4500, map[string]any{})
-	poll(5, 1, true)
+	if got := poll(5, 1, true); got != "$direct" {
+		t.Fatal(got)
+	}
 	if err = owner.MarkRead(ctx, chat, "$direct", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	poll(1, 1, false)
 	incoming("replyPhone", 4600, reply("$reply"))
-	poll(2, 1, true)
+	if got := poll(2, 1, true); got != "$replyPhone" {
+		t.Fatal(got)
+	}
 	// The tab has closed. Exercise the actual bridgev2 callback against
 	// durable sends and interleave a newer incoming message before the ack.
 	for i, status := range []event.MessageStatus{event.MessageStatusFail, event.MessageStatusSuccess} {
@@ -268,6 +282,7 @@ func TestGateway(t *testing.T) {
 		"bridgebot": bot, "protocol": map[string]string{"id": "whatsapp"},
 		"channel": map[string]string{"id": "group", "displayname": "Test group"}})
 	incoming("groupMention", 6400, mention(phone))
+	incoming("olderReply", 6350, reply("$send1"))
 	incoming("newer", 6500, map[string]any{})
 	cmd = exec.CommandContext(ctx, "node", "test/adapter.ts", sock, "priority")
 	cmd.Dir = "../../.."

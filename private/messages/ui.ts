@@ -8,7 +8,7 @@ type Message = {
   text?:string; linkedMessageID?:string; attachments?:{fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];
 };
 type Chat = {
-  isPinned?:boolean; directed?:boolean;
+  isPinned?:boolean; directed?:boolean; directedMessage?:Message;
   avatar?:string; lastReadID?:string; canRedactOthers?:boolean; direct?:boolean; isReadOnly?:boolean; id:string; title:string; network:string; accountID:string; preview?:Message;
   lastActivity?:string; unreadCount?:number; isMarkedUnread?:boolean; isArchived?:boolean; participants?:{items:{fullName?:string;username?:string;id:string}[]};
 };

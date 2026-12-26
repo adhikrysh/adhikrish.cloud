@@ -197,17 +197,22 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
       id,title:id,network:"WhatsApp",accountID:"whatsapp",direct,unreadCount:1,
       preview:{text,timestamp:new Date(now-age).toISOString(),isSender}
     });
+    const hit={id:"mention",chatID:"Design team",senderName:"Alex",timestamp:new Date(now-2*day).toISOString(),text:"Can you review the final draft?"};
+    await page.route("**/context",route=>{
+      assert.deepEqual(route.request().postDataJSON(),{chat:hit.chatID,message:hit.id});
+      return route.fulfill({json:{items:[hit]}});
+    });
     await page.route("**/chats",route=>{
       const {view,cursor}=route.request().postDataJSON();
       const data=view==="unread" && cursor ? {items:[
-        {...chat("Design team","Can you review the final draft?",3600000,false),directed:true},
+        {...chat("Design team","Later chatter",3600000,false),directed:true,directedMessage:hit},
         chat("Nina","Still on for Saturday?",day),
         chat("Leo","I’ll send it over.",1000,true,true),
         chat("Old","Long ago",7*day+60000),
         chat("Bank","Your login code is 123456",5000)
       ]} : {
         items:[chat("Mira","How was the trip?",7*day-60000),
-          {...chat("Studio","Which time works for you?",day,false),directed:true},
+          {...chat("Studio","Unrelated photo",1000,false),directed:true,directedMessage:{...hit,id:"reply",chatID:"Studio",timestamp:new Date(now-3*day).toISOString(),text:"Which time works for you?"}},
           chat("Book club","Next meeting is Friday",4000,false),
           {...chat("Archived","Hidden",1000),isArchived:true}],
         hasMore:true,oldestCursor:"100"
@@ -222,6 +227,10 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     assert.equal(await board.locator("h2").textContent(),"8 unread chats, 2 with mentions or replies");
     await page.screenshot({path:"test/artifacts/overview-recent.png"});
     assert.equal(await page.locator("#empty").getByText("All unread").count(),0);
+    assert.equal(await board.getByText("Later chatter").count(),0);
+    assert.equal(await board.locator("time").first().getAttribute("datetime"),hit.timestamp);
+    await board.getByText("Alex: "+hit.text).click();
+    await page.locator('article.match[data-id="mention"]').waitFor();
     await page.locator('[data-view="unread"]').click();
     assert.equal(await selected.getAttribute("data-view"),"unread");
   }
