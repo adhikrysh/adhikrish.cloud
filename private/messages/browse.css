@@ -30,3 +30,17 @@ dialog.browse:not([open]) { display:none }
 #accounts label { display:flex; align-items:center; justify-content:space-between; padding:var(--graph-gap); font-size:var(--fs-small) }
 #accounts select { color:var(--text); background:var(--surface); font:inherit; padding:var(--graph-space); border:0; border-radius:var(--graph-space) }
 .caption em { color:var(--bright) }
+
+#match-nav { display:flex; align-items:center; flex:none }
+#match-nav button { min-width:var(--chat-hit); min-height:var(--chat-hit); padding:var(--graph-inset) }
+#match-nav button:first-child { font-size:var(--fs-tiny); font-variant-numeric:tabular-nums; white-space:nowrap }
+#match-nav button:nth-child(2) svg { transform:rotate(180deg) }
+#history .search-hit .bubble { outline:thin solid var(--text); outline-offset:0 }
+#history:has(.search-hit) .match:not(.search-hit) .bubble { box-shadow:none }
+#results { max-height:min(32dvh,calc(var(--visible-height,100dvh) * .36)) }
+#results button.search-more { min-height:var(--chat-hit); margin-inline:auto; display:flex }
+@media (max-width:720px), (pointer:coarse) and (max-height:500px) {
+  #find:has(#match-nav:not([hidden])) > :is(svg,#browse-chat) { display:none }
+  #find { padding-inline-end:0 }
+  #find input { font-size:var(--fs-body) }
+}

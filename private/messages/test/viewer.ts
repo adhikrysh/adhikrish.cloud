@@ -16,9 +16,10 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     senderName:"Alex",senderID:"a",text:i?"":"Earlier photo",
     attachments:[{type,fileName:"frame"+i,width:800,height:450,voice:type==="audio",duration:9000}]
   }));
-  let clips=false;
+  let clips=false, unavailable=true;
   const videos=["note","square"].map((shape,i)=>({...items[4],id:shape,isSender:true,
     attachments:[{type:"video",fileName:shape+".mp4",width:192,height:192,duration:5000}]}));
+  const earlierVoice={...items[5],id:"$7",timestamp:"2026-07-04T10:45:00Z"};
   const chat={id:"ridge",network:"WhatsApp",accountID:"wa",title:"Alex",direct:true,preview:items.at(-1)};
   await page.route("**/*",async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
@@ -28,6 +29,7 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     if(path==="/events") return route.fulfill({status:204});
     if(path==="/media") {
       const name=url.searchParams.get("message");
+      if(name==="$0" && unavailable) return route.fulfill({status:503});
       const i=Number(url.searchParams.get("message")?.slice(1));
       const bytes=readFileSync("test/fixtures/"+(name==="square" || name==="note"?name+".mp4":i<4?"lake.jpg":i===4?"dusk.mp4":"note.ogg"));
       const range=req.headers().range?.match(/^bytes=(\d+)-(\d*)$/);
@@ -41,7 +43,7 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
     if(path==="/chats") return route.fulfill({json:{items:[chat]}});
     if(path==="/chat") return route.fulfill({json:chat});
-    if(path==="/messages") return route.fulfill({json:{items:clips?videos:items.slice(1,6)}});
+    if(path==="/messages") return route.fulfill({json:{items:clips?videos:[earlierVoice,...items.slice(1,6)]}});
     if(path==="/browse") {
       const {after,before,kind}=req.postDataJSON();
       const found=items.filter(m=>m.attachments[0].voice===(kind==="voice") &&
@@ -55,6 +57,9 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   const album=page.locator(".album");
   await album.waitFor();
   assert.equal(await album.locator("article").count(),3);
+  const tiles=await album.locator(".visual").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect()));
+  assert.ok(Math.abs(tiles[1].y-tiles[2].y)<1,"adjacent photos share a row");
+  for(const tile of tiles) assert.ok(Math.abs(tile.width/tile.height-800/450)<.04,"preserve landscape framing");
   const header=(await page.locator("#thread > header").boundingBox())!;
   assert.equal(await page.locator("#thread > header").evaluate(n=>getComputedStyle(n).borderBottomWidth),"1px");
   const history=(await page.locator("#history").boundingBox())!;
@@ -86,8 +91,24 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   const viewer=page.locator("dialog.lightbox"),stage=viewer.locator(".stage");
   const action=(name:string)=>viewer.getByRole("button",{name,exact:true}).click();
   const pointer=(type:string,id:number,x:number,y:number)=>stage.dispatchEvent("pointer"+type,{pointerType:"touch",pointerId:id,clientX:x,clientY:y,bubbles:true});
+  const rail=viewer.getByRole("group",{name:"Photos in this album"});
+  await rail.waitFor();
+  const last=rail.getByRole("button",{name:"Photo 3 of 3"});
+  await last.locator("canvas").waitFor();
+  await last.click();
+  assert.equal(await last.getAttribute("aria-current"),"true");
+  await stage.locator('img[alt="frame3"]').waitFor();
+  await shot("album-picker");
+  await rail.getByRole("button",{name:"Photo 1 of 3"}).click();
   await action("Previous media");
+  assert.ok(await rail.isHidden());
   await viewer.getByText("Earlier photo").waitFor();
+  await viewer.getByText("Preview unavailable").waitFor();
+  unavailable=false;
+  await action("Next media");
+  await action("Previous media");
+  await stage.locator('img[alt="frame0"]').waitFor();
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".stage img")?.naturalWidth);
   // At the beginning the strip resists the pull and never shows a false neighbor.
   await page.emulateMedia({reducedMotion:"reduce"});
   await pointer("down",19,50,300);
@@ -182,8 +203,18 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     }
   });
   await viewer.waitFor({state:"detached"});
-  await page.getByRole("button",{name:"Play audio",exact:true}).click();
+  await page.locator('[data-id="$5"]').getByRole("button",{name:"Play audio",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("audio")!.currentTime>0);
+  const writes=await page.locator('[data-id="$7"] .voice').evaluate(node=>{
+    const observer=new MutationObserver(()=>{});
+    observer.observe(node,{subtree:true,attributes:true,childList:true,characterData:true});
+    const audio=document.querySelector("audio")!;
+    for(let i=0;i<20;i++) audio.dispatchEvent(new Event("timeupdate"));
+    const count=observer.takeRecords().length;
+    observer.disconnect();
+    return count;
+  });
+  assert.equal(writes,0,"playback updated a different voice note");
   await page.locator("audio").evaluate((a:HTMLAudioElement)=>{a.currentTime=a.duration-.15;});
   await page.waitForFunction(()=>{
     const a=document.querySelector("audio")!;

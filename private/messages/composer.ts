@@ -179,6 +179,7 @@ function releaseUnused() {
 
 export function clearPreview() {
   recording?.finish(false);
+  cancelDrag?.();
   inspection?.close();
   for(const entry of delivered.values()) clearTimeout(entry.timer);
   delivered.clear();
@@ -196,22 +197,49 @@ function unavailable(open:HTMLButtonElement) {
   open.append(el("span","Preview unavailable"));
 }
 
-function inspectPhoto(src:string) {
-  const dialog=el("dialog","","lightbox draft-inspection");
-  const img=el("img");
-  img.alt="Photo preview";
-  img.src=src;
-  const bar=el("div","","viewer-bar");
-  bar.append(button("Close preview",()=>dialog.close(),"close"));
+function inspectPhoto(files:Item[],index:number) {
+  const dialog=el("dialog","","lightbox draft-inspection"), img=el("img");
+  const bar=el("div","","viewer-bar"), position=el("span");
+  const previous=button("Previous photo",()=>show(index-1),"back");
+  const next=button("Next photo",()=>show(index+1),"back");
+  previous.className="viewer-prev";
+  next.className="viewer-next";
+  position.setAttribute("aria-live","polite");
+  bar.append(position,button("Close preview",()=>dialog.close(),"close"));
   dialog.setAttribute("aria-label","Photo preview");
-  dialog.append(img,bar);
+  dialog.append(img,bar,previous,next);
+  function show(i:number) {
+    if(!files[i]) return;
+    index=i;
+    img.alt="Photo "+(index+1);
+    img.src=localMedia(files[index]).src;
+    previous.hidden=index===0;
+    next.hidden=index===files.length-1;
+    position.textContent=files.length===1?"":(index+1)+" / "+files.length;
+  }
+  dialog.onkeydown=e=>{
+    if(e.key==="ArrowLeft") show(index-1);
+    if(e.key==="ArrowRight") show(index+1);
+  };
   dialog.onclose=()=>{
     if(inspection===dialog) inspection=undefined;
     dialog.remove();
   };
+  let start:Touch|undefined;
+  img.ontouchstart=e=>{start=e.touches.length===1 ? e.touches[0] : undefined;};
+  img.ontouchend=e=>{
+    if(!start || (visualViewport?.scale ?? 1)>1) return;
+    const dx=e.changedTouches[0].clientX-start.clientX;
+    if(Math.abs(dx)>48 && Math.abs(dx)>Math.abs(e.changedTouches[0].clientY-start.clientY)) {
+      e.preventDefault();
+      show(index-Math.sign(dx));
+    }
+    start=undefined;
+  };
   img.onclick=()=>dialog.close();
   document.body.append(dialog);
   inspection=dialog;
+  show(index);
   dialog.showModal();
 }
 
@@ -220,11 +248,116 @@ function filesChanged() {
   document.dispatchEvent(new CustomEvent("draftchange",{detail:ui.active()?.id}));
 }
 
+function moveFile(d:Draft,from:number,to:number,focus=false) {
+  const files=d.files;
+  if(!files || !files[to] || from===to) return;
+  const next=files.slice();
+  next.splice(to,0,...next.splice(from,1));
+  d.files=next;
+  if(!from || !to) delete d.attempt;
+  filesChanged();
+  const row=attached.children[to];
+  if(focus) row.querySelector<HTMLButtonElement>(".draft-open")?.focus({preventScroll:true});
+  row.scrollIntoView({inline:"nearest",block:"nearest"});
+}
+
+let cancelDrag:(()=>void)|undefined;
+function sortablePhoto(open:HTMLButtonElement,d:Draft,from:number) {
+  open.title="Drag to reorder, or use Alt and the left or right arrow";
+  open.setAttribute("aria-keyshortcuts","Alt+ArrowLeft Alt+ArrowRight");
+  open.onkeydown=e=>{
+    if(e.key!=="ArrowLeft" && e.key!=="ArrowRight") return;
+    e.preventDefault();
+    const to=from+(e.key==="ArrowLeft"?-1:1);
+    if(e.altKey) moveFile(d,from,to,true);
+    else attached.children[to]?.querySelector<HTMLButtonElement>(".draft-open")?.focus();
+  };
+  open.oncontextmenu=e=>e.preventDefault();
+  let suppress=false;
+  open.addEventListener("click",e=>{
+    if(suppress && e.detail) {e.preventDefault();e.stopImmediatePropagation();}
+  },true);
+  open.onpointerdown=e=>{
+    if(!e.isPrimary || e.button!==0) return;
+    cancelDrag?.();
+    suppress=false;
+    if(e.isTrusted) open.setPointerCapture(e.pointerId);
+    const rows=Array.from(attached.children) as HTMLElement[],row=rows[from];
+    const bounds=attached.getBoundingClientRect(),scroll=attached.scrollLeft;
+    const step=rows[1].getBoundingClientRect().left-rows[0].getBoundingClientRect().left;
+    let x=e.clientX,to=from,frame=0,dragging=false;
+    // A quick swipe scrolls a long strip. Hold to pick up a tile, then
+    // slide to either edge to move beyond the visible photos.
+    const scrollable=e.pointerType==="touch" && attached.scrollWidth>attached.clientWidth;
+    const start=()=>{
+      dragging=true;
+      suppress=true;
+      row.classList.add("lifted");
+    };
+    const timer=scrollable ? window.setTimeout(start,240) : undefined;
+    const paint=()=>{
+      frame=0;
+      const edge=x>bounds.right-24 ? 1 : x<bounds.left+24 ? -1 : 0;
+      const old=attached.scrollLeft;
+      if(edge) attached.scrollLeft+=edge*7;
+      const dx=Math.max(-from*step,Math.min((rows.length-1-from)*step,x-e.clientX+attached.scrollLeft-scroll));
+      row.style.transform="translateX("+dx+"px)";
+      const index=from+Math.round(dx/step);
+      if(index!==to) {
+        to=index;
+        rows.forEach((other,i)=>{
+          if(i===from) return;
+          const shift=from<i && i<=to ? -step : to<=i && i<from ? step : 0;
+          other.style.transform=shift?"translateX("+shift+"px)":"";
+        });
+      }
+      if(old!==attached.scrollLeft) frame=requestAnimationFrame(paint);
+    };
+    open.onpointermove=move=>{
+      if(move.pointerId!==e.pointerId) return;
+      x=move.clientX;
+      if(!dragging) {
+        if(!suppress && Math.abs(x-e.clientX)<5) return;
+        clearTimeout(timer);
+        if(scrollable) {
+          suppress=true;
+          attached.scrollLeft=scroll+e.clientX-x;
+          return;
+        }
+        start();
+      }
+      if(!frame) frame=requestAnimationFrame(paint);
+    };
+    const escape=(key:KeyboardEvent)=>{
+      if(key.key==="Escape") {key.stopPropagation();cancelDrag?.();}
+    };
+    document.addEventListener("keydown",escape,true);
+    cancelDrag=()=>{
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      document.removeEventListener("keydown",escape,true);
+      open.onpointermove=open.onpointerup=open.onpointercancel=open.onlostpointercapture=null;
+      row.classList.remove("lifted");
+      if(dragging) rows.forEach(other=>other.style.removeProperty("transform"));
+      cancelDrag=undefined;
+    };
+    open.onpointercancel=open.onlostpointercapture=()=>cancelDrag?.();
+    open.onpointerup=up=>{
+      if(up.pointerId!==e.pointerId) return;
+      if(dragging && frame) {cancelAnimationFrame(frame);paint();}
+      cancelDrag?.();
+      if(dragging) moveFile(d,from,to);
+    };
+  };
+}
+
 function showPreview(d:Draft) {
   const files=d.files;
   attached.hidden=!files?.length;
   draft.placeholder=files?.length ? files.length>1?"caption for first file":"add a caption" : "message";
   if(files===previews) return;
+  cancelDrag?.();
+  const oldScroll=attached.scrollLeft;
   previews=files;
   const strip=!!files?.length && files.every(item=>visual(item) && item.file.type.startsWith("image/"));
   attached.classList.toggle("photos",strip);
@@ -234,7 +367,10 @@ function showPreview(d:Draft) {
     if(visual(item) || file.type.startsWith("audio/")) {
       const media=localMedia(item);
       if(media instanceof HTMLImageElement) {
-        const open=button("",()=>inspectPhoto(media.src));
+        media.draggable=false;
+        media.loading=strip && i>4 ? "lazy":"eager";
+        const open=button("",()=>strip ? inspectPhoto(files,i) : inspectPhoto([item],0));
+        if(strip && files.length>1) sortablePhoto(open,d,i);
         open.className="draft-open";
         if(media.complete && !media.naturalWidth) unavailable(open);
         open.setAttribute("aria-label",files.length===1?"Preview photo":"Preview photo "+(i+1));
@@ -247,15 +383,7 @@ function showPreview(d:Draft) {
       row.title=file.name+" · "+Math.ceil(file.size/1024)+" KiB";
       row.append(el("span",Math.ceil(file.size/1024)+" KiB","file-size"));
     }
-    if(i>0) row.append(button("Move "+file.name+" earlier",()=>{
-      const next=files.slice();
-      next.splice(i,1);
-      next.splice(i-1,0,item);
-      d.files=next;
-      if(i===1) delete d.attempt;
-      filesChanged();
-      if(strip) attached.children[i-1]?.scrollIntoView({inline:"nearest",block:"nearest"});
-    },"back"));
+    if(i>0) row.append(button("Move "+file.name+" earlier",()=>moveFile(d,i,i-1,strip),"back"));
     row.append(button(item.duration?"Discard recording":"Remove attachment",()=>{
       d.files=files.filter(other=>other!==item);
       if(!i) delete d.attempt;
@@ -264,6 +392,7 @@ function showPreview(d:Draft) {
     },"close"));
     attached.append(row);
   });
+  if(strip) attached.scrollLeft=oldScroll;
 }
 
 // Keep local photos visible until the gateway echoes the new row. A slow
@@ -495,16 +624,23 @@ async function drain(chat:string,q:Draft[]) {
   }
 }
 
-function attach(files:File[]) {
-  const d=current();
-  if(!d || recording || ui.active()?.isReadOnly || compose.hidden || !files.length) return;
+function attach(files:File[],chat=ui.active()?.id,d=current()) {
+  if(!chat || !d || drafts.get(chat)!==d || !files.length) return;
+  const visible=chat===ui.active()?.id;
+  if(visible && (recording || ui.active()?.isReadOnly || compose.hidden)) return;
   if(files.some(f=>!f.size || f.size>limit)) d.receipt="Choose nonempty files up to 16 MiB each";
   else {
     if(!d.files?.length) delete d.attempt;
     d.files=[...d.files ?? [],...files.map(file=>({file}))];
     delete d.receipt;
   }
+  if(!visible) {
+    document.dispatchEvent(new CustomEvent("draftchange",{detail:chat}));
+    return;
+  }
   filesChanged();
+  if(!d.receipt && attached.classList.contains("photos") && d.files && d.files.length>files.length)
+    attached.scrollLeft=attached.scrollWidth;
 }
 
 export function setupComposer(callbacks:Callbacks) {
@@ -515,8 +651,21 @@ export function setupComposer(callbacks:Callbacks) {
   send.before(hint,mic,discard,pause,stop);
   recordingGestures();
   picker.multiple=true;
-  get("#attach").onclick=()=>picker.click();
-  picker.onchange=()=>{attach(Array.from(picker.files ?? []));picker.value="";};
+  // A native picker can finish after navigation. Preserve the originating
+  // draft, and never add files to a different chat or an already-sent draft.
+  let owner:{chat:string;draft:Draft}|undefined;
+  get("#attach").onclick=()=>{
+    const chat=ui.active(), d=current();
+    if(!chat || chat.isReadOnly || !d) return;
+    owner={chat:chat.id,draft:d};
+    picker.click();
+  };
+  picker.oncancel=()=>{owner=undefined;};
+  picker.onchange=()=>{
+    attach(Array.from(picker.files ?? []),owner?.chat,owner?.draft);
+    picker.value="";
+    owner=undefined;
+  };
   draft.onpaste=e=>{
     if(e.clipboardData?.files.length) {e.preventDefault();attach(Array.from(e.clipboardData.files));}
   };

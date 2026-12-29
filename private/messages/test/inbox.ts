@@ -498,6 +498,15 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await page.waitForFunction(()=>!document.querySelector("audio")!.paused);
   await back(); await select("Sunday ride");
   assert.ok(await leaving.evaluate((a:HTMLAudioElement)=>!a.paused),"audio stopped after navigation");
+  await action("Pause playback");
+  const miniSeek=page.getByRole("slider",{name:"Seek current recording"});
+  await miniSeek.evaluate((el:HTMLInputElement)=>{
+    el.value="3.5";
+    el.dispatchEvent(new Event("input"));
+  });
+  await page.waitForFunction(()=>Math.abs(document.querySelector("audio")!.currentTime-3.5)<.1);
+  await shot("mini-player");
+  await action("Resume playback");
   await action("Stop playback");
   assert.ok(await leaving.evaluate((a:HTMLAudioElement)=>a.paused));
   assert.equal(await page.locator("textarea").inputValue(),"");

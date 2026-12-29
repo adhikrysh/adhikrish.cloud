@@ -156,19 +156,33 @@ dialog.lightbox[open] {
 }
 .mini-player { display:flex; align-items:center; padding-inline:var(--chat-pad); background:var(--surface); flex:none }
 .mini-player button { height:var(--chat-hit); min-width:var(--chat-hit); color:var(--text) }
-.mini-player button:nth-child(2) { display:block; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left }
+.mini-player button:nth-child(2) { display:block; flex:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left }
 .mini-player small { font-variant-numeric:tabular-nums }
+.mini-track {
+  position:relative; flex:1; height:var(--chat-hit); margin-inline:.4em .65em;
+  display:flex; align-items:center
+}
+.mini-track::before {
+  content:""; width:100%; height:.2em; border-radius:var(--chat-corner);
+  background:linear-gradient(to right,var(--bright) var(--played),var(--ghost) var(--played))
+}
+.mini-track::after {
+  content:""; position:absolute; left:var(--played); transform:translateX(-50%); pointer-events:none;
+  width:.55em; height:.55em; background:var(--bright); border-radius:50%
+}
+.mini-track input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
+.mini-track:focus-within::after { box-shadow:0 0 0 .2em var(--muted) }
 .album-row { max-width:var(--chat-wide); margin:0 auto .5em; display:flex }
 .album-row.mine { justify-content:flex-end }
 .album {
-  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.14em;
+  display:flex; flex-wrap:wrap; gap:.14em;
   width:min(78%,var(--chat-media)); border-radius:var(--chat-corner); overflow:hidden
 }
 .album article { min-width:0; margin:0; display:block; position:relative }
-.album article:first-child:nth-last-child(odd) { grid-column:span 2 }
+.album article { flex:1 0 calc((100% - .14em) * var(--share,.5) - .1px) }
+.album article:first-child:nth-last-child(odd) { flex-basis:100% }
 .album article .bubble { width:100%; max-width:none; border-radius:0; padding:0 }
-.album .bubble .attachment.visual { width:100%; margin:0; aspect-ratio:1!important; border-radius:0; max-height:none }
-.album article:first-child:nth-last-child(odd) .attachment.visual { aspect-ratio:2!important }
+.album .bubble .attachment.visual { width:100%; margin:0; aspect-ratio:var(--frame,1)!important; border-radius:0; max-height:none }
 .album .visual button.photo img { object-fit:cover }
 .album article .quick { display:none }
 .album .bubble > strong { position:absolute; top:.4em; left:.4em; background:var(--chat-overlay); padding:.2em .5em; border-radius:var(--chat-corner); z-index:1; pointer-events:none }
@@ -197,3 +211,20 @@ dialog.lightbox[open] {
   position:static; background:none; width:fit-content; padding:0; margin-inline:auto
 }
 #history .bubble:has(> .round-note) time { color:var(--muted) }
+
+.viewer-album {
+  position:absolute; bottom:calc(.55em + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+  display:flex; gap:.18em; padding:.22em; border-radius:var(--chat-corner); background:var(--chat-overlay);
+  overflow-x:auto; max-width:calc(100% - 2em - env(safe-area-inset-left) - env(safe-area-inset-right));
+  scrollbar-width:none; overscroll-behavior:contain
+}
+.viewer-album button {
+  padding:.15em; border-radius:calc(var(--chat-corner) * .75); color:var(--bright); flex:none;
+  font-size:var(--fs-small); opacity:.7
+}
+.viewer-album canvas { width:100%; height:100%; border-radius:calc(var(--chat-corner) / 2) }
+.viewer-album button[aria-current=true] { opacity:1; box-shadow:inset 0 0 0 .15em var(--bright) }
+.lightbox:is(.quiet,.dragging) .viewer-album { visibility:hidden }
+.lightbox:has(.viewer-album:not([hidden])) .viewer-caption {
+  bottom:calc(var(--chat-hit) + 1.6em + env(safe-area-inset-bottom))
+}

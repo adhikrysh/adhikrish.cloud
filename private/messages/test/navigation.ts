@@ -9,7 +9,15 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   t.after(()=>browser.close());
   const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
   page.setDefaultTimeout(5000);
-  const errors:string[]=[], reads:string[]=[];
+  const errors:string[]=[], reads:string[]=[], reactions:string[]=[];
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"clipboard",{value:{
+      writeText:async(text:string)=>{
+        if(document.body.hasAttribute("data-denied")) throw new Error("Denied");
+        document.body.dataset.clipboard=text;
+      }
+    }});
+  });
   let peer="@whatsapp_12025550123:messages.invalid";
   const lookup=Promise.withResolvers<void>();
   const release=Promise.withResolvers<void>();
@@ -42,6 +50,10 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
     if(path==="/chat" && data.chat==="notes") {
       await lookup.promise;
       return route.fulfill({json:{participants:{items:[{id:peer,fullName:title}]}}});
+    }
+    if(path==="/react") {
+      reactions.push(data.message+" "+data.key);
+      return route.fulfill({json:{event_id:"$heart"}});
     }
     if(path==="/state") {
       reads.push(data.message);
@@ -149,6 +161,40 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
     assert.equal(await page.locator("#list").evaluate(n=>n.scrollTop),offset);
     assert.equal(await page.locator("aside input").inputValue(),"report");
   }
+  // Native touch taps must work without dblclick and never count it twice.
+  const row=(i:number)=>page.locator('article[data-id="$'+i+'"] .bubble');
+  await row(32).scrollIntoViewIfNeeded();
+  const reacted=page.waitForResponse("https://messages.invalid/react");
+  if(mobile) {
+    await row(32).tap();
+    await row(32).tap();
+    await row(32).dispatchEvent("dblclick");
+  } else await row(32).dblclick();
+  await reacted;
+  await page.evaluate(()=>getSelection()?.removeAllRanges());
+  await row(32).dispatchEvent("contextmenu");
+  await action("Select");
+  await row(31)[mobile?"tap":"click"]();
+  await page.getByText("2 selected").waitFor();
+  await page.screenshot({path:"test/artifacts/selection-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  // A live edit can replace a selected row while the toolbar stays open.
+  history[31].text="Updated field report";
+  await page.evaluate(()=>document.dispatchEvent(new CustomEvent("messagechange",{
+    detail:{route:"edit",chat:"notes",message:"$31"}
+  })));
+  await row(31).filter({hasText:"Updated field report"}).waitFor();
+  if(mobile) await action("Copy selected text");
+  else await page.keyboard.press("Control+c");
+  await page.getByText("Text copied",{exact:true}).waitFor();
+  assert.equal(await page.locator("body").getAttribute("data-clipboard"),"Updated field report\nField report 32");
+  assert.equal(await page.locator("article.selected").count(),0);
+  assert.deepEqual(reactions,["$32 ❤️"]);
+  await page.evaluate(()=>document.body.setAttribute("data-denied",""));
+  await row(32).dispatchEvent("contextmenu");
+  await action("Copy text");
+  const fallback=page.getByLabel("Selected text");
+  assert.equal(await fallback.inputValue(),"Field report 32");
+  await action("Close");
   expired=true;
   await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
   await page.getByText("Session expired").waitFor();

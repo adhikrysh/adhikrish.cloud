@@ -282,11 +282,11 @@ function operation(m:Message,route:string,fields:Record<string,unknown>={}) {
   };
 }
 let notice=0;
-function notifyAction(message:string) {
+function notifyAction(message:string,duration=6000) {
   const status=get("#action-status");
   status.textContent=message;
   clearTimeout(notice);
-  notice=window.setTimeout(()=>{status.textContent="";},6000);
+  notice=window.setTimeout(()=>{status.textContent="";},duration);
 }
 function react(m:Message,key:string) {
   const mine=m.reactions?.find(r=>r.key===key)?.mine;
@@ -334,10 +334,7 @@ function confirmDelete(m:Message) {
 export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, noReply=false) {
   const options:HTMLElement[]=[];
   if(!noReply) options.push(button("Reply",()=>{close();reply();}));
-  if(m.text && !m.callType) {
-    const text=m.text;
-    options.push(task("Copy text",()=>navigator.clipboard.writeText(text)));
-  }
+  if(m.text && !m.callType) options.push(copyButton(m.text,false));
   m.attachments?.forEach((file,index)=>{
     const save=button("Download "+(file.fileName || file.type),()=>download(m,index,save));
     options.push(save);
@@ -403,6 +400,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
     suppress=false;
     stop();
     const target=e.target as Element;
+    if(firstTap && (!e.isPrimary || !canReact(target))) firstTap=undefined;
     if(e.pointerType==="mouse" || !e.isPrimary || target.closest("input,video[controls],audio,a,.speaker-name")) return;
     start=e;
     document.addEventListener("sessionexpired",stop);
@@ -435,10 +433,12 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
     hint.classList.toggle("ready",Math.abs(dx)>=64);
     node.style.translate=Math.sign(dx)*Math.min(Math.abs(dx),88)+"px";
   });
-  node.addEventListener("pointercancel",e=>{if(e.pointerId===start?.pointerId) stop();});
+  node.addEventListener("pointercancel",e=>{if(e.pointerId===start?.pointerId) {firstTap=undefined;stop();}});
   node.addEventListener("pointerup",e=>{
     if(!start || e.pointerId!==start.pointerId || e.pointerType!==start.pointerType) return;
     const dx=e.clientX-start.clientX;
+    if(!hint && e.pointerType==="touch") tapReaction(node,start,e);
+    else firstTap=undefined;
     const commit=hint && node.isConnected && Math.abs(dx)>=64 && Math.abs(e.clientY-start.clientY)<=24 && label(dx>0);
     stop();
     if(commit) swipe(dx>0);
@@ -511,20 +511,46 @@ function deleteSelection(messages:Message[]) {
     ...jobs.map(job=>job.row),button("Cancel",close),confirm);
 }
 
+function copyButton(text:string,multiple:boolean) {
+  const copy=button(multiple?"Copy selected text":"Copy text",async()=>{
+    copy.disabled=true;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      if(!copy.isConnected || (!multiple && !panel.open) || (multiple && panel.open)) return;
+      const source=el("textarea");
+      source.readOnly=true;
+      source.value=text;
+      source.setAttribute("aria-label","Selected text");
+      show("Copy text",el("p","Clipboard access is blocked. Copy the selected text manually."),source);
+      source.focus();
+      source.select();
+      return;
+    } finally { copy.disabled=false; }
+    if(!copy.isConnected || (!multiple && !panel.open)) return;
+    if(multiple) clearSelection();
+    else close();
+    notifyAction("Text copied",1600);
+  },multiple?"copy":undefined);
+  return copy;
+}
 export function selectMessage(m:Message) {
   if(m.callType) return;
+  firstTap=undefined;
+  document.querySelector(".reaction-hint")?.remove();
   if(selected.has(m.id)) selected.delete(m.id);
   else selected.set(m.id,m);
   if(!selected.size) return clearSelection();
-  const messages=[...selected.values()].sort((a,b)=>a.timestamp.localeCompare(b.timestamp));
   get("#history").querySelectorAll<HTMLElement>("article").forEach(item=>item.classList.toggle("selected",selected.has(item.dataset.id!)));
+  selectionActions();
+}
+
+function selectionActions() {
+  const messages=[...selected.values()].sort((a,b)=>a.timestamp.localeCompare(b.timestamp));
   toolbar.hidden=false;
   toolbar.replaceChildren(button("Cancel selection",clearSelection,"close"),el("span",messages.length+" selected"));
   const text=messages.flatMap(m=>m.text?[m.text]:[]).join("\n");
-  if(text) toolbar.append(button("Copy selected text",async()=>{
-    try { await navigator.clipboard.writeText(text); clearSelection(); }
-    catch {get("#receipt").textContent="Couldn't copy text.";}
-  },"copy"));
+  if(text) toolbar.append(copyButton(text,true));
   if(messages.some(m=>m.attachments?.length)) {
     const save=button("Download selected files",async()=>{
       const files=messages.flatMap(m=>m.attachments?.map((_,index)=>({m,index})) ?? []);
@@ -539,16 +565,74 @@ export function selectMessage(m:Message) {
   if(messages.every(m=>m.canDelete)) toolbar.append(button("Delete selected",()=>deleteSelection(messages),"delete"));
 }
 
-export async function quickReact(m:Message) {
-  try { await react(m,"❤️")(); }
-  catch { get("#receipt").textContent="Reaction unconfirmed"; }
+// Safari may omit dblclick on touch, or send one after the two taps.
+const quickMessages=new WeakMap<HTMLElement,Message>();
+const reacting=new WeakSet<Message>();
+let firstTap:{at:number;x:number;y:number;message:Message}|undefined;
+document.addEventListener("sessionexpired",()=>{firstTap=undefined;});
+function canReact(target:Element) {
+  return !selected.size && !panel.open && !!target.closest(".bubble") &&
+    !target.closest("button,a,video,audio,input,.attachment,.speaker-name,.reactions");
 }
+function tapReaction(node:HTMLElement,start:PointerEvent,end:PointerEvent) {
+  const m=quickMessages.get(node);
+  const previous=firstTap;
+  firstTap=undefined;
+  if(!m || !node.isConnected || !canReact(start.target as Element) ||
+    end.timeStamp-start.timeStamp>250 || Math.hypot(start.clientX-end.clientX,start.clientY-end.clientY)>9) return;
+  if(previous?.message===m && end.timeStamp-previous.at<330 &&
+     Math.hypot(previous.x-end.clientX,previous.y-end.clientY)<28) void quickReact(m,node);
+  else firstTap={message:m,at:end.timeStamp,x:end.clientX,y:end.clientY};
+}
+async function quickReact(m:Message,node:HTMLElement) {
+  if(reacting.has(m)) return;
+  reacting.add(m);
+  const removing=m.reactions?.some(r=>r.key==="❤️" && r.mine);
+  const hint=el("span",removing?"− ❤️":"❤️","reaction-hint");
+  hint.setAttribute("aria-hidden","true");
+  const rect=node.getBoundingClientRect();
+  hint.style.left=(rect.left+rect.width/2)+"px";
+  hint.style.top=(rect.top+rect.height/2)+"px";
+  document.body.append(hint);
+  const history=get("#history");
+  const remove=()=>{
+    hint.remove();
+    history.removeEventListener("scroll",remove);
+  };
+  history.addEventListener("scroll",remove,{once:true});
+  const timer=setTimeout(remove,550);
+  try { await react(m,"❤️")(); }
+  catch {
+    clearTimeout(timer);
+    remove();
+    if(node.isConnected) notifyAction("Reaction unconfirmed");
+  } finally { reacting.delete(m); }
+}
+
+// Live edits can replace several selected rows in one render. Refresh the
+// actions once so copying and forwarding use the same versions as the rows.
+let selectionPending=false;
+function refreshSelection() {
+  if(selectionPending) return;
+  selectionPending=true;
+  queueMicrotask(()=>{
+    selectionPending=false;
+    if(selected.size) selectionActions();
+    else clearSelection();
+  });
+}
+document.addEventListener("messagechange",e=>{
+  const {route,chat,message}=(e as CustomEvent).detail;
+  if(route==="delete" && selected.get(message)?.chatID===chat && selected.delete(message)) refreshSelection();
+});
 
 export function bindMessage(item:HTMLElement,m:Message,readOnly:boolean) {
   if(m.callType) return;
-  if(selected.has(m.id)) {
+  const prior=selected.get(m.id);
+  if(prior) {
     selected.set(m.id,m);
     item.classList.add("selected");
+    if(prior!==m) refreshSelection();
   }
   item.addEventListener("click",e=>{
     if(!selected.size) return;
@@ -563,11 +647,23 @@ export function bindMessage(item:HTMLElement,m:Message,readOnly:boolean) {
       selectMessage(m);
     }
   },true);
-  if(!readOnly) item.addEventListener("dblclick",e=>{
-    if(!selected.size && !(e.target as Element).closest("button,a,video,audio,input")) void quickReact(m);
-  });
+  if(!readOnly && !m.attachments?.some(file=>file.type==="sticker")) {
+    const bubble=item.querySelector<HTMLElement>(".bubble")!;
+    quickMessages.set(bubble,m);
+    let mouse=false;
+    item.addEventListener("pointerdown",e=>{mouse=e.pointerType==="mouse" && !selected.size;});
+    item.addEventListener("dblclick",e=>{
+      if(mouse && canReact(e.target as Element)) void quickReact(m,bubble);
+    });
+  }
 }
 document.addEventListener("keydown",e=>{
+  if(selected.size && !panel.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase()==="c" &&
+    !e.shiftKey && !e.altKey && !(e.target as Element).closest("input,textarea,[contenteditable]") &&
+    !getSelection()?.toString()) {
+    const copy=toolbar.querySelector<HTMLButtonElement>('[aria-label="Copy selected text"]');
+    if(copy) {e.preventDefault();copy.click();}
+  }
   if(e.key==="Escape" && selected.size && !panel.open) {
     e.stopImmediatePropagation();
     clearSelection();

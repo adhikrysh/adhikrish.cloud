@@ -651,6 +651,8 @@ function renderHistory() {
   const existing=new Map([...log.querySelectorAll("article")].map(item=>[item.dataset.id,item]));
   log.querySelectorAll(":scope > :not(article)").forEach(node=>node.remove());
   for(const [id,item] of existing) if(!byID.has(id!)) item.remove();
+  // A reaction or edit can replace the highlighted row during a live refresh.
+  const currentHit=matchBar.hidden ? undefined : found[matchIndex]?.id;
   const dates=messages.map(m=>date(m.timestamp));
   let day="", cursor=log.firstElementChild;
   function together(i:number) {
@@ -673,6 +675,7 @@ function renderHistory() {
     item.classList.toggle("continued",together(i-1));
     item.classList.toggle("continuing",together(i));
     if(reuse) { delivery(item,m); cursor=item.nextElementSibling; continue; }
+    if(currentHit===m.id) markMatch(item,true);
     rendered.set(item,key);
     log.insertBefore(item,cursor);
     if(old===cursor) cursor=old.nextElementSibling;
@@ -979,8 +982,8 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
     if(history.state?.messages!==session) history.pushState({messages:session},"");
   }
   openedAt=performance.now();
-  remember();
   closeFind();
+  remember();
   latest.hidden=true;
   loadedCursors.clear();
   queuedRefresh=queuedScroll=queuedForward=false;
@@ -1053,21 +1056,158 @@ function searchAll() {
   for (const b of document.querySelectorAll<HTMLButtonElement>("nav button")) b.setAttribute("aria-pressed",String(!query && b.dataset.view===view));
   void load();
 }
+// The search list and the selected message share one query. Only go back
+// to the gateway if the next result isn't already in a loaded timeline.
+const findForm=get("#find"), matchBar=el("div"), showMatches=button("",listMatches);
+const olderMatch=button("Next match",()=>stepMatch(1),"down");
+const newerMatch=button("Previous match",()=>stepMatch(-1),"down");
+matchBar.id="match-nav";
+matchBar.hidden=true;
+showMatches.setAttribute("aria-label","Show search results");
+showMatches.setAttribute("aria-live","polite");
+matchBar.append(showMatches,olderMatch,newerMatch);
+find.after(matchBar);
+const found:Message[]=[];
+let matchIndex=-1, pageCursor:string|undefined, searching=false, chooseAfterLoad=false, contextVersion=0;
+type SearchPage=Snapshot & {target?:Message};
+let original:SearchPage|undefined, refreshOriginal=false;
+const contexts:SearchPage[]=[];
+function matchControls() {
+  showMatches.textContent=(matchIndex+1)+" / "+found.length+(pageCursor?"+":"");
+  olderMatch.disabled=matchIndex+1>=found.length && !pageCursor;
+  newerMatch.disabled=matchIndex<=0;
+}
+function markMatch(row:HTMLElement,selected:boolean) {
+  row.classList.toggle("search-hit",selected);
+  const body=row.querySelector<HTMLElement>(".bubble > p.captioned");
+  const m=messages.find(m=>m.id===row.dataset.id);
+  if(!body || !m?.text) return;
+  const time=body.querySelector("time")!;
+  body.replaceChildren();
+  linkedText(body,m.text,selected?find.value.trim():target?.id===m.id?query:"");
+  body.append(time);
+}
+function unmarkMatch() {
+  const row=log.querySelector<HTMLElement>(".search-hit");
+  if(row) markMatch(row,false);
+}
+function listMatches() {
+  ++contextVersion;
+  chooseAfterLoad=false;
+  matchBar.hidden=true;
+  results.hidden=false;
+  const selected=results.querySelectorAll<HTMLElement>(".row")[matchIndex];
+  if(selected) {
+    selected.scrollIntoView({block:"nearest"});
+    selected.focus({preventScroll:true});
+  }
+}
+function swapContext(snapshot:SearchPage) {
+  // Invalidate pagination for the previous range, including late responses.
+  ++threadVersion;
+  paging=queuedScroll=queuedRefresh=queuedForward=false;
+  loadedCursors.clear();
+  messages=snapshot.items;
+  older=snapshot.older;
+  newer=snapshot.newer;
+  target=snapshot.target;
+  renderHistory();
+}
+async function revealMatch(index:number) {
+  const hit=found[index];
+  if(!hit || !active) return;
+  const version=++contextVersion, chat=active.id;
+  chooseAfterLoad=false;
+  matchIndex=index;
+  results.hidden=true;
+  matchBar.hidden=false;
+  matchControls();
+  unmarkMatch();
+  if(phone.matches) find.blur();
+  else find.focus({preventScroll:true});
+  let row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
+  if(!row) {
+    let range=[original,...contexts].find(p=>p?.items.some(m=>m.id===hit.id));
+    if(!range) {
+      showMatches.textContent="…";
+      try {
+        const page=await call<Page<Message>>("context",{chat,message:hit.id});
+        if(version!==contextVersion || expired) return;
+        const items=page.items.filter(m=>m.chatID===chat);
+        if(!items.some(m=>m.id===hit.id)) throw Error("Missing result");
+        range={items,older:next(page),newer:page.newestCursor,target:hit};
+        contexts.unshift(range);
+        if(contexts.length>3) contexts.pop();
+      } catch {
+        if(version!==contextVersion || expired) return;
+        listMatches();
+        results.prepend(el("p","Couldn’t open that message. Select it to retry.","note"));
+        return;
+      }
+    }
+    if(range===original) original=undefined;
+    else original??={items:messages,older,newer,target};
+    swapContext(range);
+    row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
+    matchControls();
+  }
+  if(row) {
+    if(!row.classList.contains("search-hit")) markMatch(row,true);
+    row.scrollIntoView({block:"center"});
+    lastTop=log.scrollTop;
+    updateLatest();
+  }
+}
+function stepMatch(step:number) {
+  const index=matchIndex<0 ? 0 : matchIndex+step;
+  if(found[index]) {void revealMatch(index);return;}
+  if(index!==found.length || (found.length && !pageCursor)) return;
+  chooseAfterLoad=true;
+  if(!searching) void searchThread(pageCursor);
+}
+function resetMatches() {
+  clearTimeout(localTimer);
+  ++resultVersion;
+  ++contextVersion;
+  unmarkMatch();
+  matchBar.hidden=results.hidden=true;
+  results.replaceChildren();
+  found.length=0;
+  matchIndex=-1;
+  searching=chooseAfterLoad=false;
+  pageCursor=undefined;
+  contexts.length=0;
+  if(original) {
+    swapContext(original);
+    original=undefined;
+    restore(beforeSearch,log.scrollHeight);
+    if(!messages.length) void historyPage("first");
+  }
+  if(refreshOriginal && !target && !newer && messages.length) void historyPage("refresh");
+  refreshOriginal=false;
+}
 async function searchThread(cursor?:string) {
   clearTimeout(localTimer);
-  const phrase=find.value.trim(), version=++resultVersion;
-  if(!cursor) results.replaceChildren();
-  results.hidden=!phrase;
-  if(!active || !phrase) return;
+  const phrase=find.value.trim();
+  if(!active || !phrase || searching) return;
+  const version=++resultVersion;
+  searching=true;
+  results.querySelector(".search-more")?.remove();
+  if(matchBar.hidden) results.hidden=false;
   const loading=el("p","Searching…","note");
+  loading.classList.add("search-more");
   results.append(loading);
+  const start=found.length;
   try {
     const page=await call<Page<Message>>("search",{chat:active.id,query:phrase,cursor});
     if(version!==resultVersion) return;
     loading.remove();
+    const seen=new Set(found.map(hit=>hit.id));
     for (const hit of page.items) {
-      if(hit.chatID!==active?.id) continue;
-      const item=button("",()=>jump(active!,hit));
+      if(hit.chatID!==active?.id || seen.has(hit.id)) continue;
+      seen.add(hit.id);
+      const index=found.push(hit)-1;
+      const item=button("",()=>revealMatch(index));
       item.className="row";
       const caption=el("div","","caption"), line=el("div","","name"), text=el("p");
       line.append(el("strong",author(hit)),el("time",date(hit.timestamp)+" "+clock(hit.timestamp)));
@@ -1077,42 +1217,54 @@ async function searchThread(cursor?:string) {
       results.append(item);
     }
     const more=next(page);
-    if(more && more!==cursor) {
-      const loadMore=button("Load more results",()=>{loadMore.remove();void searchThread(more);});
+    pageCursor=more!==cursor?more:undefined;
+    if(pageCursor) {
+      const loadMore=button("Load more results",()=>searchThread(pageCursor));
+      loadMore.className="search-more";
       results.append(loadMore);
     }
     if(!results.childElementCount) results.append(el("p","No matches","note"));
+    matchControls();
+    if(chooseAfterLoad && found[start]) void revealMatch(start);
   } catch {
-    if(version===resultVersion) loading.replaceChildren("Search unavailable ",button("Retry",()=>{loading.remove();void searchThread(cursor);}));
+    if(version===resultVersion) {
+      listMatches();
+      loading.replaceChildren("Search unavailable ",button("Retry",()=>searchThread(cursor)));
+    }
+  } finally {
+    if(version===resultVersion) searching=chooseAfterLoad=false;
   }
 }
 function closeFind() {
-  if(get("#find").hidden) return;
-  clearTimeout(localTimer);
-  resultVersion++;
+  if(findForm.hidden) return;
+  resetMatches();
   find.value="";
-  get("#find").hidden=results.hidden=true;
-  results.replaceChildren();
+  findForm.hidden=true;
   restore(beforeSearch,log.scrollHeight);
   beforeSearch=undefined;
 }
 function toggleFind() {
-  const form=get("#find");
-  if(!form.hidden) return closeFind();
+  if(!findForm.hidden) return closeFind();
   beforeSearch=remaining()>12?anchor():undefined;
-  form.hidden=false;
+  findForm.hidden=false;
   find.focus();
 }
-get("#find button").onclick=closeFind;
+get('#find [aria-label="Close search"]').onclick=closeFind;
 get("#browse-all").onclick=()=>browse(jump,undefined,"all",search.value);
 get("#browse-chat").onclick=()=>browse(jump,active,"all",find.value);
-find.oninput=()=>{resultVersion++;clearTimeout(localTimer);localTimer=window.setTimeout(searchThread,250);};
-get("#find").onsubmit=e=>{e.preventDefault();void searchThread();};
+find.oninput=()=>{resetMatches();localTimer=window.setTimeout(searchThread,200);};
+findForm.onsubmit=e=>{e.preventDefault();stepMatch(1);};
 search.oninput=()=>{listVersion++;clearTimeout(timer);timer=window.setTimeout(searchAll,250);};
 get("aside form").onsubmit=e=>{e.preventDefault();searchAll();};
 document.onkeydown=e=>{
   if(expired || e.isComposing || document.querySelector("dialog[open]") || get("#accounts").matches(":popover-open")) return;
   const field=e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+  if(!findForm.hidden && ((e.key==="Enter" && e.target===find) ||
+      ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="g"))) {
+    e.preventDefault();
+    stepMatch(e.shiftKey?-1:1);
+    return;
+  }
   if(e.key==="Escape") {
     if(chatMenu.matches(":popover-open")) return;
     if(!get("#find").hidden) closeFind();
@@ -1129,6 +1281,11 @@ document.onkeydown=e=>{
     if(phone.matches && active) toggleFind();
     else search.focus();
   } else if(e.key==="ArrowDown" || e.key==="ArrowUp") {
+    if(find===e.target && !matchBar.hidden) {
+      e.preventDefault();
+      stepMatch(e.key==="ArrowUp"?1:-1);
+      return;
+    }
     const scope=find===e.target || results.contains(e.target as Node) ? results : list;
     if(e.target!==search && e.target!==find && !scope.contains(e.target as Node)) return;
     const rows=[...scope.querySelectorAll<HTMLButtonElement>(".row")];
@@ -1145,8 +1302,17 @@ document.onkeydown=e=>{
 };
 document.addEventListener("messagechange",e=>{
   recent.clear();
+  contexts.length=0;
+  if(original) refreshOriginal=true;
   const {route,chat,message}=(e as CustomEvent).detail;
   if(route==="delete" && active?.id===chat) {
+    // A deleted message may also be in the saved timeline or a pending
+    // results page. Restore the timeline first, then rerun the active query.
+    if(!findForm.hidden) {
+      refreshOriginal=false;
+      resetMatches();
+      void searchThread();
+    }
     const position=anchor(), top=log.scrollTop;
     messages=messages.filter(m=>m.id!==message);
     if(target?.id===message) target=undefined;
@@ -1241,6 +1407,8 @@ function sync(foreground=false) {
   if(!query && !search.value.trim()) refreshInbox(foreground);
   else if(foreground) void refreshContacts();
   if(modal && !catchup) return;
+  if(original) refreshOriginal=true;
+  contexts.length=0;
   if (active && !target && !newer) void historyPage("refresh");
 }
 let lastSync=0;
@@ -1378,6 +1546,9 @@ document.addEventListener("authexpired",()=>{
   ++listVersion;
   ++threadVersion;
   ++resultVersion;
+  ++contextVersion;
+  found.length=contexts.length=0;
+  original=undefined;
   clearTimeout(timer);
   clearTimeout(localTimer);
   document.dispatchEvent(new Event("sessionexpired"));

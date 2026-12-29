@@ -14,11 +14,15 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
     chatID:"trail",id:"$"+i,timestamp:new Date(Date.UTC(2026,2,8,10,i)).toISOString(),
     senderID:"sam",senderName:"Sam",text:i===65?"See https://example.org/map. Skip javascript:alert(1) and https://user@invalid.test":"Trail notes "+i
   }));
+  Object.assign(messages[14],{isSender:true,canDelete:true});
+  let deleted=false;
+  const visible=(items:typeof messages)=>items.filter(m=>!deleted || m.id!=="$14");
   const photo={...messages[0],text:"Summit",attachments:[{type:"image",width:64,height:64}]};
   const clip={...photo,id:"$clip",text:"Video",attachments:[{type:"video"}]};
   const group={id:"trail",title:"Hikers",network:"WhatsApp",accountID:"wa",isPinned:true,preview:messages.at(-1)};
   const other={...group,id:"trip",title:"Trip planning",direct:true};
-  let saved=false;
+  let saved=false, contexts=0, requests=0;
+  const stale=Promise.withResolvers<void>();
   const searches:Record<string,unknown>[]=[];
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -40,8 +44,32 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
     }
     if(path==="/chats") return route.fulfill({json:{items:[group,other]}});
     if(path==="/chat") return route.fulfill({json:{...group,participants:{items:[{id:"sam",fullName:"Sam"}]}}});
-    if(path==="/messages") return route.fulfill({json:{items:messages.slice(10)}});
-    if(path==="/context") return route.fulfill({json:{items:messages.slice(0,35)}});
+    if(path==="/react") {
+      assert.equal(data.message,"$55");
+      Object.assign(messages[55],{reactions:[{key:data.key,count:1,mine:"$heart"}]});
+      return route.fulfill({json:{event_id:"$heart"}});
+    }
+    if(path==="/delete") {
+      assert.equal(data.message,"$14");
+      deleted=true;
+      return route.fulfill({json:{event_id:"$deleted"}});
+    }
+    if(path==="/messages") return route.fulfill({json:{items:visible(messages.slice(10))}});
+    if(path==="/context") {
+      contexts++;
+      return route.fulfill({json:{items:visible(messages.slice(0,35))}});
+    }
+    if(path==="/search") {
+      requests++;
+      assert.equal(data.chat,"trail");
+      if(data.query==="notes") return route.fulfill({json:{items:visible([messages[14],messages[2]])}});
+      if(data.query==="late") {
+        await stale.promise;
+        return route.fulfill({json:{items:[messages[19]]}});
+      }
+      return route.fulfill({json:data.cursor?{items:[messages[44],messages[2]]}:
+        {items:[messages[55],messages[44]],oldestCursor:"older",hasMore:true}});
+    }
     if(path==="/browse") {
       searches.push(data);
       const items=data.kind==="media"?[photo,clip]:data.kind==="saved"?(saved?[messages[65]]:[]):[messages[1]];
@@ -67,6 +95,61 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
   await row.evaluate(n=>n.scrollIntoView({block:"center"}));
   const y=()=>row.evaluate(n=>n.getBoundingClientRect().top);
   const position=await y();
+  await action("Search conversation");
+  const field=page.getByLabel("Search this chat");
+  const delayed=page.waitForRequest("**/search");
+  await field.fill("late");
+  await delayed;
+  await field.fill("Trail");
+  const results=page.locator("#results .row");
+  await results.nth(1).waitFor();
+  const oldResponse=page.waitForResponse("**/search");
+  stale.resolve();
+  await oldResponse;
+  if(mobile) await results.first().tap();
+  else await field.press("Enter");
+  const selected=(id:number)=>page.locator('#history .search-hit[data-id="$'+id+'"] mark').waitFor();
+  await selected(55);
+  await page.locator('[data-id="$55"]').press("Enter");
+  await action("❤️");
+  await page.locator('[data-id="$55"] .reactions').waitFor();
+  await selected(55);
+  assert.ok(await page.locator("#find").evaluate(n=>n.scrollWidth<=n.clientWidth));
+  if(mobile) await action("Next match");
+  else await field.press("Enter");
+  await selected(44);
+  assert.equal(contexts,0,"loaded matches shouldn't refetch history");
+  await action("Next match");
+  await selected(2);
+  assert.equal(await field.inputValue(),"Trail");
+  assert.equal(await page.locator("#match-nav button").first().innerText(),"3 / 3");
+  if(mobile) await action("Previous match");
+  else await field.press("Shift+Enter");
+  await selected(44);
+  await page.screenshot({path:"test/artifacts/within-chat-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  await action("Show search results");
+  assert.equal(await results.count(),3);
+  await results.last().click();
+  await selected(2);
+  assert.equal(contexts,1,"returning to a match should reuse its loaded page");
+  assert.equal(requests,3);
+  await action("Close search");
+  assert.ok(Math.abs(await y()-position)<2,"search moved the original reading position");
+  assert.equal(await page.locator("#history .search-hit").count(),0);
+  // $14 is in both the original range and the older context opened for $2.
+  await action("Search conversation");
+  await field.fill("notes");
+  await results.nth(1).click();
+  await selected(2);
+  await page.locator('[data-id="$14"]').press("Enter");
+  await action("Delete");
+  await action("Delete for everyone");
+  await results.first().waitFor();
+  assert.equal(await results.count(),1);
+  assert.equal(await page.locator('[data-id="$14"]').count(),0);
+  await action("Close search");
+  assert.equal(await page.locator('[data-id="$14"]').count(),0);
+  assert.ok(Math.abs(await y()-position)<2);
   await action("Conversation details");
   await action("Shared media");
   const panel=page.locator("dialog.browse");
