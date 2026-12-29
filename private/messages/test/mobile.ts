@@ -108,6 +108,8 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
   assert.ok(Math.abs(await bottom())<=1);
   await stateShot("failed-photo");
   await retry.tap();
+  // WebKit may still be replacing the failed request when tap() resolves.
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".photo img")?.naturalWidth);
   await preview.evaluate(n=>(n as HTMLImageElement).decode());
   await page.waitForFunction(()=>{
     const image=document.querySelector<HTMLImageElement>(".photo img")!;

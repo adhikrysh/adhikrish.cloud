@@ -13,18 +13,28 @@ export function playbackIcon(playing:boolean) {
 // Keep the decoder outside the timeline so pagination and navigation cannot interrupt it.
 const audio=el("audio"), mini=el("div","","mini-player");
 const controls=new WeakMap<Element,()=>void>();
+let activeRow:HTMLElement|undefined;
 let active:Message|undefined, rate=1, revision=0, speaker="";
 const playMini=button("",toggle), title=button("",()=>{if(active)showOriginal(active);});
-const elapsedMini=el("small");
+const elapsedMini=el("small"), timelineMini=el("div","","mini-track"), seekMini=el("input");
+seekMini.type="range";
+seekMini.min="0";
+seekMini.step="any";
+seekMini.setAttribute("aria-label","Seek current recording");
+seekMini.oninput=()=>{
+  if(active && Number.isFinite(audio.duration)) audio.currentTime=seekMini.valueAsNumber;
+};
+timelineMini.append(seekMini);
 const speedMini=button("1×",changeRate);
 speedMini.setAttribute("aria-label","Player speed");
 playMini.className="play";
 mini.hidden=true;
-mini.append(playMini,title,elapsedMini,speedMini,button("Stop playback",stop,"close"));
+mini.append(playMini,title,timelineMini,elapsedMini,speedMini,button("Stop playback",stop,"close"));
 document.body.append(audio);
 const history=document.querySelector("#history")!;
 const inbox=document.querySelector("#list")!;
 function placePlayer() {
+  if(!active) {mini.remove();return;}
   const before=history.closest("section")!.hidden?inbox:history;
   if(mini.nextElementSibling!==before) before.before(mini);
 }
@@ -41,12 +51,12 @@ function stop() {
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
-  refresh();
+  refreshAll();
 }
 function changeRate() {
   rate=rate===2?1:rate+.5;
   audio.defaultPlaybackRate=audio.playbackRate=rate;
-  refresh();
+  refreshAll();
 }
 function toggle() {
   if(!audio.paused) return audio.pause();
@@ -59,19 +69,40 @@ function load(m:Message) {
   speaker=displayAuthor(m);
   audio.src=source(m);
   audio.playbackRate=rate;
-  refresh();
+  refreshAll();
 }
-function refresh() {
+// Switching recordings and changing the rate affect other rows. A time
+// update only affects the playing waveform and the persistent player.
+function refreshAll() {
+  activeRow=undefined;
   mini.hidden=!active;
+  placePlayer();
   title.textContent=active?speaker:"";
-  elapsedMini.textContent=duration(audio.currentTime||0);
   speedMini.textContent=rate+"×";
-  playMini.setAttribute("aria-label",audio.paused?"Resume playback":"Pause playback");
+  for(const node of document.querySelectorAll(".voice")) controls.get(node)?.();
+  refreshPlayer();
+}
+function refreshPlayer() {
+  if(!active) return;
+  const current=audio.currentTime || 0;
+  const total=Number.isFinite(audio.duration)?audio.duration:0;
+  const elapsed=duration(current);
+  if(elapsedMini.textContent!==elapsed) elapsedMini.textContent=elapsed;
+  seekMini.disabled=!total;
+  seekMini.max=String(total);
+  seekMini.value=String(current);
+  seekMini.setAttribute("aria-valuetext",elapsed+" of "+duration(total));
+  timelineMini.style.setProperty("--played",(total?100*current/total:0)+"%");
   if(playMini.dataset.state!==String(audio.paused)) {
+    playMini.setAttribute("aria-label",audio.paused?"Resume playback":"Pause playback");
     playMini.dataset.state=String(audio.paused);
     playMini.replaceChildren(playbackIcon(!audio.paused));
   }
-  for(const node of document.querySelectorAll(".voice")) controls.get(node)?.();
+}
+function refresh() {
+  refreshPlayer();
+  if(activeRow?.isConnected) controls.get(activeRow)?.();
+  else activeRow=undefined;
 }
 audio.onplay=()=>{
   document.querySelectorAll("video").forEach(v=>v.pause());
@@ -120,7 +151,10 @@ export function audioPlayer(root:HTMLElement,m:Message,index:number,failed:()=>v
     refresh();
   };
   const update=()=>{
-    if(current() && audio.error) {failed();return;}
+    if(current()) {
+      activeRow=root;
+      if(audio.error) {failed();return;}
+    }
     const playing=current() && !audio.paused;
     const position=current()?audio.currentTime:0;
     const total=current() && Number.isFinite(audio.duration)?audio.duration:(file.duration||0)/1000;

@@ -45,7 +45,7 @@ const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const center=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const clamp=(n:number,max:number)=>Math.max(-max,Math.min(max,n));
 
-export function openViewer(chat:string,initial:Message,index=0) {
+export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElement|null) {
   if(initial.chatID!==chat || !initial.attachments?.[index]) return;
   const dialog=el("dialog","","lightbox"),stage=el("div","","stage");
   const strip=el("div","","viewer-strip");
@@ -70,6 +70,45 @@ export function openViewer(chat:string,initial:Message,index=0) {
   const prev=control("Previous media",()=>move(-1),"M15 5l-7 7 7 7");
   const next=control("Next media",()=>move(1),"M9 5l7 7-7 7");
   prev.className="viewer-prev"; next.className="viewer-next";
+  // Albums are inferred by the timeline. Snapshot that exact grouping before
+  // a history refresh can move its rows. Draw tiny crops from decoded images
+  // instead of fetching every original again for the filmstrip.
+  const rail=el("div","","viewer-album");
+  rail.setAttribute("role","group");
+  rail.setAttribute("aria-label","Photos in this album");
+  const thumbs=new Map<string,HTMLButtonElement>();
+  const albumEvents=new AbortController();
+  if(album) {
+    const items=new Map(timeline().filter(item=>item.chatID===chat).map(item=>[item.id,item]));
+    const rows=album.querySelectorAll<HTMLElement>("article");
+    rows.forEach((row,i)=>{
+      const item=items.get(row.dataset.id!);
+      if(!item) return;
+      const thumb=button(String(i+1),()=>{
+        if(current.id===item.id || settling || axis) return;
+        index=0;
+        const step=neighbors.get(1)?.id===item.id?1:neighbors.get(-1)?.id===item.id?-1:0;
+        render(item,-step);
+      });
+      thumb.setAttribute("aria-label","Photo "+(i+1)+" of "+rows.length);
+      thumbs.set(item.id,thumb);
+      rail.append(thumb);
+      const img=row.querySelector<HTMLImageElement>("img.local-echo") || row.querySelector<HTMLImageElement>(".photo img");
+      if(!img) return;
+      const draw=()=>{
+        if(!img.naturalWidth) return;
+        const canvas=el("canvas");
+        canvas.width=canvas.height=96;
+        const ctx=canvas.getContext("2d");
+        if(!ctx) return;
+        const w=img.naturalWidth,h=img.naturalHeight,size=Math.min(w,h);
+        ctx.drawImage(img,(w-size)/2,(h-size)/2,size,size,0,0,96,96);
+        thumb.replaceChildren(canvas);
+      };
+      if(img.complete) draw();
+      else img.addEventListener("load",draw,{once:true,signal:albumEvents.signal});
+    });
+  }
   const neighbors=new Map<number,Message>();
   let scale=1,x=0,y=0,tapTimer=0,idleTimer=0;
   const points=new Map<number,Point>();
@@ -94,6 +133,7 @@ export function openViewer(chat:string,initial:Message,index=0) {
     y=clamp(y,Math.max(0,(media.naturalHeight*fit*scale-h)/2));
     media.style.transform="translate("+x+"px,"+y+"px) scale("+scale+")";
     stage.classList.toggle("enlarged",scale>1);
+    rail.hidden=scale>1 || !thumbs.has(current.id);
     zoom.title=scale>1?"Zoom out":"Zoom in";
     zoom.setAttribute("aria-label",zoom.title);
     zoom.querySelector("path")!.setAttribute("d","M16 16l5 5M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0M6 10h8"+(scale===1?"M10 6v8":""));
@@ -184,11 +224,15 @@ export function openViewer(chat:string,initial:Message,index=0) {
   function render(m:Message,back=0) {
     const previous=current;
     const prefetched=previews.get(-back);
-    const oldImage=media instanceof HTMLImageElement ? media : undefined;
+    const oldImage=media instanceof HTMLImageElement && !media.hidden ? media : undefined;
     previews.clear();
     release();
     const token=++revision;
     current=m;
+    const selected=thumbs.get(m.id);
+    rail.hidden=!selected;
+    for(const thumb of thumbs.values()) thumb.setAttribute("aria-current",String(thumb===selected));
+    if(selected) rail.scrollLeft=selected.offsetLeft+(selected.offsetWidth-rail.clientWidth)/2;
     const file=m.attachments![index];
     const video=file.type==="video" || file.mimeType?.startsWith("video/");
     const name=file.fileName || (video?"Video":"Photo");
@@ -213,6 +257,7 @@ export function openViewer(chat:string,initial:Message,index=0) {
       media=player;
     } else {
       const img=prefetched || el("img");
+      img.hidden=false;
       img.alt=name;
       img.draggable=false;
       img.fetchPriority="high";
@@ -368,13 +413,14 @@ export function openViewer(chat:string,initial:Message,index=0) {
   const observer=new ResizeObserver(transform);
   dialog.onclose=()=>{
     revision++;
+    albumEvents.abort();
     observer.disconnect();
     release();
     clearTimeout(idleTimer);
     dialog.remove();
   };
   bar.append(origin,zoom,send,save,button("Close",close,"close"));
-  dialog.append(stage,bar,prev,next,caption,note);
+  dialog.append(stage,bar,prev,next,caption,note,rail);
   document.body.append(dialog);
   dialog.showModal();
   dialog.focus({preventScroll:true});

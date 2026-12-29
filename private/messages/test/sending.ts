@@ -146,7 +146,7 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
     if(path==="/events") return route.fulfill({status:204});
     if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
     if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
-    if(path==="/chats") return route.fulfill({json:{items:[chat]}});
+    if(path==="/chats") return route.fulfill({json:{items:[chat,{...chat,id:"other",title:"Sam"}]}});
     if(path==="/chat") return route.fulfill({json:{participants:{items:[]}}});
     if(path==="/messages"){
       if(sent) await echo.promise;
@@ -174,7 +174,15 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   await page.locator("#list .row").first().tap();
   await page.getByText("How was the lake?").waitFor();
   const picker=page.locator("#file");
-  await picker.setInputFiles("test/fixtures/lake.jpg");
+  const chooser=page.waitForEvent("filechooser");
+  await page.locator("#attach").tap();
+  const pending=await chooser;
+  await page.locator("#back").tap();
+  await page.locator("#list .row").last().tap();
+  await pending.setFiles("test/fixtures/lake.jpg");
+  assert.equal(await page.locator("#attached img").count(),0,"photo leaked into another chat");
+  await page.locator("#back").tap();
+  await page.locator("#list .row").first().tap();
   const photo=page.locator("#attached img").first();
   await photo.evaluate(img=>(img as HTMLImageElement).decode());
   const src=await photo.getAttribute("src");
@@ -185,6 +193,54 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   assert.equal(await page.locator("#attached img").nth(1).getAttribute("src"),src);
   assert.doesNotMatch(await page.locator("#attached").innerText(),/\.png|\.jpg/);
   await shot("strip");
+  const tiles=page.locator("#attached .draft-open");
+  for(const [width,height,visible] of [[390,740,386],[852,390,200]]) {
+    await page.setViewportSize({width,height});
+    await page.evaluate(h=>{
+      Object.defineProperty(visualViewport!,"height",{configurable:true,value:h});
+      visualViewport!.dispatchEvent(new Event("resize"));
+    },visible);
+    await page.waitForFunction(h=>document.querySelector("main")!.clientHeight===h,visible);
+    assert.ok(await tiles.nth(1).evaluate(n=>{
+      const r=n.getBoundingClientRect();
+      return n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }),"tile center must open the preview, never remove or move the attachment");
+  }
+  await page.evaluate(()=>{Reflect.deleteProperty(visualViewport!,"height");});
+  await page.setViewportSize({width:390,height:740});
+  await page.waitForFunction(()=>document.querySelector("main")!.clientHeight===740);
+  await tiles.nth(1).tap();
+  await page.keyboard.press("ArrowRight");
+  await page.locator(".draft-inspection").getByText("3 / 3").waitFor();
+  await page.getByRole("button",{name:"Previous photo"}).tap();
+  assert.equal(await page.locator(".draft-inspection img").getAttribute("src"),src);
+  await page.getByRole("button",{name:"Close preview"}).tap();
+  await tiles.nth(1).press("Alt+ArrowLeft");
+  assert.equal(await photo.getAttribute("src"),src);
+  assert.ok(await tiles.first().evaluate(n=>document.activeElement===n));
+  const first=(await tiles.first().boundingBox())!,last=(await tiles.last().boundingBox())!;
+  const x=first.x+first.width/2,y=first.y+first.height*.75;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(last.x+last.width/2,y,{steps:8});
+  await page.waitForFunction(()=>{
+    const rows=document.querySelectorAll("#attached .draft-file");
+    return rows[1].getBoundingClientRect().left<25 && rows[0].getBoundingClientRect().left>220;
+  });
+  await shot("drag");
+  await page.mouse.up();
+  assert.equal(await page.locator("#attached img").last().getAttribute("src"),src);
+  assert.equal(await page.locator(".draft-inspection").count(),0);
+  const touch=(name:string,clientX:number)=>tiles.last().dispatchEvent("pointer"+name,
+    {pointerId:17,pointerType:"touch",isPrimary:true,clientX,clientY:y});
+  await touch("down",last.x+last.width/2);
+  await touch("move",x);
+  await touch("cancel",x);
+  assert.equal(await page.locator("#attached img").last().getAttribute("src"),src);
+  await touch("down",last.x+last.width/2);
+  await touch("move",x+(last.x-first.x)/2);
+  await touch("up",x+(last.x-first.x)/2);
+  assert.equal(await page.locator("#attached img").nth(1).getAttribute("src"),src);
   const remove=page.getByRole("button",{name:"Remove attachment"});
   await remove.last().tap();
   await remove.first().tap();
@@ -211,6 +267,17 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   download.resolve();
   await local.waitFor({state:"detached"});
   await page.locator("#history .photo img").evaluate(img=>(img as HTMLImageElement).decode());
+  assert.equal(await input.inputValue(),"Next draft");
+  await picker.setInputFiles(Array.from({length:7},(_,i)=>"test/fixtures/contact"+(i%2?2:5)+".png"));
+  const tail=await page.locator("#attached img").last().getAttribute("src");
+  await tiles.last().scrollIntoViewIfNeeded();
+  const end=(await tiles.last().boundingBox())!;
+  await touch("down",end.x+end.width/2);
+  await page.locator("#attached .lifted").waitFor();
+  await touch("move",0);
+  await page.waitForFunction(()=>document.getElementById("attached")!.scrollLeft<1);
+  await touch("up",0);
+  assert.equal(await photo.getAttribute("src"),tail);
   assert.equal(await input.inputValue(),"Next draft");
   assert.deepEqual(errors,[]);
 });

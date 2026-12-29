@@ -51,7 +51,15 @@
 #attached.photos .draft-file:only-child img { width:auto; max-width:100%; object-fit:contain }
 #attached.photos .draft-file:only-child .draft-open { max-width:calc(100% - var(--chat-hit)) }
 #attached.photos .draft-file:only-child button:last-child { margin-left:auto }
-#attached.photos .draft-file:not(:only-child) { min-width:calc(2 * var(--chat-hit)) }
+/* Leave a full touch target clear of the two overlaid controls. On short
+   landscape keyboards use the space between them instead of a taller tray. */
+#attached.photos .draft-file:not(:only-child) {
+  min-width:calc(2 * var(--chat-hit)); height:max(var(--preview-height),calc(2 * var(--chat-hit) + .2em))
+}
+@media (orientation:landscape) and (pointer:coarse) {
+  #attached.photos .draft-file:not(:only-child) { height:var(--preview-height) }
+  #attached.photos .draft-file:not(:only-child) .draft-open img { min-width:calc(3 * var(--chat-hit)) }
+}
 #attached.photos .draft-file:not(:only-child) img { min-width:calc(2 * var(--chat-hit)) }
 #attached.photos .draft-file:not(:only-child) button:not(.draft-open) {
   position:absolute; top:0; right:0; padding:0; width:var(--chat-hit); height:var(--chat-hit);
@@ -79,3 +87,16 @@
 #history .visual:has(.local-echo)::after { display:none }
 #attached .draft-open.unavailable { font-size:var(--fs-tiny); width:var(--preview-height); opacity:1 }
 #attached .draft-open.unavailable img { display:none }
+
+.draft-inspection .viewer-next svg { transform:rotate(180deg) }
+.draft-inspection .viewer-bar span { margin-right:auto; font-size:var(--fs-small); font-variant-numeric:tabular-nums }
+.photos .draft-file:not(:only-child) .draft-open {
+  touch-action:pan-y pinch-zoom; cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none
+}
+.photos .draft-open:focus-visible { outline:.14em solid var(--bright); outline-offset:-.14em }
+.photos .draft-file.lifted { z-index:1; opacity:.92; filter:drop-shadow(0 .15em .25em var(--chat-black)) }
+.photos .draft-file.lifted .draft-open { cursor:grabbing }
+.photos .draft-file.lifted button:not(.draft-open) { visibility:hidden }
+@media (prefers-reduced-motion:no-preference) {
+  .photos:has(.lifted) .draft-file:not(.lifted) { transition:transform .14s ease-out }
+}

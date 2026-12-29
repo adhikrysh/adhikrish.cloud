@@ -57,7 +57,7 @@ export function attachment(m:Message,index:number,resizePhoto:(root:HTMLElement,
     const frame=String(Math.max(.75,Math.min(2,ratio)));
     if(sticker || kind==="video") root.style.aspectRatio=frame;
     if(kind==="image") {
-      const img=el("img"), open=button("",()=>openViewer(m.chatID,m,index));
+      const img=el("img"), open=button("",()=>openViewer(m.chatID,m,index,root.closest<HTMLElement>(".album")));
       open.className="photo";
       if(sticker) root.classList.add("sticker");
       open.setAttribute("aria-label",sticker?"Open sticker":"Open photo");
