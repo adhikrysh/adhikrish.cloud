@@ -7,7 +7,7 @@
 #outbox small { color:inherit; display:block }
 #compose [aria-label="Stop recording"] { color:var(--bad) }
 .draft-file .file-size { font-size:var(--fs-tiny); color:var(--muted); white-space:nowrap }
-#attached .draft-file:only-child :is(img,video) { max-width:55%; height:auto; max-height:22dvh }
+#attached .draft-file:only-child video { max-width:calc(100% - var(--chat-hit) - var(--fs-tiny)); max-height:min(22dvh,var(--visible-height,100dvh) / 5); height:auto }
 .draft-warning:not(:empty),.selection { display:flex; align-items:center; max-width:var(--chat-wide); margin-inline:auto; gap:var(--fs-tiny) }
 .draft-warning button { text-decoration:underline }
 #outbox .bubble button { margin-right:var(--fs-tiny); text-decoration:underline }
@@ -22,9 +22,10 @@
 .sheet .destinations button { width:auto; background:var(--raised); border-radius:var(--chat-corner); overflow-wrap:anywhere }
 .forward-results p { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:var(--fs-tiny); background:var(--surface); margin-block:var(--fs-tiny); border-radius:var(--chat-corner) }
 .forward-results p > :is(span,small:last-child) { grid-column:1/-1; white-space:pre-wrap }
-@media (max-width:720px) {
+@media (max-width:720px), (pointer:coarse) and (max-height:500px) {
+  #attached, #outbox { max-height:max(var(--chat-hit),calc(var(--visible-height,100dvh) / 4)) }
   .draft-file .file-size { display:none }
-  #attached .draft-file:not(:only-child) :is(img,video,audio) { max-width:40% }
+  #attached .draft-file:not(:only-child) :is(video,audio) { max-width:40% }
 }
 .sheet .forward-send { position:sticky; bottom:0; justify-content:center; background:var(--bright); color:var(--bg); border-radius:var(--chat-corner) }
 .forward-results p { padding:var(--fs-tiny); gap:0 }
@@ -34,3 +35,47 @@
 #compose .record-pause { font-size:var(--fs-small); color:var(--bright) }
 #quote .reply-preview { margin:0; padding:0; flex:1; min-width:0; color:inherit; text-align:left }
 #quote .reply-preview:is(:hover,:focus-visible) b { text-decoration:underline }
+
+/* Preview photos directly from local bytes. Keep the caption editor in place. */
+#attached.photos {
+  flex-flow:row nowrap; align-items:center; justify-content:flex-start; gap:.3em;
+  padding:.3em; overflow:auto hidden; overscroll-behavior-inline:contain;
+  --preview-height:clamp(var(--chat-hit),calc(var(--visible-height,100dvh) / 5),6em);
+  max-height:none
+}
+.photos .draft-file { position:relative; flex:none; height:var(--preview-height) }
+#attached .draft-open { padding:0; height:100%; min-width:0; background:none }
+#attached .draft-open img { display:block; width:auto; max-width:100%; height:100%; object-fit:contain; border-radius:var(--chat-corner) }
+#attached.photos .draft-open img { width:var(--preview-height); max-width:none; object-fit:cover }
+#attached.photos .draft-file:only-child { width:100%; gap:0 }
+#attached.photos .draft-file:only-child img { width:auto; max-width:100%; object-fit:contain }
+#attached.photos .draft-file:only-child .draft-open { max-width:calc(100% - var(--chat-hit)) }
+#attached.photos .draft-file:only-child button:last-child { margin-left:auto }
+#attached.photos .draft-file:not(:only-child) { min-width:calc(2 * var(--chat-hit)) }
+#attached.photos .draft-file:not(:only-child) img { min-width:calc(2 * var(--chat-hit)) }
+#attached.photos .draft-file:not(:only-child) button:not(.draft-open) {
+  position:absolute; top:0; right:0; padding:0; width:var(--chat-hit); height:var(--chat-hit);
+  color:var(--bright); background:radial-gradient(circle,var(--chat-overlay) 44%,transparent 46%);
+}
+#attached.photos .draft-file:not(:only-child) button[title^=Move] { left:0 }
+.photos .draft-file button[title^=Move] svg { transform:none }
+#attached:not(.photos) .draft-open { height:calc(2 * var(--chat-hit)); max-width:45% }
+.draft-inspection img { display:block; height:100%; width:100%; object-fit:contain }
+.draft-inspection .viewer-bar { justify-content:flex-end }
+
+#outbox { overscroll-behavior:contain }
+#outbox article { margin-bottom:.25em }
+#outbox .bubble { display:flex; align-items:center; gap:.55em; border-radius:var(--chat-corner) }
+#outbox .bubble:has(> :is(img,video)) { padding:.18em .6em .18em .18em }
+#outbox :is(img,video) {
+  width:clamp(var(--chat-hit),calc(var(--visible-height,100dvh) / 6),5em);
+  aspect-ratio:1; object-fit:cover; border-radius:calc(var(--chat-corner) - .18em)
+}
+#outbox .pending-info { min-width:0; overflow-wrap:anywhere }
+#outbox progress { width:100%; min-width:6em; display:block; height:.4em; margin-top:.25em; accent-color:var(--bg) }
+#outbox button { min-height:var(--chat-hit); min-width:var(--chat-hit) }
+#history .visual.still .local-echo { position:absolute; inset:0; opacity:1; pointer-events:none }
+#history .album .local-echo { object-fit:cover }
+#history .visual:has(.local-echo)::after { display:none }
+#attached .draft-open.unavailable { font-size:var(--fs-tiny); width:var(--preview-height); opacity:1 }
+#attached .draft-open.unavailable img { display:none }

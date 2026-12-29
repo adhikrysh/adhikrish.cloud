@@ -38,7 +38,7 @@ function hasRoundMask(video:HTMLVideoElement) {
   } catch { return false; }
 }
 
-export function attachment(m:Message,index:number):HTMLElement {
+export function attachment(m:Message,index:number,resizePhoto:(root:HTMLElement,ratio:number)=>void):HTMLElement {
   const file=m.attachments![index], name=file.fileName || file.type;
   const root=el("div","","attachment");
   const src=source(m);
@@ -54,19 +54,50 @@ export function attachment(m:Message,index:number):HTMLElement {
   else if(kind==="video" || (kind==="image" && mime!=="image/svg+xml")) {
     root.classList.add("visual");
     const ratio=file.width && file.height ? file.width/file.height : 4/3;
-    root.style.aspectRatio=String(Math.max(.75,Math.min(2,ratio)));
+    const frame=String(Math.max(.75,Math.min(2,ratio)));
+    if(sticker || kind==="video") root.style.aspectRatio=frame;
     if(kind==="image") {
       const img=el("img"), open=button("",()=>openViewer(m.chatID,m,index));
       open.className="photo";
       if(sticker) root.classList.add("sticker");
       open.setAttribute("aria-label",sticker?"Open sticker":"Open photo");
-      img.alt=name;
+      // The button already names the action. Never paint a filename or a
+      // broken-image glyph into the reserved frame while the bytes arrive.
+      img.alt="";
       img.loading="lazy";
       img.decoding="async";
-      img.onerror=failed;
-      img.src=src;
+      if(!sticker) {
+        root.classList.add("still");
+        root.style.setProperty("--frame-ratio",frame);
+        root.style.setProperty("--photo-ratio",String(ratio));
+      }
+      const load=()=>{
+        root.setAttribute("aria-busy","true");
+        root.replaceChildren(open);
+        img.src=src;
+      };
+      img.onload=()=>{
+        if(!sticker && img.naturalHeight && img.naturalWidth/img.naturalHeight!==ratio)
+          resizePhoto(root,img.naturalWidth/img.naturalHeight);
+        root.removeAttribute("aria-busy");
+      };
+      img.onerror=()=>{
+        root.removeAttribute("aria-busy");
+        img.removeAttribute("src");
+        const retry=button(sticker?"Retry sticker":"Retry photo",load,"refresh");
+        const save=button("Download original",async()=>{
+          if(!await download(m,index,save)) {
+            save.replaceChildren(icon("refresh"));
+            save.title="Retry download";
+            save.setAttribute("aria-label",save.title);
+          }
+        },"download");
+        const controls=el("div","","photo-recovery");
+        controls.append(retry,save);
+        root.replaceChildren(controls);
+      };
       open.append(img);
-      root.append(open);
+      load();
     } else {
       const video=el("video");
       video.playsInline=true;

@@ -42,14 +42,113 @@ function task(label:string, run:()=>Promise<void>) {
   });
   return b;
 }
+// Only a phone-number WhatsApp JID identifies a number. Linked IDs, room
+// names and user-supplied display names must never become telephone numbers.
+function contactNumber(id:string) {
+  const number=/^@whatsapp_([1-9]\d{6,14}):messages\.invalid$/.exec(id);
+  return number ? "+"+number[1] : "";
+}
+
+function addContact(title:string,number:string) {
+  const form=el("form","","contact"), name=el("input"), phone=el("input");
+  const status=el("small"), downloadCard=el("button","Download contact");
+  const share=el("button","Share contact");
+  const field=(label:string,input:HTMLInputElement)=>{
+    const row=el("label",label);
+    input.autocomplete="off";
+    row.append(input);
+    return row;
+  };
+  name.value=/^(?:\+?[\d ()-]+|lid-\d+|unknown user|@whatsapp_.*)$/i.test(title.trim())?"":title;
+  name.maxLength=100;
+  name.enterKeyHint="next";
+  name.onkeydown=e=>{if(e.key==="Enter" && !e.isComposing){e.preventDefault();phone.focus();}};
+  phone.type="tel";
+  phone.value=number;
+  phone.placeholder="Include country code";
+  phone.maxLength=30;
+  phone.enterKeyHint="done";
+  status.setAttribute("role","status");
+  function card() {
+    const label=name.value.trim().replace(/[\\;,]/g,"\\$&");
+    const tel=phone.value.replace(/[ ()-]/g,"");
+    const data=["BEGIN:VCARD","VERSION:3.0","N:;"+label+";;;","FN:"+label,"TEL;TYPE=CELL:"+tel,"END:VCARD",""].join("\r\n");
+    return new File([data],"contact.vcf",{type:"text/vcard"});
+  }
+  function update() {
+    const valid=/^\+?[1-9]\d{6,14}$/.test(phone.value.replace(/[ ()-]/g,""));
+    share.disabled=downloadCard.disabled=!valid || !name.value.trim();
+    status.textContent=!valid && phone.value ? "Enter a valid phone number with country code." :
+      "Open the contact card in Contacts to save it.";
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(downloadCard.disabled) return;
+    const file=card();
+    if(!share.hidden && e.submitter!==downloadCard) {
+      try {
+        await navigator.share({files:[file]});
+        if(form.isConnected) close();
+      } catch(error) {
+        if(!(error instanceof DOMException && error.name==="AbortError"))
+          status.textContent="Sharing unavailable. Download the contact card instead.";
+      }
+      return;
+    }
+    const link=el("a");
+    link.href=URL.createObjectURL(file);
+    link.download=file.name;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    close();
+  };
+  share.hidden=!navigator.canShare?.({files:[card()]});
+  form.append(field("Name",name),field("Phone",phone),status);
+  if(!share.hidden) form.append(share);
+  form.append(downloadCard);
+  form.oninput=update;
+  update();
+  show("Add to contacts",form);
+  if(!name.value) name.focus();
+  else if(!phone.value) phone.focus();
+  // The member lookup can finish after the sheet opens. Never overwrite edits.
+  let edited=false;
+  phone.oninput=()=>{edited=true;};
+  return (value:string)=>{
+    if(edited || !form.isConnected) return;
+    phone.value=value;
+    update();
+  };
+}
+
 export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string,read:()=>void,archive:()=>void,...extras:HTMLElement[]) {
   const people=el("div","Loading…");
-  show(chat.title,button(readLabel,()=>{close();read();}),button(archiveLabel,()=>{close();archive();}),...extras,people);
+  let number="", prefill:ReturnType<typeof addContact>|undefined;
+  const contact=button("Add to contacts",()=>{prefill=addContact(chat.title,number);});
+  contact.setAttribute("aria-label","Add to contacts");
+  if(chat.direct) extras.unshift(contact);
+  show(chat.title,...extras,button(readLabel,()=>{close();read();}),button(archiveLabel,()=>{close();archive();}),people);
   try {
     const details=await call<Chat>("chat",{chat:chat.id});
+    const participants=details.participants?.items || [];
     people.replaceChildren();
-    for(const user of details.participants?.items || []) people.append(el("p",user.fullName||user.username||user.id));
-    if(!people.childElementCount) people.textContent="No participants available";
+    for(const user of participants) {
+      const name=user.fullName || user.username || user.id;
+      const tel=contactNumber(user.id);
+      if(chat.direct && participants.length===1) {
+        if(tel) {
+          number=tel;
+          prefill?.(tel);
+          contact.append(el("small",tel));
+        }
+        if(name!==chat.title && name!==tel) people.append(el("p",name));
+      } else {
+        const row=button(name,()=>addContact(name,tel));
+        row.append(el("small","Add to contacts"));
+        people.append(row);
+      }
+    }
+    if(!participants.length && !chat.direct) people.textContent="No participants available";
   } catch { people.textContent="Couldn’t load participants"; }
 }
 

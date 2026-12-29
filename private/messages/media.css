@@ -6,6 +6,27 @@
 
 .attachment.visual { width:var(--chat-media); overflow:hidden; border-radius:calc(var(--chat-corner) * .65); background:var(--chat-black) }
 .visual video,.visual img,.visual button.photo { display:block; width:100%; height:100%; object-fit:contain; padding:0 }
+.visual.still { aspect-ratio:var(--frame-ratio) }
+/* Only show the indicator on slow transfers. Keep the full hit area and
+   the photo's geometry while loading, retrying or saving the original. */
+.visual[aria-busy], .visual:has(.photo-recovery) { background:var(--raised) }
+.visual[aria-busy] img, .viewer-strip[aria-busy] > img { opacity:0 }
+.visual[aria-busy]::after, .viewer-strip[aria-busy]::after {
+  content:""; position:absolute; inset:0; margin:auto; pointer-events:none;
+  width:var(--fs-title); height:var(--fs-title); border-radius:50%;
+  border:.14em solid var(--ghost); border-top-color:var(--bright);
+  animation:photo-wait .85s linear infinite, photo-show .12s .2s both
+}
+@keyframes photo-wait { to { transform:rotate(1turn) } }
+@keyframes photo-show { from { opacity:0 } to { opacity:1 } }
+@media (prefers-reduced-motion:reduce) {
+  .visual[aria-busy]::after, .viewer-strip[aria-busy]::after { animation:none }
+}
+.photo-recovery {
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  color:var(--bright); gap:.35em; font-size:var(--fs-small)
+}
+.photo-recovery button { min-width:var(--chat-hit); min-height:var(--chat-hit); background:var(--chat-overlay) }
 .visual button.photo { cursor:zoom-in }
 .visual button.photo:focus-visible { opacity:.75 }
 .voice { width:var(--chat-audio); display:flex; align-items:center; gap:.6em }
@@ -66,13 +87,21 @@
 .mine .bubble:has(> .sticker) > :is(.sticker,p:not(.captioned)) { margin-inline-start:auto }
 
 /* The inline frame is reserved before decoding. Keep the original in the viewer. */
-@media (max-width:720px) {
+@media (max-width:720px), (pointer:coarse) and (max-height:500px) {
   .bubble:has(> .visual:not(.sticker)) { padding:2px; overflow:hidden }
   .attachment.visual:not(.sticker) {
     width:min(var(--chat-media),74vw); max-height:88vw;
     border-radius:calc(var(--chat-corner) - 2px)
   }
-  .visual:not(.sticker) .photo img, .visual video:not([controls]) { object-fit:cover }
+  /* Size both axes together so tall photos stay whole. Albums keep their grid. */
+  .bubble:has(> .visual.still) { padding:0 }
+  .bubble:has(> .visual.still) > .captioned { contain:inline-size }
+  .attachment.visual.still {
+    aspect-ratio:var(--photo-ratio);
+    width:min(var(--chat-media),78vw,calc(88vw * var(--photo-ratio)));
+    max-height:none; border-radius:var(--chat-corner)
+  }
+  .visual video:not([controls]) { object-fit:cover }
   .bubble:has(> .visual) > p:not(.captioned) { bottom:8px; right:8px }
 
 }

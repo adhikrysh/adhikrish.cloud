@@ -57,13 +57,13 @@ export function openViewer(chat:string,initial:Message,index=0) {
   const origin=button("",()=>{close();jump(current);});
   origin.className="viewer-origin";
   origin.title="Go to original message";
-  const save=control("Download",async()=>{
+  const save=button("Download",async()=>{
     const token=revision;
     const ok=await download(current,index,save);
     save.replaceChildren(downloadGlyph);
     if(!ok && token===revision) note.replaceChildren(button("Retry download",()=>save.click()));
     else if(ok && token===revision) note.replaceChildren();
-  },"M12 3v12m-6-6 6 6 6-6M4 15v5h16v-5");
+  },"download");
   const downloadGlyph=save.firstElementChild!;
   const send=button("Forward",()=>{close();forward([current]);},"forward");
   const zoom=control("Zoom in",()=>toggleZoom({x:0,y:0}),"M16 16l5 5M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0M6 10h8M10 6v8");
@@ -168,6 +168,7 @@ export function openViewer(chat:string,initial:Message,index=0) {
     if(m && scale===1 && !axis) {index=0;render(m,-step);dialog.focus({preventScroll:true});}
   }
   function release() {
+    if(media) media.onerror=media.onload=null;
     if(media instanceof HTMLVideoElement) {
       media.onpause=media.onplay=null;
       media.pause();
@@ -214,14 +215,27 @@ export function openViewer(chat:string,initial:Message,index=0) {
       const img=prefetched || el("img");
       img.alt=name;
       img.draggable=false;
-      img.onload=transform;
+      img.fetchPriority="high";
+      img.onload=()=>{
+        if(token!==revision) return;
+        strip.removeAttribute("aria-busy");
+        transform();
+      };
       media=img;
     }
+    const ready=prefetched?.complete && prefetched.naturalWidth;
+    if(!video && !ready) strip.setAttribute("aria-busy","true");
+    else strip.removeAttribute("aria-busy");
     strip.replaceChildren(media);
     media.onerror=()=>{
-      if(token===revision) note.replaceChildren(el("span","Preview unavailable"),button("Retry",()=>render(m)));
+      if(token!==revision) return;
+      strip.removeAttribute("aria-busy");
+      media.hidden=true;
+      note.replaceChildren(el("span","Preview unavailable"),button("Retry",()=>render(m)));
     };
-    if(!prefetched || !prefetched.naturalWidth) media.src=source(m);
+    // Keep a neighboring request in flight when a swipe finishes early.
+    if(!prefetched || (prefetched.complete && !ready)) media.src=source(m);
+    else if(ready) transform();
     if(media instanceof HTMLVideoElement) void media.play().catch(()=>{});
     controls(true);
     if(file.type==="sticker") return;
@@ -235,6 +249,7 @@ export function openViewer(chat:string,initial:Message,index=0) {
           img.draggable=false;
           img.style.removeProperty("transform");
           img.onload=img.onerror=null;
+          img.fetchPriority="low";
           if(!img.src) img.src=source(item);
           previews.set(step,img);
         }

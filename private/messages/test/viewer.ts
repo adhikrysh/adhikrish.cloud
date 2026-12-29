@@ -59,10 +59,10 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   assert.equal(await page.locator("#thread > header").evaluate(n=>getComputedStyle(n).borderBottomWidth),"1px");
   const history=(await page.locator("#history").boundingBox())!;
   assert.equal(history.y,header.y+header.height,"history starts at the header divider");
-  assert.equal(await page.locator("#identity strong").evaluate(n=>getComputedStyle(n).fontSize),"20px");
+  assert.equal(await page.locator("#identity strong").evaluate(n=>getComputedStyle(n).fontSize),mobile?"17px":"20px");
   if(mobile) {
-    assert.equal(header.height,56);
-    assert.equal((await page.locator("#identity .avatar").boundingBox())!.width,40);
+    assert.equal(header.height,48);
+    assert.equal((await page.locator("#identity .avatar").boundingBox())!.width,34);
     await page.setViewportSize({width:320,height:700});
     const title=page.locator("#identity strong");
     await title.evaluate(n=>{n.textContent="A very long conversation title for a narrow phone";});

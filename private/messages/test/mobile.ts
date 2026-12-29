@@ -1,10 +1,10 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {devices,webkit} from "playwright";
+import {chromium,devices,webkit} from "playwright";
 import {assets,csp} from "../page.ts";
 
-test("phone keeps the reading position through keyboard changes, photo loading and pagination",async t=>{
-  const browser=await webkit.launch();
+for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the reading position through keyboard changes, photo loading and pagination",async t=>{
+  const browser=await engine.launch();
   t.after(()=>browser.close());
   const page=await browser.newPage({...devices["iPhone 13"],viewport:{width:393,height:852}});
   page.setDefaultTimeout(5000);
@@ -23,7 +23,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   ];
   const chat={accountID:"wa",network:"WhatsApp",direct:true,id:"family",title:"Mom",preview:items.at(-1)};
   const earlier=Promise.withResolvers<void>(), photo=Promise.withResolvers<void>();
-  let pages=0;
+  let pages=0, photoRequests=0;
   const archives:boolean[]=[];
   await page.route("**/*",async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
@@ -48,6 +48,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
     }
     if(path==="/media"){
       await photo.promise;
+      if(!photoRequests++) return route.fulfill({status:503});
       return route.fulfill({contentType:"image/jpeg",path:"test/fixtures/lake.jpg"});
     }
     return route.abort();
@@ -61,6 +62,7 @@ test("phone keeps the reading position through keyboard changes, photo loading a
     const start=vv.height;
     let writes=0;
     const observer=new MutationObserver(records=>writes+=records.length);
+    observer.observe(document.body,{attributes:true,attributeFilter:["style"]});
     observer.observe(main,{attributes:true,attributeFilter:["style"]});
     for(let i=1;i<=12;i++){
       Object.defineProperty(vv,"height",{configurable:true,value:start+(h-start)*i/12});
@@ -74,6 +76,9 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   const preview=page.locator(".photo img");
   await preview.waitFor();
   await page.evaluate(()=>document.fonts.ready);
+  // Reserve the tall frame before decoding, then correct the stale metadata.
+  const reserved=(await preview.boundingBox())!;
+  assert.ok(Math.abs(reserved.width/reserved.height-1179/2556)<.01);
   await draft.tap();
   const writes=await resize(386);
   // The keyboard toolbar can settle after the last resize event.
@@ -89,22 +94,58 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await page.waitForFunction(()=>document.querySelector("#layout-sample")?.textContent?.includes("visible=444"),null,{timeout:1800});
   assert.ok(Math.abs(await gap()-4)<=1);
   await resize(386);
-  const initial=await log.evaluate(n=>n.scrollHeight);
+
+  assert.equal(await preview.getAttribute("alt"),"");
+  const visual=page.locator(".visual.still");
+  const reservedHeight=(await visual.boundingBox())!.height;
+  assert.equal(await visual.getAttribute("aria-busy"),"true");
+  const stateShot=(name:string)=>page.screenshot({path:"test/artifacts/"+engine.name()+"-"+name+".png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
+  await stateShot("loading-photo");
   photo.resolve();
+  const retry=page.getByRole("button",{name:"Retry photo"});
+  await retry.waitFor();
+  assert.equal((await visual.boundingBox())!.height,reservedHeight);
+  assert.ok(Math.abs(await bottom())<=1);
+  await stateShot("failed-photo");
+  await retry.tap();
   await preview.evaluate(n=>(n as HTMLImageElement).decode());
-  assert.equal(await log.evaluate(n=>n.scrollHeight),initial);
+  await page.waitForFunction(()=>{
+    const image=document.querySelector<HTMLImageElement>(".photo img")!;
+    const rect=image.getBoundingClientRect();
+    return Math.abs(rect.height-rect.width*image.naturalHeight/image.naturalWidth)<1;
+  });
+  const frame=await preview.boundingBox();
+  assert.equal(frame?.width,(await page.locator("article").last().locator(".bubble").boundingBox())?.width);
   assert.ok(writes<=2,"viewport events batched per frame");
-  assert.equal(await preview.evaluate(n=>getComputedStyle(n).objectFit),"cover");
+
   assert.ok(await log.evaluate(n=>n.clientHeight)>=270);
   assert.ok(Math.abs(await bottom())<=1);
+  // Safari can pan the layout viewport while focusing the textarea.
+  const pan=(top:number)=>page.evaluate(y=>{
+    Object.defineProperty(visualViewport!,"offsetTop",{configurable:true,value:y});
+    visualViewport!.dispatchEvent(new Event("scroll"));
+  },top);
+  await pan(67);
+  await resize(395);
+  assert.ok(Math.abs(await gap()-4)<=1);
+  assert.ok(Math.abs((await page.locator("#thread header").boundingBox())!.y-67)<=1);
+  assert.ok(Math.abs(await bottom())<=1);
+  await pan(0);
+  await resize(852);
+  assert.ok(Math.abs(await bottom())<=1);
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-thread.png",scale:"css"});
+  await resize(386);
+  await draft.fill("One\nTwo\nThree\nFour\nFive\nSix");
+  assert.ok((await draft.boundingBox())!.height<=97);
+  assert.ok(Math.abs(await bottom())<=1);
   await draft.fill("I’ll bring water");
-  await page.screenshot({path:"test/artifacts/mobile-viewport.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-mobile-viewport.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
   const bubble=page.locator("article").last().locator(".bubble");
   await bubble.dispatchEvent("contextmenu");
   const menu=page.locator("dialog[open]");
   await menu.waitFor();
   assert.ok(await menu.evaluate(n=>n.getBoundingClientRect().bottom<=window.visualViewport!.height+1),"menu below keyboard");
-  await page.screenshot({path:"test/artifacts/keyboard-menu.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-keyboard-menu.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
   await menu.getByRole("button",{name:"Close",exact:true}).tap();
   await preview.tap();
   await resize(852);
@@ -113,6 +154,14 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   assert.equal(await full.evaluate(n=>getComputedStyle(n).objectFit),"contain");
   assert.equal(await full.getAttribute("src"),await preview.getAttribute("src"));
   await page.getByRole("button",{name:"Close",exact:true}).tap();
+  // Rotate with a real layout viewport resize as well as the simulated keyboard.
+  await page.evaluate(()=>{Reflect.deleteProperty(visualViewport!,"height");});
+  for(const [width,height] of [[852,393],[393,852]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(h=>document.querySelector("main")!.clientHeight===h,height);
+    assert.ok(Math.abs(await bottom())<=1,"rotation lost the latest message");
+    assert.ok(await page.locator("#back").isVisible());
+  }
   await log.evaluate(n=>n.scrollTop=90);
   await page.getByText("Loading earlier messages…").waitFor();
   const y=()=>page.locator('article[data-id="m23"]').evaluate(n=>n.getBoundingClientRect().top);
@@ -165,6 +214,6 @@ test("phone keeps the reading position through keyboard changes, photo loading a
   await page.locator("#diagnostics summary").tap();
   await page.locator("#copy-layout").waitFor();
   assert.match(await page.locator("#layout-sample").innerText(),/^browser screen=\d+ inner=\d+ visible=\d+ top=\d+ scroll=\d+ main=\d+ composer=\d+ padding=4 gap=4$/);
-  await page.screenshot({path:"test/artifacts/keyboard-measurements.png",scale:"css"});
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-keyboard-measurements.png",scale:"css"});
   assert.deepEqual(errors,[]);
 });
