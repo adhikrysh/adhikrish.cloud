@@ -237,3 +237,77 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/startup-"+(mobile?"phone":"desktop")+".json",JSON.stringify({chats,connections,requests},null,2));
 });
+
+for(const mobile of [false,true]) test("slow history and live delivery on "+(mobile?"phone":"desktop"),async t=>{
+  const browser=await (mobile?webkit:chromium).launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
+  page.setDefaultTimeout(5000);
+  const chat={id:"lake",title:"Lake",accountID:"whatsapp",network:"WhatsApp",direct:true,isReadOnly:false};
+  const photo={id:"last",chatID:chat.id,timestamp:"2026-01-01T01:00:00Z",isSender:true,status:"accepted",
+    attachments:[{type:"image",width:800,height:450,fileName:"lake.jpg"}]};
+  const items=[...Array.from({length:60},(_,i)=>({
+    id:String(i),chatID:chat.id,text:"Route "+i,timestamp:new Date(Date.UTC(2026,0,1,0,i)).toISOString()
+  })),photo];
+  const delayed=Promise.withResolvers<void>();
+  let events:ServerResponse|undefined, histories=0;
+  const server=createServer(async(req,res)=>{
+    const path=req.url!;
+    const asset=assets.get(path);
+    if(asset) return res.writeHead(200,{"Content-Type":asset[1],"Content-Security-Policy":csp}).end(asset[0]);
+    if(path==="/events") {
+      events=res;
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.write("retry: 100\nevent: ready\ndata: 1\n\n");
+      return;
+    }
+    const json=(data:unknown)=>res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(data));
+    if(path==="/personal") return json({drafts:{},pins:{},saved:[]});
+    if(path==="/accounts") return json([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]);
+    if(path==="/chats") return json({revision:"1",items:[chat]});
+    if(path==="/messages") {
+      histories++;
+      await delayed.promise;
+      return json({items});
+    }
+    res.writeHead(404).end();
+  });
+  t.after(()=>{
+    delayed.resolve();
+    server.close();
+    server.closeAllConnections();
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const a=server.address();
+  assert.ok(a && typeof a!=="string");
+  await page.route("https://adhikrish.cloud/**",r=>r.abort());
+  await page.route("**/media?*",r=>r.fulfill({path:"test/fixtures/lake.jpg",contentType:"image/jpeg"}));
+  await page.goto("http://127.0.0.1:"+a.port,{waitUntil:"domcontentloaded"});
+  const pending=page.waitForRequest("**/messages");
+  await page.locator("#list .row").click();
+  await pending;
+  const draft=page.locator("#compose textarea");
+  assert.ok(await draft.isVisible(),"composer must open before history loads");
+  await draft.fill("Still here");
+  delayed.resolve();
+  const image=await page.locator(".photo img").elementHandle();
+  await image.evaluate(n=>(n as HTMLImageElement).decode());
+  const identity=await page.locator("#identity button").elementHandle();
+  const day=await page.locator("#history .day").elementHandle();
+  photo.status="delivered";
+  events!.write('event: sendstatus\ndata: {"chat":"lake","message":"last","status":"delivered"}\n\n');
+  await page.getByLabel("Delivered",{exact:true}).waitFor();
+  const refresh=page.waitForResponse("**/messages");
+  events!.end();
+  await refresh;
+  await page.waitForFunction(()=>document.querySelector<HTMLElement>("#thread .connection")?.title.startsWith("Live"));
+  assert.equal(histories,2);
+  assert.equal(await draft.inputValue(),"Still here");
+  assert.ok(await image.evaluate(n=>n.isConnected),"delivery replaced a decoded photo");
+  assert.ok(await identity.evaluate(n=>n.isConnected),"refresh replaced the chat header");
+  assert.ok(await day.evaluate(n=>n.isConnected),"a receipt rebuilt the history");
+  chat.isReadOnly=true;
+  events!.write("data: refresh\n\n");
+  await draft.waitFor({state:"hidden"});
+  assert.equal(await page.locator("#history .quick").count(),0);
+});

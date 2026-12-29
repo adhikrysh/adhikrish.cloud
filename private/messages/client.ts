@@ -10,11 +10,10 @@ import {browse,loadPersonal} from "./browse.ts";
 import {placeSpeakers,resetSpeakers,senderDetails,speakerLabels,tint} from "./speakers.ts";
 import {source as mediaSource,setupViewer} from "./viewer.ts";
 import {arrangeAlbums,unpackAlbums} from "./albums.ts";
-import {restoreDrafts,saveDraft,clearComposer,setupComposer, drafts, draft, compose, composer, clearPreview} from "./composer.ts";
+import {phone,acknowledgeMessages,restoreDrafts,saveDraft,clearComposer,setupComposer, drafts, draft, compose, composer, clearPreview} from "./composer.ts";
 
 const list = get("#list"), thread = get("#thread"), log = get("#history"), receipt = get("#receipt");
 const search = get<HTMLInputElement>("aside input"), find = get<HTMLInputElement>("#find input");
-const phone = matchMedia("(max-width:720px)");
 const accounts = new Map<string,Account>();
 let contactsAvailable:boolean|undefined;
 function label(a:Account) {
@@ -107,8 +106,10 @@ function showPreview(node:HTMLElement,c:Chat,hit?:Message) {
   const d=!hit && !query ? drafts.get(c.id) : undefined;
   const m=hit || c.preview;
   node.hidden=false;
-  if(d && (d.text.trim() || d.reply)) {
-    node.replaceChildren(el("em","Draft: "),d.text.trim() || "Reply");
+  if(d && (d.text.trim() || d.reply || d.files?.length)) {
+    const type=d.files?.[0]?.file.type.split("/")[0];
+    const label=type==="image"?"Photo":type==="video"?"Video":d.files?.length?"Attachment":"Reply";
+    node.replaceChildren(el("em","Draft: "),d.text.trim() || label);
   } else if(m) {
     const sender=m.isSender ? "You" : !c.direct && m.senderName;
     highlighted(node,(sender && !m.callType ? sender+": " : "")+preview(m),query);
@@ -446,21 +447,38 @@ function header() {
   // The adapter advances the read marker on network confirmation,
   // including replies acknowledged after this tab closes.
   if (unreadAfter && c.lastReadID!==unreadAfter) clearUnreadDivider();
+  // A permissions update can arrive independently of new history.
+  if(compose.hidden!==!!c.isReadOnly) {
+    compose.hidden=!!c.isReadOnly;
+    composer();
+    if(messages.length) {
+      const top=log.scrollTop, position=remaining()>24 ? anchor() : undefined;
+      renderHistory();
+      restore(position,position?top:log.scrollHeight);
+    }
+  }
+  // Keep the avatar and action targets mounted across preview and read updates.
+  const identity=get("#identity"), key=JSON.stringify([c.id,c.title,c.avatar,c.network]);
+  if(rendered.get(identity)===key) {showTyping();return;}
+  rendered.set(identity,key);
   const caption = el("div","","caption");
   const labels=el("span","","chat-labels"), typing=el("small","typing…");
   typing.id="typing";
   labels.append(el("strong",c.title),typing);
   caption.append(avatar(c),labels);
-  const details=button("Conversation details",()=>chatActions(c,
-    unread(c)?"Mark read":"Mark unread",c.isArchived?"Restore":"Archive chat",
-    ()=>change(c,"unread",!unread(c)),()=>change(c,"archive",!c.isArchived),
-    button(c.isPinned?"Unpin chat":"Pin chat",()=>{get<HTMLDialogElement>("dialog").close();void change(c,"pin",!c.isPinned);}),
-    button("Shared media",()=>{get<HTMLDialogElement>("dialog").close();browse(jump,c,"media");}),
-    button("Saved in this chat",()=>{get<HTMLDialogElement>("dialog").close();browse(jump,c,"saved");})));
+  const details=button("Conversation details",()=>{
+    const c=active!;
+    chatActions(c,
+      unread(c)?"Mark read":"Mark unread",c.isArchived?"Restore":"Archive chat",
+      ()=>change(c,"unread",!unread(c)),()=>change(c,"archive",!c.isArchived),
+      button(c.isPinned?"Unpin chat":"Pin chat",()=>{get<HTMLDialogElement>("dialog").close();void change(c,"pin",!c.isPinned);}),
+      button("Shared media",()=>{get<HTMLDialogElement>("dialog").close();browse(jump,c,"media");}),
+      button("Saved in this chat",()=>{get<HTMLDialogElement>("dialog").close();browse(jump,c,"saved");}));
+  });
   details.setAttribute("aria-label","Conversation details");
   details.title="Conversation details";
   details.replaceChildren(caption);
-  get("#identity").replaceChildren(details);
+  identity.replaceChildren(details);
   showTyping();
   get("#actions").replaceChildren(button("Search conversation",()=>toggleFind(),"search"));
 }
@@ -501,6 +519,8 @@ async function change(c:Chat,field:string,value:boolean,undo=false) {
   } catch {
     if (active?.id===c.id) { header(); receipt.textContent="Couldn’t update this chat. Check the account and try again."; }
     else { header(); list.prepend(el("p","Couldn’t update "+c.title,"bad")); }
+  } finally {
+    for(const b of get("#actions").querySelectorAll("button")) b.disabled=false;
   }
 }
 
@@ -531,6 +551,33 @@ function quote(m?:Message) {
   else block.textContent="Earlier message";
   return block;
 }
+// A receipt should never detach a playing video or refetch a decoded photo.
+function delivery(item:HTMLElement,m:Message) {
+  if(!m.isSender) return;
+  const state=m.status || "";
+  if((item.dataset.delivery || "")===state && state!=="failed") return;
+  item.dataset.delivery=state;
+  item.querySelector(".send-failed")?.remove();
+  const time=item.querySelector(".bubble > p > time")!;
+  time.querySelector(".delivery")?.remove();
+  if(!m.callType && m.status && m.status!=="failed") {
+    const labels={accepted:"Waiting for WhatsApp",sent:"Sent",delivered:"Delivered"};
+    const status=el("span","","delivery "+m.status);
+    status.title=labels[m.status];
+    status.setAttribute("aria-label",status.title);
+    status.setAttribute("role","img");
+    time.append(status);
+  }
+  if(m.status==="failed") {
+    const warning=button("!",()=>sendFailure(m));
+    warning.className="send-failed";
+    warning.title="Send failed. Show details";
+    warning.setAttribute("aria-label",warning.title);
+    warning.setAttribute("aria-haspopup","dialog");
+    item.querySelector(".bubble")!.after(warning);
+  }
+}
+
 function article(m:Message, byID:Map<string,Message>) {
   const item=el("article","",m.isSender?"mine":""), bubble=el("div","","bubble");
   item.dataset.id=m.id;
@@ -554,7 +601,7 @@ function article(m:Message, byID:Map<string,Message>) {
     b.replaceChildren(quoted);
     bubble.append(b);
   }
-  m.attachments?.forEach((_,index)=>bubble.append(attachment(m,index)));
+  m.attachments?.forEach((_,index)=>bubble.append(attachment(m,index,resizePhoto)));
   const body=el("p");
   if (m.callType) {
     body.className="call";
@@ -562,14 +609,6 @@ function article(m:Message, byID:Map<string,Message>) {
   } else if (m.text) { body.className="captioned"; linkedText(body,m.text,target?.id===m.id ? query : ""); }
   const time=el("time",(m.editedTimestamp?"edited ":"")+clock(m.timestamp));
   time.dateTime=m.timestamp;
-  if(!m.callType && m.isSender && m.status && m.status!=="failed") {
-    const labels={accepted:"Waiting for WhatsApp",sent:"Sent",delivered:"Delivered"};
-    const status=el("span","","delivery "+m.status);
-    status.title=labels[m.status];
-    status.setAttribute("aria-label",status.title);
-    status.setAttribute("role","img");
-    time.append(status);
-  }
   body.append(time);
   bubble.append(body);
   appendReactions(m,bubble);
@@ -585,14 +624,7 @@ function article(m:Message, byID:Map<string,Message>) {
   };
   const menu=()=>messageActions(m,bubble,reply,!!c.isReadOnly);
   item.append(bubble);
-  if(m.isSender && m.status==="failed") {
-    const warning=button("!",()=>sendFailure(m));
-    warning.className="send-failed";
-    warning.title="Send failed. Show details";
-    warning.setAttribute("aria-label",warning.title);
-    warning.setAttribute("aria-haspopup","dialog");
-    item.append(warning);
-  }
+  delivery(item,m);
   item.tabIndex=0;
   item.setAttribute("aria-haspopup","dialog");
   item.setAttribute("aria-keyshortcuts","Shift+F10 Enter");
@@ -634,12 +666,13 @@ function renderHistory() {
     if(i && messages[i-1].id===unreadAfter) log.insertBefore(el("p","Unread messages","day pill unread-divider"),cursor);
     const old=existing.get(m.id);
     const parent=m.linkedMessageID && (byID.get(m.linkedMessageID) ?? m.replyPreview);
-    const key=JSON.stringify([m,author(m),parent,parent && author(parent),target?.id===m.id]);
+    const {status,failure,...content}=m;
+    const key=JSON.stringify([content,author(m),parent,parent && author(parent),target?.id===m.id,!!active?.isReadOnly]);
     const reuse=old && rendered.get(old)===key && old===cursor;
     const item=reuse?old:article(m,byID);
     item.classList.toggle("continued",together(i-1));
     item.classList.toggle("continuing",together(i));
-    if(reuse) { cursor=item.nextElementSibling; continue; }
+    if(reuse) { delivery(item,m); cursor=item.nextElementSibling; continue; }
     rendered.set(item,key);
     log.insertBefore(item,cursor);
     if(old===cursor) cursor=old.nextElementSibling;
@@ -652,6 +685,7 @@ function renderHistory() {
   } else if(messages.length) log.prepend(el("p","Start of synced history","history-edge"));
   else log.append(el("p","No synced messages","note"));
   arrangeAlbums(log,messages);
+  acknowledgeMessages(log);
   if(active && !active.direct) placeSpeakers(log,byID,speakerLabel,showSender);
 }
 
@@ -668,6 +702,15 @@ function restore(position:Anchor|undefined,fallback:number) {
   log.scrollTop=row ? log.scrollTop+row.getBoundingClientRect().top-log.getBoundingClientRect().top-position!.offset : fallback;
   lastTop=log.scrollTop;
   updateLatest();
+}
+// Some bridges omit dimensions or report the pre-rotation aspect ratio.
+function resizePhoto(root:HTMLElement,ratio:number) {
+  const visible=phone.matches && log.contains(root) && !root.closest(".album");
+  const follow=visible && remaining()<24;
+  const position=visible && !follow ? anchor() : undefined, top=log.scrollTop;
+  root.style.setProperty("--photo-ratio",String(ratio));
+  if(follow) log.scrollTop=log.scrollHeight;
+  else if(position) restore(position,top);
 }
 function remaining() {return log.scrollHeight-log.clientHeight-log.scrollTop;}
 const latest=button("Jump to latest",jumpLatest,"down");
@@ -748,9 +791,22 @@ function fillHistory() {
   if(log.scrollHeight<=log.clientHeight && (older || newer)) void historyPage(older?"older":"forward");
   else if(older && log.scrollTop<=0) void historyPage("older");
 }
-new ResizeObserver(fillHistory).observe(log);
+// Rotation and layout-viewport resizes can reflow the history before
+// visualViewport fires. Remember which chat was following its last row.
+let following=false;
+function followResize() {
+  if(phone.matches && active && following && !target && !newer)
+    log.scrollTop=log.scrollHeight;
+}
+new ResizeObserver(()=>{
+  followResize();
+  // WebKit can recalculate viewport-relative photo widths one frame later.
+  if(phone.matches && following) requestAnimationFrame(followResize);
+  fillHistory();
+}).observe(log);
 log.addEventListener("scroll",()=>{
   const top=log.scrollTop;
+  following=remaining()<24;
   if (older && top<lastTop && top<=historyLead()) {
     if (paging) queuedScroll=true;
     else void historyPage("older");
@@ -782,7 +838,14 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   const version=++threadVersion;
   const edge=log.querySelector<HTMLButtonElement>("button.history-edge");
   if(edge && mode==="older") {edge.disabled=true;edge.textContent="Loading earlier messages…";}
-  if (mode==="first") log.replaceChildren(el("p","Loading…","note"));
+  // Fast responses should paint only the conversation, without a loading flash.
+  let loading=0;
+  if(mode==="first") {
+    log.replaceChildren();
+    loading=window.setTimeout(()=>{
+      if(version===threadVersion) log.append(el("p","Loading…","note"));
+    },180);
+  }
   try {
     const focus=target?.id || (mode==="first"?unreadAfter:undefined);
     const context=focus && (mode==="first" || mode==="refresh");
@@ -846,7 +909,16 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     }
     if (target && !byID.has(target.id)) throw Error("Message no longer available");
     const updated=[...byID.values()].sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
-    if (mode==="refresh" && JSON.stringify(messages)===JSON.stringify(updated) && compose.hidden===!!active.isReadOnly && !receipt.querySelector("button")) return;
+    // Identical snapshots also confirm a successful reconnect.
+    if(recovery && recovery===catchup && (mode==="first" || mode==="refresh")) {
+      recovery.chat=active.id;
+      finishRecovery();
+    }
+    if(mode==="refresh" && compose.hidden===!!active.isReadOnly && !receipt.querySelector("button") &&
+        !log.querySelector(".history-retry") && JSON.stringify(messages)===JSON.stringify(updated)) {
+      acknowledgeMessages(log);
+      return;
+    }
     messages=updated;
     compose.hidden=!!active.isReadOnly;
     composer();
@@ -859,19 +931,19 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     lastTop=log.scrollTop;
     updateLatest();
     requestAnimationFrame(fillHistory);
-    if(recovery && recovery===catchup && (mode==="first" || mode==="refresh")) {
-      recovery.chat=active.id;
-      finishRecovery();
-    }
   } catch {
     if(version===threadVersion) {
-      if(mode==="first" && target) log.replaceChildren(el("p","Message unavailable","note"));
-      if(mode==="older" && edge?.isConnected) {
+      if(mode==="first") {
+        const retry=button("Retry",()=>historyPage("first"));
+        retry.className="history-retry";
+        log.replaceChildren(el("p",target?"Message unavailable":"Messages unavailable","note"),retry);
+      } else if(mode==="older" && edge?.isConnected) {
         edge.disabled=false;
         edge.textContent="Retry loading earlier messages";
       } else receipt.replaceChildren("Messages unavailable ",button("Retry",()=>historyPage(mode)));
     }
   } finally {
+    clearTimeout(loading);
     if (version===threadVersion) {
       paging=false;
       const resume=queuedScroll && older && log.scrollTop<=historyLead();
@@ -921,6 +993,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   paging=false;
   older=newer=undefined;
   active=c;
+  following=false;
   target=hit;
   unreadAfter=!hit && !latestOnly && c?.unreadCount ? c.lastReadID : undefined;
   thread.hidden=!c;
@@ -934,17 +1007,17 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   if(explicit && list.contains(document.activeElement)) log.focus({preventScroll:true});
   if (!drafts.has(c.id)) drafts.set(c.id,{text:""});
   messages=[];
-  header();
   draft.value=drafts.get(c.id)!.text;
-  compose.hidden=true;
+  // Drafts and file selection are local. They don't depend on a history request.
+  compose.hidden=!!c.isReadOnly;
   receipt.textContent="";
+  header();
+  composer();
   const cached=returning || (!hit && !latestOnly && recent.get(c.id));
   if(cached && (!unreadAfter || cached.position || cached.items.some(m=>m.id===unreadAfter))) {
     messages=cached.items;
     older=cached.older;
     newer=cached.newer;
-    compose.hidden=!!c.isReadOnly;
-    composer();
     renderHistory();
     connection.chatShown(openedAt);
     restore(cached.position,log.scrollHeight);
@@ -1180,27 +1253,26 @@ const viewport=window.visualViewport, main=get("main");
 let viewportFrame=0;
 function fitKeyboard() {
   viewportFrame=0;
-  if(expired || !viewport) return;
-  if(!phone.matches || viewport.scale!==1) {
-    main.style.removeProperty("height");
+  if(expired) return;
+  if(!phone.matches || !viewport || viewport.scale!==1) {
     main.style.removeProperty("transform");
     main.classList.remove("keyboard");
     document.body.style.removeProperty("--visible-height");
     document.body.style.removeProperty("--keyboard-inset");
     return;
   }
+  if(viewport.height<=0) return;
   const height=viewport.height+"px";
   const offset=viewport.offsetTop ? "translateY("+viewport.offsetTop+"px)" : "";
   const keyboard=window.innerHeight-viewport.height>100;
   // Native dialogs are in the top layer, outside the resized main grid.
   const inset=Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+"px";
   const style=document.body.style;
+  const resized=style.getPropertyValue("--visible-height")!==height;
+  const follow=resized && active && remaining()<24;
   if(style.getPropertyValue("--keyboard-inset")!==inset) style.setProperty("--keyboard-inset",inset);
-  if(style.getPropertyValue("--visible-height")!==height) style.setProperty("--visible-height",height);
+  if(resized) style.setProperty("--visible-height",height);
   if(main.style.transform!==offset) main.style.transform=offset;
-  if(main.style.height===height && main.classList.contains("keyboard")===keyboard) return;
-  const follow=active && remaining()<24;
-  main.style.height=height;
   main.classList.toggle("keyboard",keyboard);
   if(follow) log.scrollTop=log.scrollHeight;
 }
@@ -1252,6 +1324,7 @@ viewport?.addEventListener("scroll",keyboardChanged);
 document.addEventListener("focusin",keyboardChanged);
 document.addEventListener("focusout",keyboardChanged);
 window.addEventListener("pageshow",keyboardChanged);
+window.addEventListener("resize",keyboardChanged);
 phone.addEventListener("change",scheduleViewport);
 scheduleViewport();
 const events=new EventSource("/events");
@@ -1277,7 +1350,8 @@ events.addEventListener("sendstatus",e=>{
   const item=messages.find(m=>m.id===message && m.isSender);
   if(!item || item.status==="delivered") return;
   Object.assign(item,{status,failure});
-  renderHistory();
+  const row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(message)+'"]');
+  if(row) delivery(row,item);
 });
 let connectedOnce=false;
 events.addEventListener("ready",e=>{

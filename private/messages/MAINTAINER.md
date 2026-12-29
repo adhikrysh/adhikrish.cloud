@@ -103,6 +103,19 @@ player when a square frame has a dark circular mask and visible content
 inside the edge. the bridge omits the original flag. ambiguous clips retain
 standard controls.
 
+### photos and contacts
+
+[photo drafts](composer.ts) use tab-local object URLs. The selected image stays
+visible during upload and while its sent copy loads. The message ID links the
+two. Closing the chat releases previews. A failed [photo download](media.ts)
+keeps its frame and offers retry or download without resending the message.
+
+[add to contacts](actions.ts) opens from a conversation header or a group
+participant. A phone-number WhatsApp ID can prefill the number. A linked ID
+cannot. The browser hands a vCard to the device through sharing or download.
+The user confirms the import in Contacts. This does not write to the bridge
+or change the gateway's read-only contact source.
+
 ### group identity
 
 [the timeline](client.ts) groups incoming bubbles by sender ID, splitting
@@ -172,9 +185,9 @@ closing the sheet stops remaining copies. a send already in flight may finish.
   a reading position. [send tests](test/sending.ts) interrupt a batch and retry.
 
 - fresh launches open priority. [inbox tests](test/inbox.ts) check the initial filter and switching to all.
-- [mobile checks](test/mobile.ts) simulate keyboard movement in WebKit.
+- [mobile checks](test/mobile.ts) simulate keyboard movement in WebKit and Chromium.
   verify on iPhone that the composer stays just above the keyboard toolbar, older
-  messages load without a jump and tapping a cropped photo shows it in full.
+  messages load without a jump and single photos show their full frame.
 
 - Compose runs one WhatsApp login. Never
   start a second copy of its session. The link command

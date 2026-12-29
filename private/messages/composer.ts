@@ -13,7 +13,8 @@ export const drafts=new Map<string,Draft>();
 export const compose=get<HTMLFormElement>("#compose"), draft=get<HTMLTextAreaElement>("#compose textarea");
 const log=get("#history"), receipt=get("#receipt"), attached=get("#attached"), outbox=el("div");
 const send=get<HTMLButtonElement>("#send"), picker=get<HTMLInputElement>("#file");
-const phone=matchMedia("(max-width:720px)"), limit=16*1024*1024;
+export const phone=matchMedia("(max-width:720px), (pointer:coarse) and (max-height:500px)");
+const limit=16*1024*1024;
 let ui:Callbacks;
 const current=()=>drafts.get(ui.active()?.id ?? "");
 // WhatsApp's audio path rejects WebM and drops captions. Keep unsupported
@@ -64,7 +65,7 @@ function recordingGestures() {
   };
 }
 let previews:Item[]|undefined;
-const urls:string[]=[];
+
 const queues=new Map<string,Draft[]>();
 type SavedDraft={text:string;reply?:string};
 const writes=new Map<string,{timer?:number;busy?:boolean;dirty?:boolean;failed?:boolean}>();
@@ -139,16 +140,84 @@ export function clearComposer() {
   clearPreview();
 }
 
-function releasePreviews() {
-  attached.replaceChildren();
-  urls.splice(0).forEach(url=>URL.revokeObjectURL(url));
-  previews=undefined;
+// Keep the same decoded image through rearranging, typing, upload and retry.
+// Only the open conversation holds object URLs.
+const mediaNodes=new Map<Item,HTMLImageElement|HTMLVideoElement|HTMLAudioElement>();
+const delivered=new Map<string,{row:HTMLElement; timer:number}>();
+let inspection:HTMLDialogElement|undefined;
+let renderedQueue:Draft[]|undefined;
+const visual=(item:Item)=>/^(image|video)\//i.test(item.file.type) && item.file.type!=="image/svg+xml";
+function localMedia(item:Item) {
+  const cached=mediaNodes.get(item);
+  if(cached) return cached;
+  const kind=item.file.type.split("/")[0];
+  const node=kind==="image"?el("img"):kind==="video"?el("video"):el("audio");
+  if(node instanceof HTMLImageElement) {
+    node.alt="";
+    node.onerror=()=>{
+      const open=node.closest("button");
+      if(open) unavailable(open);
+    };
+    node.decoding="async";
+  } else {
+    node.controls=true;
+    node.preload="metadata";
+    if(node instanceof HTMLVideoElement) node.playsInline=true;
+  }
+  node.src=URL.createObjectURL(item.file);
+  mediaNodes.set(item,node);
+  return node;
+}
+function releaseUnused() {
+  for(const [item,node] of mediaNodes) {
+    if(node.isConnected) continue;
+    if(node instanceof HTMLMediaElement) node.pause();
+    URL.revokeObjectURL(node.src);
+    mediaNodes.delete(item);
+  }
 }
 
 export function clearPreview() {
   recording?.finish(false);
-  releasePreviews();
+  inspection?.close();
+  for(const entry of delivered.values()) clearTimeout(entry.timer);
+  delivered.clear();
+  log.querySelectorAll(".local-echo").forEach(node=>node.remove());
+  renderedQueue=undefined;
+  previews=undefined;
+  attached.replaceChildren();
   outbox.replaceChildren();
+  releaseUnused();
+}
+
+function unavailable(open:HTMLButtonElement) {
+  open.disabled=true;
+  open.classList.add("unavailable");
+  open.append(el("span","Preview unavailable"));
+}
+
+function inspectPhoto(src:string) {
+  const dialog=el("dialog","","lightbox draft-inspection");
+  const img=el("img");
+  img.alt="Photo preview";
+  img.src=src;
+  const bar=el("div","","viewer-bar");
+  bar.append(button("Close preview",()=>dialog.close(),"close"));
+  dialog.setAttribute("aria-label","Photo preview");
+  dialog.append(img,bar);
+  dialog.onclose=()=>{
+    if(inspection===dialog) inspection=undefined;
+    dialog.remove();
+  };
+  img.onclick=()=>dialog.close();
+  document.body.append(dialog);
+  inspection=dialog;
+  dialog.showModal();
+}
+
+function filesChanged() {
+  composer();
+  document.dispatchEvent(new CustomEvent("draftchange",{detail:ui.active()?.id}));
 }
 
 function showPreview(d:Draft) {
@@ -156,63 +225,136 @@ function showPreview(d:Draft) {
   attached.hidden=!files?.length;
   draft.placeholder=files?.length ? files.length>1?"caption for first file":"add a caption" : "message";
   if(files===previews) return;
-  releasePreviews();
   previews=files;
+  const strip=!!files?.length && files.every(item=>visual(item) && item.file.type.startsWith("image/"));
+  attached.classList.toggle("photos",strip);
+  attached.replaceChildren();
   files?.forEach((item,i)=>{
     const row=el("div","","draft-file"), file=item.file;
-    const kind=file.type.split("/")[0];
-    if(kind==="image" || kind==="video" || kind==="audio") {
-      const media=kind==="image"?el("img"):kind==="video"?el("video"):el("audio");
-      if(media instanceof HTMLMediaElement) media.controls=true;
-      if(media instanceof HTMLVideoElement) media.playsInline=true;
-      media.src=URL.createObjectURL(file);
-      urls.push(media.src);
-      row.append(media);
+    if(visual(item) || file.type.startsWith("audio/")) {
+      const media=localMedia(item);
+      if(media instanceof HTMLImageElement) {
+        const open=button("",()=>inspectPhoto(media.src));
+        open.className="draft-open";
+        if(media.complete && !media.naturalWidth) unavailable(open);
+        open.setAttribute("aria-label",files.length===1?"Preview photo":"Preview photo "+(i+1));
+        open.append(media);
+        row.append(open);
+      } else {media.controls=true; row.append(media);}
     } else row.append(icon("file"));
-    row.append(el("small",item.duration ? item.voice?"Voice message":"Audio file" : file.name));
-    row.title=file.name+" · "+Math.ceil(file.size/1024)+" KiB";
-    row.append(el("span",Math.ceil(file.size/1024)+" KiB","file-size"));
+    if(!visual(item)) {
+      row.append(el("small",item.duration ? item.voice?"Voice message":"Audio file" : file.name));
+      row.title=file.name+" · "+Math.ceil(file.size/1024)+" KiB";
+      row.append(el("span",Math.ceil(file.size/1024)+" KiB","file-size"));
+    }
     if(i>0) row.append(button("Move "+file.name+" earlier",()=>{
       const next=files.slice();
       next.splice(i,1);
       next.splice(i-1,0,item);
       d.files=next;
       if(i===1) delete d.attempt;
-      composer();
+      filesChanged();
+      if(strip) attached.children[i-1]?.scrollIntoView({inline:"nearest",block:"nearest"});
     },"back"));
     row.append(button(item.duration?"Discard recording":"Remove attachment",()=>{
       d.files=files.filter(other=>other!==item);
       if(!i) delete d.attempt;
       delete d.receipt;
-      composer();
+      filesChanged();
     },"close"));
     attached.append(row);
   });
 }
 
+// Keep local photos visible until the gateway echoes the new row. A slow
+// refresh must never turn into a second send, even if its response is lost.
+function releaseDelivered(id:string) {
+  const entry=delivered.get(id);
+  if(!entry) return;
+  clearTimeout(entry.timer);
+  entry.row.remove();
+  delivered.delete(id);
+  releaseUnused();
+}
+function handoff(row:HTMLElement,local:HTMLImageElement) {
+  const frame=row.querySelector<HTMLElement>(".visual.still[aria-busy]");
+  const remote=frame?.querySelector<HTMLImageElement>(".photo img");
+  if(!frame || !remote || !local.naturalWidth) return;
+  frame.style.setProperty("--photo-ratio",String(local.naturalWidth/local.naturalHeight));
+  local.className="local-echo";
+  local.alt="";
+  frame.append(local);
+  const done=()=>{local.remove();releaseUnused();};
+  remote.addEventListener("load",done,{once:true});
+  remote.addEventListener("error",done,{once:true});
+}
+export function acknowledgeMessages(history:HTMLElement) {
+  for(const [id,entry] of delivered) {
+    const row=history.querySelector<HTMLElement>('article[data-id="'+CSS.escape(id)+'"]');
+    if(!row) continue;
+    const photo=entry.row.querySelector("img");
+    if(photo) handoff(row,photo);
+    releaseDelivered(id);
+  }
+  releaseUnused();
+}
+function rememberSent(id:string,item:Item) {
+  const node=mediaNodes.get(item);
+  if(!(node instanceof HTMLImageElement)) return;
+  const echo=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(id)+'"]');
+  if(echo) return handoff(echo,node);
+  const row=node.closest("article");
+  if(!row) return;
+  const status=row.querySelector("small")!;
+  status.textContent="Sent";
+  status.className="";
+  delivered.set(id,{row,timer:window.setTimeout(()=>releaseDelivered(id),10000)});
+}
+
 function pendingBubbles(chat:string) {
-  outbox.replaceChildren();
   const queue=queues.get(chat);
-  if(!queue) return;
+  renderedQueue=queue;
+  outbox.replaceChildren(...Array.from(delivered.values(),entry=>entry.row));
+  if(!queue) {releaseUnused();return;}
   for(const d of queue) {
     const items=d.files?.length ? d.files : [undefined];
     items.forEach((item,i)=>{
       const row=el("article","","mine"), bubble=el("div","","bubble");
-      if(item) bubble.append(el("p",item.file.name));
-      if(!i && d.text) bubble.append(el("p",d.text));
+      const info=el("div","","pending-info");
+      if(item && visual(item)) {
+        const media=localMedia(item);
+        if(media instanceof HTMLVideoElement) media.controls=false;
+        bubble.append(media);
+      } else if(item) info.append(el("p",item.file.name));
+      if(!i && d.text) info.append(el("p",d.text));
       const head=!i && d===queue[0];
-      bubble.append(el("small",head?d.receipt:"Queued"));
-      if(head && d.uploading) bubble.append(button("Cancel upload",()=>d.uploading?.abort()));
+      const status=el("small",head?d.receipt || "Sending…":"Queued");
+      if(head) status.className="sending-status";
+      info.append(status);
+      if(head && d.uploading) {
+        const progress=el("progress");
+        progress.max=100;
+        progress.setAttribute("aria-label","Upload progress");
+        info.append(progress);
+        row.append(button("Cancel upload",()=>d.uploading?.abort(),"close"));
+      }
       if(head && d.failed) {
-        bubble.append(button("Retry",()=>void drain(chat,queue)),button("Dismiss",()=>{
+        info.append(button("Retry",()=>void drain(chat,queue)),button("Dismiss",()=>{
           queue.shift();
           if(queue.length) void drain(chat,queue);
           else {queues.delete(chat);composer();}
         }));
       }
+      bubble.append(info);
       row.append(bubble);
       outbox.append(row);
     });
+  }
+  releaseUnused();
+  // Keep the current upload and its cancel/retry actions in reach during a batch.
+  if(delivered.size) {
+    const head=outbox.querySelector<HTMLElement>(".sending-status")?.closest("article");
+    if(head) outbox.scrollTop+=head.getBoundingClientRect().top-outbox.getBoundingClientRect().top;
   }
 }
 
@@ -236,9 +378,11 @@ export function composer() {
   const captionBlocked=audio && !!d.text.trim();
   send.disabled=busy || empty || captionBlocked;
   get<HTMLButtonElement>("#attach").disabled=busy;
+  const changedFiles=previews!==d.files;
   showPreview(d);
   if(audio) draft.placeholder="audio without caption";
-  pendingBubbles(ui.active()!.id);
+  if(renderedQueue!==queues.get(ui.active()!.id)) pendingBubbles(ui.active()!.id);
+  else if(changedFiles) releaseUnused();
   draftWarning(writes.get(ui.active()!.id)?.failed);
   receipt.textContent=busy && !held?"":captionBlocked?"WhatsApp drops audio captions. Remove the text or move another file first.":d.receipt || "";
   const box=get("#quote");
@@ -267,6 +411,7 @@ function enqueue(chat:string,d:Draft) {
   const q=queues.get(chat) ?? [];
   queues.set(chat,q);
   q.push(d);
+  renderedQueue=undefined;
   drafts.set(chat,{text:""});
   draft.value="";
   saveDraft(chat,true);
@@ -279,7 +424,12 @@ async function drain(chat:string,q:Draft[]) {
   const d=q[0];
   delete d.failed;
   const active=()=>ui.active()?.id===chat && queues.get(chat)===q;
-  const repaint=()=>{if(active()) pendingBubbles(chat);};
+  const repaint=()=>{
+    if(!active()) return;
+    const follow=log.scrollHeight-log.clientHeight-log.scrollTop<12;
+    pendingBubbles(chat);
+    if(follow) log.scrollTop=log.scrollHeight;
+  };
   let accepted=false;
   try {
     do {
@@ -292,7 +442,12 @@ async function drain(chat:string,q:Draft[]) {
         const {file,...metadata}=item;
         const uploaded=await upload(file,percent=>{
           d.receipt=percent===100?"Finishing upload…":"Uploading "+percent+"%";
-          if(active() && outbox.querySelector("small")) outbox.querySelector("small")!.textContent=d.receipt;
+          if(active()) {
+            const status=outbox.querySelector(".sending-status");
+            const bar=outbox.querySelector("progress");
+            if(status && status.textContent!==d.receipt) status.textContent=d.receipt;
+            if(bar) bar.value=percent;
+          }
         },d.uploading.signal);
         d.uploading.signal.throwIfAborted();
         if(uploaded.type==="audio" && !asAudio(file)) uploaded.type="file";
@@ -303,6 +458,7 @@ async function drain(chat:string,q:Draft[]) {
       repaint();
       const result=await call<{messageID:string}>("send",{chat,text:d.text,message:d.reply?.id,...attempt});
       if(!result.messageID) throw Error("unexpected send response");
+      if(active() && item) rememberSent(result.messageID,item);
       accepted=true;
       delete d.attempt;
       d.files=d.files?.slice(1);
@@ -329,7 +485,10 @@ async function drain(chat:string,q:Draft[]) {
         saveDraft(chat);
       }
       if(!q.length) queues.delete(chat);
-      if(ui.active()?.id===chat) composer();
+      if(ui.active()?.id===chat) {
+        if(q.length) renderedQueue=undefined;
+        composer();
+      }
       if(accepted) ui.accepted(chat);
       if(q.length && !d.failed) void drain(chat,q);
     }
@@ -345,7 +504,7 @@ function attach(files:File[]) {
     d.files=[...d.files ?? [],...files.map(file=>({file}))];
     delete d.receipt;
   }
-  composer();
+  filesChanged();
 }
 
 export function setupComposer(callbacks:Callbacks) {

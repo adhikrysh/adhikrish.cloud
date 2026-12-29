@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdirSync} from "node:fs";
+import {mkdirSync,readFileSync} from "node:fs";
 import {chromium,webkit,devices} from "playwright";
 import {assets,csp} from "../page.ts";
 
@@ -10,6 +10,8 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
   page.setDefaultTimeout(5000);
   const errors:string[]=[], reads:string[]=[];
+  let peer="@whatsapp_12025550123:messages.invalid";
+  const lookup=Promise.withResolvers<void>();
   const release=Promise.withResolvers<void>();
   const history=Array.from({length:76},(_,i)=>({
     id:"$"+i,chatID:"notes",text:"Field report "+i+(i===29?" from the ridge":""),
@@ -37,7 +39,10 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
     }
     if(req.method()!=="POST") return route.abort();
     const data=req.postDataJSON();
-    if(path==="/chat" && data.chat==="notes") return route.fulfill({json:{participants:{items:[]}}});
+    if(path==="/chat" && data.chat==="notes") {
+      await lookup.promise;
+      return route.fulfill({json:{participants:{items:[{id:peer,fullName:title}]}}});
+    }
     if(path==="/state") {
       reads.push(data.message);
       current=true;
@@ -79,6 +84,32 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   assert.deepEqual(reads,[]);
   await page.getByRole("button",{name:"Conversation details"})[mobile?"tap":"click"]();
   await page.getByRole("button",{name:"Archive chat"}).waitFor();
+  const action=(name:string)=>page.getByRole("button",{name,exact:true})[mobile?"tap":"click"]();
+  await action("Add to contacts");
+  const number=page.getByLabel("Phone",{exact:true});
+  assert.equal(await number.inputValue(),"");
+  lookup.resolve();
+  await page.waitForFunction(()=>document.querySelector<HTMLInputElement>("input[type=tel]")?.value==="+12025550123");
+  const name=page.getByLabel("Name",{exact:true});
+  assert.equal(await name.inputValue(),title);
+  await name.fill("Smith, René; Jr");
+  await page.screenshot({path:"test/artifacts/contact-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  const download=page.waitForEvent("download");
+  await action("Download contact");
+  const file=await download;
+  assert.equal(file.suggestedFilename(),"contact.vcf");
+  const card=readFileSync(await file.path(),"utf8");
+  assert.ok(card.includes("FN:Smith\\, René\\; Jr\r\nTEL;TYPE=CELL:+12025550123\r\n"));
+  assert.ok(!card.includes("messages.invalid"));
+  peer="@whatsapp_lid-12025550123:messages.invalid";
+  await action("Conversation details");
+  await page.locator("dialog").getByText("Loading…").waitFor({state:"hidden"});
+  await action("Add to contacts");
+  assert.equal(await number.inputValue(),"","linked IDs are not phone numbers");
+  assert.ok(await page.getByRole("button",{name:"Download contact"}).isDisabled());
+  await action("Close");
+  await action("Conversation details");
+  await page.getByRole("dialog").getByText("Loading…").waitFor({state:"hidden"});
   await page.screenshot({path:"test/artifacts/chat-menu-"+(mobile?"phone":"desktop")+".png",scale:"css"});
   const state=page.waitForResponse("https://messages.invalid/state");
   await page.getByRole("button",{name:"Mark read"})[mobile?"tap":"click"]();

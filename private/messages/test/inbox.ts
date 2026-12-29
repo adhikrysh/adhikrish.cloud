@@ -413,8 +413,9 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await shot("reply");
   await article("voice").scrollIntoViewIfNeeded();
   await action("Conversation details");
-  await page.getByRole("dialog").getByText("Mira Shah",{exact:true}).last().waitFor();
-  await page.getByRole("dialog").locator("p").filter({hasText:"Mira Shah"}).waitFor();
+  await page.getByRole("dialog").getByText("Loading…").waitFor({state:"hidden"});
+  await page.getByRole("dialog").getByText("Mira Shah",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Add to contacts"}).waitFor();
   await action("Close");
   const download=page.waitForEvent("download");
   await action("route.pdf");

@@ -128,3 +128,89 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
   assert.deepEqual(errors,[]);
   writeFileSync("test/artifacts/sending"+suffix+".json",JSON.stringify(sends,null,2)+"\n");
 });
+
+for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queue, and slow media handoff",async t=>{
+  const browser=await engine.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage({...devices["iPhone 13"],viewport:{width:390,height:740}});
+  page.setDefaultTimeout(5000);
+  const chat={id:"river",accountID:"wa",direct:true,title:"Mira",network:"WhatsApp"};
+  const errors:string[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  const upload=Promise.withResolvers<void>(),echo=Promise.withResolvers<void>(),download=Promise.withResolvers<void>();
+  let sent=false;
+  await page.route(/^https:/,async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    const asset=assets.get(path);
+    if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return route.fulfill({status:204});
+    if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    if(path==="/chats") return route.fulfill({json:{items:[chat]}});
+    if(path==="/chat") return route.fulfill({json:{participants:{items:[]}}});
+    if(path==="/messages"){
+      if(sent) await echo.promise;
+      const items=[{chatID:chat.id,id:"first",timestamp:new Date().toISOString(),text:"How was the lake?"}];
+      const photo={chatID:chat.id,id:"second",timestamp:new Date().toISOString(),text:"Sunset",isSender:true,
+        attachments:[{type:"image",mimeType:"image/jpeg",fileName:"lake.jpg"}]};
+      return route.fulfill({json:{items:sent?[...items,photo]:items}});
+    }
+    if(path==="/upload") {
+      await upload.promise;
+      return route.fulfill({json:{uploadID:"mxc://messages.invalid/upload"}});
+    }
+    if(path==="/send"){
+      sent=true;
+      return route.fulfill({json:{messageID:"second"}});
+    }
+    if(path==="/media"){
+      await download.promise;
+      return route.fulfill({path:"test/fixtures/lake.jpg",contentType:"image/jpeg"});
+    }
+    return route.abort();
+  });
+  const shot=(name:string)=>page.screenshot({path:"test/artifacts/"+engine.name()+"-photo-"+name+".png",scale:"css"});
+  await page.goto("https://messages.invalid/");
+  await page.locator("#list .row").first().tap();
+  await page.getByText("How was the lake?").waitFor();
+  const picker=page.locator("#file");
+  await picker.setInputFiles("test/fixtures/lake.jpg");
+  const photo=page.locator("#attached img").first();
+  await photo.evaluate(img=>(img as HTMLImageElement).decode());
+  const src=await photo.getAttribute("src");
+  await page.getByRole("button",{name:"Preview photo"}).tap();
+  await page.getByRole("button",{name:"Close preview"}).tap();
+  await picker.setInputFiles(["test/fixtures/contact2.png","test/fixtures/contact5.png"]);
+  await page.getByRole("button",{name:"Move contact2.png earlier"}).tap();
+  assert.equal(await page.locator("#attached img").nth(1).getAttribute("src"),src);
+  assert.doesNotMatch(await page.locator("#attached").innerText(),/\.png|\.jpg/);
+  await shot("strip");
+  const remove=page.getByRole("button",{name:"Remove attachment"});
+  await remove.last().tap();
+  await remove.first().tap();
+  const input=page.locator("#compose textarea");
+  await input.fill("Sunset");
+  assert.equal(await photo.getAttribute("src"),src);
+  const frame=(await photo.boundingBox())!,tray=(await page.locator("#attached").boundingBox())!;
+  assert.ok(frame.y>=tray.y && frame.y+frame.height<=tray.y+tray.height);
+  assert.ok(Math.abs(frame.width/frame.height-16/9)<.02);
+  await shot("caption");
+  await page.locator("#send").tap();
+  await page.locator("#outbox progress").waitFor();
+  assert.equal(await page.locator("#outbox img").getAttribute("src"),src);
+  await input.fill("Next draft");
+  await shot("upload");
+  upload.resolve();
+  await page.locator("#outbox").getByText("Sent",{exact:true}).waitFor();
+  echo.resolve();
+  const local=page.locator("#history .local-echo");
+  await local.waitFor();
+  assert.equal(await local.getAttribute("src"),src);
+  assert.equal(await page.locator("#outbox article").count(),0);
+  await shot("echo");
+  download.resolve();
+  await local.waitFor({state:"detached"});
+  await page.locator("#history .photo img").evaluate(img=>(img as HTMLImageElement).decode());
+  assert.equal(await input.inputValue(),"Next draft");
+  assert.deepEqual(errors,[]);
+});
