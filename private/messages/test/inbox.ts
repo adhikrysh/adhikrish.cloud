@@ -411,6 +411,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.equal(await article("sticker").locator(".delivery.sent").count(),1);
   assert.ok(await imageBefore.evaluate(img=>img.isConnected));
   await retained.evaluate(n=>n.scrollIntoView({block:"center"}));
+  await page.waitForFunction(()=>performance.getEntriesByName("receipt-frame").length>0);
   await shot("receipts");
   page.off("request",track);
   assert.deepEqual(refreshes,[]);
