@@ -131,9 +131,25 @@ test("closed-app push, exact jump, focused tab and notification settings",{timeo
   await page.close();
   assert.deepEqual(context.pages().map(p=>p.url()),["about:blank"]);
   async function deliver(data:object) {
+    // Wait for Chromium to finish displaying before querying its notification
+    // store. Polling during display can race the browser's cleanup of old rows.
+    await worker.evaluate(()=>{
+      const scope=self as unknown as {registration:ServiceWorkerRegistration;displayed:Promise<void>};
+      const reg=scope.registration;
+      const show=reg.showNotification.bind(reg);
+      scope.displayed=new Promise<void>((resolve,reject)=>{
+        reg.showNotification=(title,options)=>{
+          reg.showNotification=show;
+          const result=show(title,options);
+          result.then(resolve,reject);
+          return result;
+        };
+      });
+    });
     await cdp.send("ServiceWorker.deliverPushMessage",{origin,registrationId,data:JSON.stringify(data)});
     return worker.evaluate(async()=>{
       const {registration}=self as unknown as {registration:ServiceWorkerRegistration};
+      await (self as unknown as {displayed:Promise<void>}).displayed;
       for(let attempt=0;attempt<100;attempt++){
         const notices=await registration.getNotifications();
         if(notices.length) return notices.map(({title,body,tag,data})=>({title,body,tag,data}));

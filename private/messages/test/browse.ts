@@ -172,7 +172,7 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
   await action("Jump to date");
   await page.locator('[data-id="$1"].match').waitFor();
   assert.equal(searches.at(-1)?.direction,"forward");
-  await action("Return to reading");
+  await action("Back to previous position");
   assert.ok(Math.abs(await y()-position)<2);
   await action("Conversation details");
   await action("Saved in this chat");

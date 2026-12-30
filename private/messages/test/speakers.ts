@@ -70,7 +70,7 @@ for(const mobile of [false,true]) test("group speakers and reply context on "+(m
   await row(42).locator("blockquote")[click]();
   await row(40).locator("blockquote")[click]();
   await row(-1).waitFor();
-  const back=page.getByRole("button",{name:"Return to reading"});
+  const back=page.getByRole("button",{name:"Back to previous position"});
   await back[click]();
   await row(40).waitFor();
   await back[click]();

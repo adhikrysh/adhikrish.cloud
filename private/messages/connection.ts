@@ -13,11 +13,12 @@ let sending=0, inboxVersion=0;
 const ms=(n?:number)=>n===undefined?"—":n<1 && n>0?"<1 ms":Math.round(n)+" ms";
 
 function render() {
-  const state=!navigator.onLine?"Offline":problem?"Request failed":whatsapp==="Disconnected"?"WhatsApp offline":
-    stream!=="Live"?stream:whatsapp!=="Connected"?whatsapp:"Live";
+  // A single send or history error belongs to that operation, not the connection.
+  const state=!navigator.onLine?"Offline":whatsapp==="Disconnected"?"WhatsApp offline":
+    problemRoute==="chats"?"Inbox unavailable":stream!=="Live"?stream:whatsapp;
   for(const b of buttons) {
-    b.classList.toggle("fault",!["Live","Checking","Connecting"].includes(state));
-    b.textContent=state==="Live" && request!==undefined?ms(request):state;
+    b.classList.toggle("fault",["Offline","WhatsApp offline","Inbox unavailable","Reconnecting"].includes(state));
+    b.textContent=state;
     b.title=state+" · Inbox latency "+ms(request);
   }
   if(!panel.matches(":popover-open")) return;
@@ -58,6 +59,7 @@ window.addEventListener("online",render);
 window.addEventListener("offline",render);
 export function listShown() { first??=performance.now();render(); }
 export function chatShown(start:number) {opened=performance.now()-start;render();}
+export function syncing() {stream="Syncing";render();}
 export function live(open:boolean) {stream=open?"Live":"Reconnecting";render();}
 export function observe(id:string,status:Message["status"]) {
   if(status!=="failed") return;

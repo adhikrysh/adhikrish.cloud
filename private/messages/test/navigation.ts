@@ -157,12 +157,16 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   if(!mobile) {
     await page.locator("aside input").fill("report");
     await page.locator("#list .row").nth(29).waitFor();
+    assert.equal(await page.locator("#list .row strong mark").count(),0,"search highlighted contact names");
     const offset=await page.locator("#list").evaluate(n=>n.scrollTop=300);
     title="Updated while searching";
     await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
     await page.locator("#identity").getByText(title).waitFor();
     assert.equal(await page.locator("#list").evaluate(n=>n.scrollTop),offset);
     assert.equal(await page.locator("aside input").inputValue(),"report");
+    await page.getByRole("button",{name:"Clear search"}).click();
+    assert.equal(await page.locator("aside input").inputValue(),"");
+    assert(await page.locator("#clear-search").isHidden());
   }
   // Native touch taps must work without dblclick and never count it twice.
   const row=(i:number)=>page.locator('article[data-id="$'+i+'"] .bubble');

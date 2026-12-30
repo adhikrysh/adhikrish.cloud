@@ -18,6 +18,8 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
     {id:"$2",attachments:[{type:"file",fileName:"map.txt",mimeType:"text/plain",size:3}],canDelete:true,isSender:true}
   ].map((m,i)=>({...m,chatID:"0",timestamp:new Date(Date.now()-10000+i).toISOString()}));
   const release=Promise.withResolvers<void>();
+  const textEcho=Promise.withResolvers<void>();
+  const accepted:{id:string;text:string;chatID:string;timestamp:string;isSender:boolean}[]=[];
   let draft:{text:string;reply?:string}|null={text:"First",reply:"$1"};
   let uploads=0;
   const operations:{message:string;key?:string;confirm?:boolean}[]=[];
@@ -34,7 +36,10 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
       return route.fulfill({json:{drafts:draft?{"0":draft}:{},saved:[],pins:{}}});
     }
     if(path==="/chats") return route.fulfill({json:{items:chats,activeChat:chats[0]}});
-    if(path==="/messages" || path==="/context") return route.fulfill({json:{items}});
+    if(path==="/messages" || path==="/context") {
+      if(accepted.length) await textEcho.promise;
+      return route.fulfill({json:{items:[...items,...accepted]}});
+    }
     if(path==="/attachment") return route.fulfill({body:"map",contentType:"text/plain"});
     if(path==="/upload") {
       uploads++;
@@ -50,7 +55,10 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
       if(sends.length===1) {await release.promise;return route.abort();}
       if(sends.length===5 || sends.length===10) return route.fulfill({status:409,json:{errcode:"SEND_FAILED"}});
       if(sends.length===7) return route.abort();
-      return route.fulfill({json:{messageID:"$sent"+sends.length}});
+      const id="$sent"+sends.length;
+      const sent=sends.at(-1)!;
+      if(sent.chat==="0") accepted.push({id,text:sent.text,chatID:sent.chat,isSender:true,timestamp:new Date().toISOString()});
+      return route.fulfill({json:{messageID:id}});
     }
     return route.abort();
   });
@@ -80,7 +88,18 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
   assert.equal(await input.inputValue(),"Third");
   await page.screenshot({path:"test/artifacts/ordered-retry"+suffix+".png"});
   await action("Retry");
+  const outbox=page.locator("#outbox");
+  await outbox.getByLabel("Waiting for message sync").nth(1).waitFor();
+  assert.deepEqual(await outbox.locator(".pending-info p").allTextContents(),["First edit","Second"]);
+  assert.equal(await input.inputValue(),"Third");
+  assert.equal(await outbox.getByRole("button",{name:"Retry"}).count(),0);
+  await page.screenshot({path:"test/artifacts/text-handoff"+suffix+".png"});
+  textEcho.resolve();
+  await page.locator('article[data-id="$sent3"]').waitFor();
   await page.locator("#outbox article").first().waitFor({state:"detached"});
+  const echoed=await page.locator('#history article[data-id^="$sent"]').evaluateAll(rows=>
+    rows.map(row=>[row.dataset.id,row.querySelector(".captioned")?.firstChild?.textContent]));
+  assert.deepEqual(echoed,[["$sent2","First edit"],["$sent3","Second"]]);
   assert.deepEqual(sends.map(s=>s.text),["First edit","First edit","Second"]);
   assert.equal(sends[0].message,"$1");
   assert.equal(sends[0].transactionID,sends[1].transactionID);
@@ -174,9 +193,23 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   await page.locator("#list .row").first().tap();
   await page.getByText("How was the lake?").waitFor();
   const picker=page.locator("#file");
+  for(const name of ["Camera","File"]) {
+    await page.locator("#attach").dispatchEvent("contextmenu");
+    const opened=page.waitForEvent("filechooser");
+    await page.getByRole("button",{name,exact:true}).tap();
+    const source=await opened;
+    assert.equal(source.isMultiple(),name==="File");
+    assert.equal(await picker.getAttribute("capture"),name==="Camera"?"environment":null);
+    await source.setFiles([]);
+  }
+  await page.locator("#compose textarea").tap();
   const chooser=page.waitForEvent("filechooser");
   await page.locator("#attach").tap();
+  assert(await page.locator("#attachment-choices").isHidden());
   const pending=await chooser;
+  assert(await page.locator("#compose textarea").evaluate(el=>el===document.activeElement),"picker moved the keyboard");
+  assert(pending.isMultiple());
+  assert.equal(await picker.getAttribute("accept"),"image/*,video/*");
   await page.locator("#back").tap();
   await page.locator("#list .row").last().tap();
   await pending.setFiles("test/fixtures/lake.jpg");
@@ -261,7 +294,7 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   await input.fill("Next draft");
   await shot("upload");
   upload.resolve();
-  await page.locator("#outbox").getByText("Sent",{exact:true}).waitFor();
+  await page.locator("#outbox").getByLabel("Waiting for message sync").waitFor();
   echo.resolve();
   const local=page.locator("#history .local-echo");
   await local.waitFor();

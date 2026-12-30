@@ -489,18 +489,21 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await action("route.pdf");
   assert.equal((await download).suggestedFilename(),"route.pdf");
   const log=page.locator("#history");
-  await page.getByRole("button",{name:"Load earlier messages"}).waitFor({state:"attached"});
+  // A tall viewport may already have prefetched the page during the reply jump.
+  await log.locator("button.history-edge").waitFor({state:"attached"});
   const y=await log.evaluate(node=>{
+    const edge=node.querySelector<HTMLButtonElement>("button.history-edge")!;
     node.scrollTop=12;
-    const top=node.querySelector("article")!.getBoundingClientRect().top;
-    for(let i=0;i<3;i++) node.dispatchEvent(new Event("scroll"));
-    return top;
+    if(edge.textContent==="Load earlier messages") {
+      for(let i=0;i<3;i++) node.dispatchEvent(new Event("scroll"));
+    }
+    return node.querySelector("article")!.getBoundingClientRect().top;
   });
   await page.getByRole("button",{name:"Retry loading earlier messages"}).waitFor();
   await shot("history-retry");
   await action("Retry loading earlier messages");
   await article("before").waitFor({state:"attached"});
-  await page.getByText("Start of synced history").waitFor({state:"attached"});
+  assert.equal(await log.locator(".history-edge").count(),0);
   const after=await article("earlier0").evaluate(node=>node.getBoundingClientRect().top);
   assert.ok(Math.abs(y-after)<=1,"reading position moved");
   assert.equal(olderRequests,1);

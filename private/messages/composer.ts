@@ -181,7 +181,19 @@ function releaseUnused() {
   }
 }
 
+const clip=get("#attach"), choices=get("#attachment-choices");
+let clipHold=0;
+function cancelHold() {
+  clearTimeout(clipHold);
+  clipHold=0;
+}
+function showChoices(open:boolean) {
+  cancelHold();
+  choices.hidden=!open;
+  clip.setAttribute("aria-expanded",String(open));
+}
 export function clearPreview() {
+  showChoices(false);
   recording?.finish(false);
   cancelDrag?.();
   inspection?.close();
@@ -399,7 +411,7 @@ function showPreview(d:Draft) {
   if(strip) attached.scrollLeft=oldScroll;
 }
 
-// Keep local photos visible until the gateway echoes the new row. A slow
+// Keep local messages visible until the gateway echoes the new row. A slow
 // refresh must never turn into a second send, even if its response is lost.
 function releaseDelivered(id:string) {
   const entry=delivered.get(id);
@@ -431,17 +443,33 @@ export function acknowledgeMessages(history:HTMLElement) {
   }
   releaseUnused();
 }
-function rememberSent(id:string,item:Item) {
-  const node=mediaNodes.get(item);
-  if(!(node instanceof HTMLImageElement)) return;
+function waiting(status:HTMLElement,label:string) {
+  status.textContent="";
+  status.className="delivery accepted";
+  status.setAttribute("role","img");
+  status.setAttribute("aria-label",label);
+  status.title=label;
+}
+function rememberSent(id:string) {
+  // Only the queue head is sending. The draft text may match another row.
+  const status=outbox.querySelector<HTMLElement>(".sending-status");
+  const row=status?.closest("article");
+  if(!status || !row) return;
   const echo=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(id)+'"]');
-  if(echo) return handoff(echo,node);
-  const row=node.closest("article");
-  if(!row) return;
-  const status=row.querySelector("small")!;
-  status.textContent="Sent";
-  status.className="";
-  delivered.set(id,{row,timer:window.setTimeout(()=>releaseDelivered(id),10000)});
+  if(echo) {
+    const photo=row.querySelector("img");
+    if(photo) handoff(echo,photo);
+    return;
+  }
+  waiting(status,"Waiting for message sync");
+  delivered.set(id,{row,timer:window.setTimeout(()=>{
+    status.className="";
+    status.removeAttribute("role");
+    status.removeAttribute("aria-label");
+    status.removeAttribute("title");
+    status.textContent="Waiting for sync";
+    status.after(button("Dismiss",()=>releaseDelivered(id)));
+  },10000)});
 }
 
 function pendingBubbles(chat:string) {
@@ -462,7 +490,8 @@ function pendingBubbles(chat:string) {
       if(!i && d.text) info.append(el("p",d.text));
       const head=!i && d===queue[0];
       const status=el("small",head?d.receipt || "Sending…":"Queued");
-      if(head) status.className="sending-status";
+      if(head && !d.failed && !d.uploading) waiting(status,"Sending");
+      if(head) status.classList.add("sending-status");
       info.append(status);
       if(head && d.uploading) {
         const progress=el("progress");
@@ -591,7 +620,7 @@ async function drain(chat:string,q:Draft[]) {
       repaint();
       const result=await call<{messageID:string}>("send",{chat,text:d.text,message:d.reply?.id,...attempt});
       if(!result.messageID) throw Error("unexpected send response");
-      if(active() && item) rememberSent(result.messageID,item);
+      if(active()) rememberSent(result.messageID);
       accepted=true;
       delete d.attempt;
       d.files=d.files?.slice(1);
@@ -658,12 +687,71 @@ export function setupComposer(callbacks:Callbacks) {
   // A native picker can finish after navigation. Preserve the originating
   // draft, and never add files to a different chat or an already-sent draft.
   let owner:{chat:string;draft:Draft}|undefined;
-  get("#attach").onclick=()=>{
+  // Keep the keyboard and selection in place until a source is chosen.
+  clip.onmousedown=e=>e.preventDefault();
+  let start:PointerEvent|undefined, heldClip=false;
+  function more() {
+    heldClip=true;
+    showChoices(true);
+  }
+  clip.onpointerdown=e=>{
+    cancelHold();
+    heldClip=false;
+    if(e.isPrimary && e.pointerType==="touch" && choices.hidden) {
+      start=e;
+      clipHold=window.setTimeout(more,500);
+    }
+  };
+  clip.onpointermove=e=>{
+    if(clipHold && start && Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)>9) {
+      cancelHold();
+      heldClip=true;
+    }
+  };
+  clip.onpointerup=clip.onpointercancel=clip.onpointerleave=clip.onlostpointercapture=cancelHold;
+  window.addEventListener("blur",cancelHold);
+  clip.oncontextmenu=e=>{e.preventDefault();more();};
+  clip.onclick=e=>{
+    if(heldClip && e.detail){heldClip=false;return;}
+    if(!choices.hidden || !phone.matches || !e.detail) showChoices(choices.hidden);
+    else pick("media");
+    if(!e.detail && !choices.hidden) choices.querySelector("button")?.focus();
+  };
+  document.addEventListener("pointerdown",e=>{
+    if(!choices.hidden && !clip.contains(e.target as Node) && !choices.contains(e.target as Node)) showChoices(false);
+  },true);
+  document.addEventListener("keydown",e=>{
+    if(choices.hidden) return;
+    if(e.key==="Escape"){
+      e.preventDefault();
+      e.stopPropagation();
+      if(choices.contains(document.activeElement)) clip.focus();
+      showChoices(false);
+    } else if(choices.contains(document.activeElement) && (e.key==="ArrowDown" || e.key==="ArrowUp")) {
+      e.preventDefault();
+      const options=Array.from(choices.querySelectorAll("button"));
+      const i=options.findIndex(node=>node===document.activeElement);
+      options[(i+(e.key==="ArrowDown"?1:-1)+options.length)%options.length].focus();
+    } else if(e.target===draft) showChoices(false);
+  },true);
+  choices.addEventListener("focusout",e=>{
+    if(!choices.contains(e.relatedTarget as Node) && e.relatedTarget!==clip) showChoices(false);
+  });
+  choices.onclick=e=>{
+    const source=(e.target as Element).closest("button")?.dataset.source;
+    if(source) pick(source);
+  };
+  function pick(source:string) {
+    showChoices(false);
     const chat=ui.active(), d=current();
     if(!chat || chat.isReadOnly || !d) return;
     owner={chat:chat.id,draft:d};
+    picker.accept=source==="file"?"":"image/*,video/*";
+    picker.multiple=source!=="camera";
+    if(source==="camera") picker.setAttribute("capture","environment");
+    else picker.removeAttribute("capture");
     picker.click();
-  };
+  }
   picker.oncancel=()=>{owner=undefined;};
   picker.onchange=()=>{
     attach(Array.from(picker.files ?? []),owner?.chat,owner?.draft);

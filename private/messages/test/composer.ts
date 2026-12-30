@@ -26,6 +26,7 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   page.on("pageerror",e=>errors.push(e.message));
   const uploads:string[]=[];
   const sends:{transactionID:string;text:string;attachment:{fileName:string;mimeType:string;size:number;duration?:number;voice?:boolean;waveform?:number[]}}[]=[];
+  const echoes:string[]=[];
   const blocked=Promise.withResolvers<void>();
   const release=Promise.withResolvers<void>();
   const requested=new Set<string>();
@@ -45,12 +46,21 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   await page.route(/^https?:/,async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     if(path==="/client.js") return route.fulfill({contentType:"text/javascript",body:`
-      import {drafts,setupComposer,compose,composer} from "./composer.js";
+      import {drafts,setupComposer,compose,composer,acknowledgeMessages} from "./composer.js";
       const chat={id:"test"};
       document.querySelector("#thread").hidden=compose.hidden=false;
       document.body.classList.add("open");
       drafts.set(chat.id,{text:"",reply:{id:"$quoted",chatID:chat.id,text:"Trip notes",timestamp:"2026-01-01"}});
-      setupComposer({active:()=>chat,accepted:()=>{},
+      setupComposer({active:()=>chat,accepted:async()=>{
+        const log=document.querySelector("#history");
+        const ids=await (await fetch("/messages")).json();
+        for(const id of ids) {
+          const row=document.createElement("article");
+          row.dataset.id=id;
+          log.append(row);
+        }
+        acknowledgeMessages(log);
+      },
         quote:m=>Object.assign(document.createElement("blockquote"),{textContent:m.text}),
         jumpReply:m=>{document.body.dataset.jumped=m.id;}
       });
@@ -67,9 +77,11 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
       }
       return route.fulfill({json:{uploadID:"mxc://messages.invalid/"+uploads.length}});
     }
+    if(path==="/messages") return route.fulfill({json:echoes.splice(0)});
     if(path==="/send") {
       sends.push(req.postDataJSON());
       if(sends.length===2) return route.abort();
+      echoes.push("$"+sends.length);
       return route.fulfill({json:{messageID:"$"+sends.length}});
     }
     return route.abort();
