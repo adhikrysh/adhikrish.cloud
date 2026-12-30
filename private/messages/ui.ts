@@ -42,6 +42,18 @@ function preview(m:Message) {
   if(file?.type==="video") return "Video";
   return file?.fileName || "Attachment";
 }
+// Bound JSON even with four-byte characters or escaped punctuation.
+export function notificationPreview(chat:Chat,message:Message) {
+  const compact=(value:string,max:number)=>{
+    const chars=Array.from(value.slice(0,2*max+1).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069\s]+/gu," ").trim());
+    return chars.length>max?chars.slice(0,max-1).join("")+"…":chars.join("");
+  };
+  const name=/^lid-/.test(message.senderName || "")?"":message.senderName;
+  const title=compact(chat.direct && chat.title==="WhatsApp" && name ? name : chat.title,80);
+  const sender=chat.direct?"":compact(name || "",60);
+  const text=compact(preview(message),240);
+  return {title:title || "Messages",body:sender?sender+": "+text:text};
+}
 function el<K extends keyof HTMLElementTagNameMap>(tag:K, text="", cls="") {
   const node = document.createElement(tag);
   node.textContent = text;

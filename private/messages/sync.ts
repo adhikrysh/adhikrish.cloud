@@ -2,7 +2,7 @@ import type {PushService} from "./push.ts";
 import {bridgeStatus} from "./operations.ts";
 import type { ServerResponse } from "node:http";
 import { identity } from "./identity.ts";
-import {priority, type Chat, type Message} from "./ui.ts";
+import {notificationPreview,priority, type Chat, type Message} from "./ui.ts";
 
 const bot = "@whatsappbot:messages.invalid";
 const owner = "@owner:messages.invalid";
@@ -62,10 +62,10 @@ export function sync(
     const title=roomNames.get(chat);
     chat.title = (chat.direct && names.title(chat.id,title)) || title || "WhatsApp";
     chat.isPinned = pins.get(chat) ?? names.pinned(chat.id) ?? favourites.has(chat);
-    if(chat.taggedMessage?.senderID) chat.taggedMessage.senderName=names.sender(chat.taggedMessage.senderID);
+    if(chat.taggedMessage?.senderID) chat.taggedMessage.senderName=names.sender(chat.taggedMessage.senderID,chat.taggedMessage.senderName);
     if(chat.directedMessage?.senderID) chat.directedMessage.senderName=names.sender(chat.directedMessage.senderID);
     const sender=previewSender.get(chat);
-    if (sender && chat.preview) chat.preview.senderName=names.sender(sender);
+    if (sender && chat.preview) chat.preview.senderName=names.sender(sender,chat.preview.senderName);
   }
 
   let namesAsOf=-Infinity;
@@ -181,7 +181,7 @@ export function sync(
         try {push.observe(chat,target,!since);} catch { /* keep chat sync independent of push storage */ }
       }
       if(since && clients.size) {
-        const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:important})+"\n\n";
+        const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:important,...notificationPreview(chat,target ?? latest)})+"\n\n";
         for(const client of clients) if(!client.writableEnded) client.write(frame);
       }
     }

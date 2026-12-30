@@ -93,13 +93,13 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   assert.ok(!scripts.includes("/voice.js"));
   const lake=await list.filter({hasText:"Lake"}).elementHandle();
   const background=page.waitForRequest(r=>r.url().endsWith("/chats"));
-  const incoming='event: incoming\ndata: {"chat":"lake","priority":true}\n\n';
+  const incoming='event: incoming\ndata: {"chat":"lake","priority":true,"title":"Lake","body":"Still free on Saturday?"}\n\n';
   events!.write(incoming);
   title="Trail";
   events!.write("data: refresh\n\n");
   await list.filter({hasText:"Trail"}).waitFor();
   assert.equal((await background).postDataJSON().background,true);
-  assert.ok(await page.locator("#inbox-alert").isHidden(),"in-app alerts should default to off");
+  await page.locator("#inbox-alert").filter({hasText:"Still free on Saturday?"}).waitFor();
   assert.ok(await lake.evaluate(row=>row.isConnected),"refresh discarded an unchanged chat");
   const reconnect=page.waitForRequest(r=>r.url().endsWith("/chats"));
   title="Summit";
@@ -184,10 +184,10 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   await list.filter({hasText:"Row 31"}).waitFor();
   assert.ok(Math.abs(await anchor.evaluate(el=>el.getBoundingClientRect().top)-y)<2,"inbox jumped during refresh");
   await page.locator("#profile").click();
-  await page.getByLabel("In-app alerts").selectOption("priority");
+  assert.equal(await page.getByLabel("In-app alerts").inputValue(),"priority");
   await page.locator("#profile").click();
   events!.write(incoming);
-  const banner=page.getByRole("button",{name:"Open new message"});
+  const banner=page.locator("#inbox-alert").filter({hasText:"Lake · Still free on Saturday?"});
   await banner.click();
   await page.locator("#identity").getByText("Lake").waitFor();
   assert.ok(await banner.isHidden());

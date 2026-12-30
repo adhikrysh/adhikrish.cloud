@@ -24,7 +24,7 @@ dialog.browse:not([open]) { display:none }
 #accounts > button { display:flex; justify-content:start; width:100%; min-height:var(--chat-hit); color:var(--text) }
 #browse-all { padding:var(--graph-inset) }
 #return-position { display:flex; margin:0 auto var(--graph-space); background:var(--raised); color:var(--bright); border-radius:var(--action-radius); font-size:var(--fs-small); min-height:var(--chat-hit) }
-#inbox-alert { position:fixed; bottom:var(--editor-edge); left:50%; transform:translateX(-50%); max-width:90vw; background:var(--raised); color:var(--bright); z-index:2 }
+#inbox-alert { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; position:fixed; bottom:var(--editor-edge); left:50%; transform:translateX(-50%); max-width:90vw; background:var(--raised); color:var(--bright); z-index:2 }
 .bubble a { color:inherit; text-decoration:underline }
 @media (max-height:500px) { dialog.browse { overflow-y:auto } .matches { flex:none; overflow:visible } }
 #accounts label { display:flex; align-items:center; justify-content:space-between; padding:var(--graph-gap); font-size:var(--fs-small) }
@@ -45,6 +45,9 @@ dialog.browse:not([open]) { display:none }
   #find input { font-size:var(--fs-body) }
 }
 #accounts { max-height:calc(100dvh - var(--chat-bar) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow:auto }
+#push-prompt:not([hidden]) { display:flex; justify-content:space-between; padding-inline:var(--graph-gap); font-size:var(--fs-small) }
+#push-prompt button { color:var(--bright); min-height:var(--chat-hit) }
+#push-prompt button:last-child { color:var(--muted) }
 #push-settings { display:grid; align-items:center; grid-template-columns:1fr auto; padding:0 var(--graph-gap) var(--graph-gap); font-size:var(--fs-small) }
 #push-settings span { padding-block:var(--graph-space) }
 #push-settings small, #push-settings #push-status + button { grid-column:1/-1 }
