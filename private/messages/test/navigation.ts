@@ -25,6 +25,7 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
     id:"$"+i,chatID:"notes",text:"Field report "+i+(i===29?" from the ridge":""),
     timestamp:new Date(Date.UTC(2026,1,12,10,i)).toISOString()
   }));
+  const names=Promise.withResolvers<void>(), messages=Promise.withResolvers<void>(), stale=Promise.withResolvers<void>();
   let title="Expedition", current=false, paused=false, forward=0, expired=false;
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -41,6 +42,14 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
       if(expired) return route.fulfill({status:403});
       const contact={accountID:"wa",network:"WhatsApp",direct:true};
       const activeChat={...contact,id:"notes",title,unreadCount:current?0:55,lastReadID:current?"$75":"$20",preview:history.at(-1)};
+      if(req.postDataJSON().query==="oth") {
+        await stale.promise;
+        return route.fulfill({json:{items:[{...contact,id:"other",title:"Other"}]}});
+      }
+      if(req.postDataJSON().query==="EXP") {
+        await names.promise;
+        return route.fulfill({json:{items:[activeChat,{...contact,id:"extra",title:"Expedition guide"}]}});
+      }
       if(req.postDataJSON().query) return route.fulfill({json:{items:Array.from({length:30},(_,i)=>({...contact,id:String(i),title:"Report "+i}))}});
       return route.fulfill({json:{items:[
         {...contact,id:"other",title:"Other"},
@@ -74,6 +83,11 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
       if(paused) await release.promise;
       return route.fulfill({json:{items:history}});
     }
+    if(path==="/search" && data.query==="oth") return route.fulfill({json:{items:[]}});
+    if(path==="/search" && data.query==="EXP") {
+      await messages.promise;
+      return route.fulfill({json:{items:[history[4]],chats:{notes:{id:"notes",accountID:"wa",title:"Expedition"}}}});
+    }
     if(path==="/search" && data.query==="ridge") return route.fulfill({json:{items:[history[29]]}});
     if(path==="/search" && data.query==="report") return route.fulfill({json:{items:[]}});
     errors.push(path);
@@ -83,6 +97,46 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   const log=page.locator("#history");
   const open=()=>page.locator("#list .row").filter({hasText:"Expedition"})[mobile?"tap":"click"]();
   const position=()=>page.locator('article[data-id="$32"]').evaluate(node=>node.getBoundingClientRect().top);
+  // Both endpoints are held. Local names render in the input event itself.
+  const input=page.locator("aside input");
+  const titles=page.locator("#list .row strong");
+  await page.locator('#list [data-chat="notes"] strong').waitFor();
+  const late=page.waitForResponse(r=>r.url().endsWith("/chats") && r.request().postDataJSON().query==="oth");
+  const sent=page.waitForRequest(r=>r.url().endsWith("/chats") && r.postDataJSON().query==="oth");
+  await input.fill("oth");
+  await sent;
+  const timing=await input.evaluate(async(el:HTMLInputElement)=>{
+    const start=performance.now();
+    el.value="EXP";
+    el.dispatchEvent(new Event("input",{bubbles:true}));
+    const names=Array.from(document.querySelectorAll("#list .row strong"),n=>n.textContent);
+    const sync=performance.now()-start;
+    await new Promise(requestAnimationFrame);
+    return {names,sync,frame:performance.now()-start};
+  });
+  assert.deepEqual(timing.names,["Expedition"]);
+  t.diagnostic("Loaded name filter, network held: "+timing.sync.toFixed(1)+" ms synchronous, "+timing.frame.toFixed(1)+" ms to next frame");
+  await input.press("ArrowDown");
+  const focus=()=>page.evaluate(()=>(document.activeElement as HTMLElement).dataset.chat);
+  assert.equal(await focus(),"notes");
+  names.resolve();
+  await page.getByText("Expedition guide",{exact:true}).waitFor();
+  assert.equal(await focus(),"notes");
+  stale.resolve();
+  await late;
+  messages.resolve();
+  await page.locator('#list .row[data-hit="$4"]').waitFor();
+  assert.deepEqual(await titles.allTextContents(),["Expedition","Expedition guide","Expedition"]);
+  assert.equal(await focus(),"notes");
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await input.evaluate(el=>document.activeElement===el));
+  const inboxTitles=await input.evaluate((el:HTMLInputElement)=>{
+    el.value="";
+    el.dispatchEvent(new Event("input",{bubbles:true}));
+    return Array.from(document.querySelectorAll("#list .row strong"),n=>n.textContent);
+  });
+  assert.deepEqual(inboxTitles,["Other","Expedition"],"clearing search blanked the inbox");
+  assert.deepEqual(reads,[]);
   await open();
   await page.locator(".unread-divider").waitFor();
   await page.locator("#presence").filter({hasText:/last seen/}).waitFor();

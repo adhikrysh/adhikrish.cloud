@@ -97,7 +97,8 @@ backups. draft text and reply IDs survive a restart. unsent files and the
 bookmark and any draft reference. local pin choices override imported pins.
 keep the outgoing bubble until the same message ID appears in history.
 after ten seconds the user can dismiss the placeholder without resending.
-show the inbox text or start loading its sticker alongside the first page.
+show the inbox text or load its sticker or small photo alongside history.
+rapid reopens share a pending page until the chat, target or sync changes.
 skip this preview on jumps to a specific message or unread marker.
 history replaces the preview.
 
@@ -107,12 +108,16 @@ pending files stay with the original draft. hold a bubble for actions including 
 in-app alerts default to priority. the authenticated [event stream](sync.ts)
 includes the chat ID, priority and preview. later chatter does not inherit
 a tag’s priority. visible tabs skip priority banners when push is active.
+refresh the inbox on changes. reload the open timeline only for its own
+changes or catch-up. reconnect after three seconds.
 
 the header shows WhatsApp and live stream status. tap it for latency and request errors.
+filter loaded chat names immediately while server results arrive.
 [search](browse.ts) highlights message text only. it uses local dates, including the first midnight and excluding
 midnight after the last date. pass the returned cursor with the same filters
 and direction. [the viewer](viewer.ts) and [voice player](audio.ts) can seek
-outside the loaded page. [photo groups](albums.ts) are visual only. the bridge
+outside the loaded page. reuse nearby photo listings while viewing. look
+up the next voice note during playback and fetch audio when it starts. [photo groups](albums.ts) are visual only. the bridge
 supplies no album ID, so each photo retains its own actions and timestamp.
 
 [reactions](operations.ts) count the owner and peer once each in direct

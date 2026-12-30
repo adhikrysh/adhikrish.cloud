@@ -355,7 +355,7 @@ test("a slow first page cannot leak its preview into a tag or unread jump",async
     ...(id==="tagged"?{taggedMessage:message(id,"my-tag"),unreadCount:1}:{}),
     ...(id==="unread"?{lastReadID:"marker",unreadCount:4}:{})
   }));
-  const reads:string[]=[];
+  const reads:string[]=[],requests:string[]=[];
   await page.route("**/*",async r=>{
     const req=r.request(),path=new URL(req.url()).pathname;
     const asset=assets.get(path);
@@ -367,6 +367,7 @@ test("a slow first page cannot leak its preview into a tag or unread jump",async
     if(path==="/state") reads.push(req.postData()!);
     if(path==="/messages" || path==="/context") {
       const {chat,message:hit}=req.postDataJSON();
+      requests.push(chat);
       await release.promise;
       return r.fulfill({json:{items:[message(chat,hit || "stale-page"),message(chat,chat+"-after")]}});
     }
@@ -383,20 +384,26 @@ test("a slow first page cannot leak its preview into a tag or unread jump",async
     await page.locator("#history .note").waitFor();
     assert.equal(await page.locator("#history article").count(),0);
   }
+  // Return to both requests before the first response has arrived.
+  await open("plain");
+  await page.locator("#history .history-preview").getByText("last-plain").waitFor();
+  await open("unread");
+  await page.locator("#history .note").waitFor();
   release.resolve();
   await page.locator("#history .unread-divider").waitFor();
   assert.deepEqual(await page.locator("#history article").evaluateAll(rows=>rows.map(r=>r.dataset.id)),["marker","unread-after"]);
   assert.deepEqual(reads,[]);
+  assert.deepEqual(requests,["plain","tagged","unread"]);
 });
 
-for(const engine of [webkit,chromium]) test(engine.name()+" starts the latest sticker before history and reuses the image",async t=>{
+for(const engine of [webkit,chromium]) for(const kind of ["sticker","image"]) test(engine.name()+" starts the latest "+kind+" before history and reuses the image",async t=>{
   const browser=await engine.launch();
   t.after(()=>browser.close());
   const page=await browser.newPage(devices["iPhone 13"]);
   const history=Promise.withResolvers<void>();
   t.after(()=>history.resolve());
   const preview={id:"sticker",chatID:"stickers",timestamp:new Date().toISOString(),
-    attachments:[{type:"sticker",mimeType:"image/png",height:96,width:96}]};
+    attachments:[{type:kind,size:15360,mimeType:"image/png",height:96,width:96}]};
   const chat={id:preview.chatID,network:"WhatsApp",title:"Stickers",accountID:"wa",direct:true,preview};
   let downloads=0;
   await page.route("**/*",async r=>{
@@ -419,15 +426,15 @@ for(const engine of [webkit,chromium]) test(engine.name()+" starts the latest st
   });
   await page.goto("https://messages.invalid/");
   await page.locator("#list .row").first().tap();
-  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth,null,{timeout:2000});
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".photo img")?.naturalWidth,null,{timeout:2000});
   assert.equal(downloads,1);
   history.resolve();
-  const image=page.locator('#history article[data-id="sticker"] .sticker img');
+  const image=page.locator('#history article[data-id="sticker"] .photo img');
   await image.waitFor({timeout:5000});
   await image.evaluate(img=>(img as HTMLImageElement).decode());
   assert.equal(downloads,1);
-  assert.equal(await page.locator(".sticker").count(),1);
-  await page.screenshot({path:"test/artifacts/"+engine.name()+"-sticker-open.png",scale:"css"});
+  assert.equal(await page.locator(".photo").count(),1);
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-"+kind+"-open.png",scale:"css"});
 });
 
 for(const driver of [webkit,chromium]) test(driver.name()+" waits for a blurred draft before updating",async t=>{

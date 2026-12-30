@@ -339,19 +339,73 @@ async function overviewForInbox() {
   }
 }
 phone.addEventListener("change",overviewForInbox);
+// Keep references to the last inbox page while search replaces the visible
+// results. Filtering never waits on contact resolution or full-text search.
+let inboxRows:Chat[]=[], inboxView="", inboxAccount="";
+document.addEventListener("sessionexpired",()=>{inboxRows=[];});
+function searchFocus() {
+  const focused=document.activeElement;
+  if(!(focused instanceof HTMLButtonElement) || !list.contains(focused) || !focused.dataset.chat) return;
+  return ()=>{
+    const next=[...list.querySelectorAll<HTMLButtonElement>(".row")].find(b=>
+      b.dataset.chat===focused.dataset.chat && b.dataset.hit===focused.dataset.hit);
+    (next ?? search).focus({preventScroll:true});
+  };
+}
+function renderChats(chats:Map<string,Chat>) {
+  // Keep unchanged buttons and decoded avatars mounted across live updates.
+  const existing=new Map<string,HTMLElement>();
+  for(const node of [...list.children] as HTMLElement[]) {
+    if(!node.dataset.hit && node.dataset.chat && chats.has(node.dataset.chat)) existing.set(node.dataset.chat,node);
+    else node.remove();
+  }
+  const context=JSON.stringify([view,query,today(),...accounts.values()]);
+  let cursorRow=list.firstElementChild;
+  chats.forEach(c=>{
+    const old=existing.get(c.id);
+    const key=context+JSON.stringify(c);
+    if(old && rendered.get(old)===key) {
+      if(old!==cursorRow) list.insertBefore(old,cursorRow);
+      else cursorRow=old.nextElementSibling;
+      return;
+    }
+    const node=row(c);
+    rendered.set(node,key);
+    list.insertBefore(node,cursorRow);
+    if(old===cursorRow) cursorRow=old.nextElementSibling;
+    old?.remove();
+  });
+  if(query && chats.size) list.prepend(el("p","Chats","note"));
+}
+function previewNames(items:Chat[]) {
+  const restore=searchFocus();
+  renderChats(new Map(items.filter(belongs).map(c=>[c.id,c])));
+  list.append(el("p","Searching…","note searching"));
+  selectRow();
+  restore?.();
+}
 async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
   const recovery=catchup;
   const version = ++listVersion;
-  if (mode==="reset") list.replaceChildren(el("p","Loading…","note"));
+  if (mode==="reset" && !query) {
+    const previous=inboxView===view && inboxAccount===account ? inboxRows.filter(belongs) : [];
+    if(previous.length) {
+      renderChats(new Map(previous.map(c=>[c.id,c])));
+      selectRow();
+      list.scrollTop=0;
+    } else list.replaceChildren(el("p","Loading…","note"));
+  }
   try {
     const more = mode==="more";
     void checkAccounts();
     const firstCursor=more?chatCursor:undefined;
     const params={view:query?"all":view,query,account,background,active:active?.id};
-    const [results,first]=await Promise.all([
-      query && (!more || hitCursor) ? call<Page<Message>>("search",{query,account,cursor:more?hitCursor:undefined}) : undefined,
-      !more || firstCursor ? call<Page<Chat> & {revision:string}>("chats",{...params,cursor:firstCursor}) : undefined
-    ]);
+    const names=!more || firstCursor ? call<Page<Chat> & {revision:string}>("chats",{...params,cursor:firstCursor}) : undefined;
+    const messages=query && (!more || hitCursor) ? call<Page<Message>>("search",{query,account,cursor:more?hitCursor:undefined}) : undefined;
+    const [results,first]=await Promise.all([messages,names?.then(page=>{
+      if(query && mode==="reset" && version===listVersion) previewNames(page.items);
+      return page;
+    })]);
     if (version!==listVersion) return;
     if(first && !more) listRevision=first.revision;
     if(first && contactsAvailable!==first.contactsAvailable) {
@@ -368,10 +422,16 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
       batch.push(...p.items.filter(belongs));
       cursor=cursor===next(p)?undefined:next(p);
     }
+    const restoreFocus=query ? searchFocus() : undefined;
     if (!more) { chats.clear(); hits.clear(); }
     chatCursor = cursor;
     hitCursor = next(results || {items:[],hasMore:false});
     batch.forEach(c=>chats.set(c.id,c));
+    if(!query) {
+      inboxRows=[...chats.values()];
+      inboxView=view;
+      inboxAccount=account;
+    }
     for (const m of results?.items || []) {
       const c = results?.chats?.[m.chatID];
       if (c && belongs(c)) hits.set(JSON.stringify([c.id,m.id]),{c,m});
@@ -380,29 +440,7 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
     const top=list.getBoundingClientRect().top;
     const anchor=offset>0 && mode==="refresh" ? [...list.querySelectorAll<HTMLElement>(".row")].find(row=>row.getBoundingClientRect().bottom>top) : undefined;
     const y=anchor?.getBoundingClientRect().top;
-    // Keep unchanged buttons and decoded avatars mounted across live updates.
-    const existing=new Map<string,HTMLElement>();
-    for(const node of [...list.children] as HTMLElement[]) {
-      if(!query && node.dataset.chat && chats.has(node.dataset.chat)) existing.set(node.dataset.chat,node);
-      else node.remove();
-    }
-    if (query && chats.size) list.append(el("p","Chats","note"));
-    const context=JSON.stringify([view,today(),...accounts.values()]);
-    let cursorRow=list.firstElementChild;
-    chats.forEach(c=>{
-      const old=existing.get(c.id);
-      const key=context+JSON.stringify(c);
-      if(old && rendered.get(old)===key) {
-        if(old!==cursorRow) list.insertBefore(old,cursorRow);
-        else cursorRow=old.nextElementSibling;
-        return;
-      }
-      const node=row(c);
-      rendered.set(node,key);
-      list.insertBefore(node,cursorRow);
-      if(old===cursorRow) cursorRow=old.nextElementSibling;
-      old?.remove();
-    });
+    renderChats(chats);
     offlineNotice();
     if (hits.size) list.append(el("p","Messages","note"));
     hits.forEach(({c,m})=>list.append(row(c,m)));
@@ -416,7 +454,8 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
       list.append(moreRows);
     }
     if (!chats.size && !hits.size) list.append(el("p",query?"No matches":view==="priority"?"No priority conversations":"No conversations","note"));
-    list.scrollTop = mode==="reset"?0:offset;
+    list.scrollTop = mode==="reset" && !restoreFocus?0:offset;
+    restoreFocus?.();
     if(anchor && y!==undefined) {
       const row=[...list.querySelectorAll<HTMLElement>(".row")].find(n=>n.dataset.chat===anchor.dataset.chat);
       if(row) list.scrollTop+=row.getBoundingClientRect().top-y;
@@ -439,12 +478,17 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
     // Keep the existing rows, reading position and both cursors on a failed page.
     if (mode==="more") throw error;
     if (mode==="refresh") return;
-    list.replaceChildren(el("p","Inbox unavailable","note"),button("Retry",()=>load()));
+    if(query) {
+      ++listVersion;
+      list.querySelector(".searching")?.remove();
+      list.append(el("p","Search unavailable","note"),button("Retry",()=>searchAll()));
+    } else list.replaceChildren(el("p","Inbox unavailable","note"),button("Retry",()=>load()));
   }
 }
 function reset() {
   overview.replaceChildren();
   openChat();
+  if(query) {clearTimeout(timer);previewNames([]);}
   for (const b of document.querySelectorAll<HTMLButtonElement>("nav button")) b.setAttribute("aria-pressed",String(!query && b.dataset.view===view));
   void load();
 }
@@ -835,6 +879,20 @@ log.addEventListener("scroll",()=>{
   updateLatest();
 },{passive:true});
 
+// Switching back before the first page returns should join the pending read.
+// A new inbox object, sync or jump target must start a fresh request. Settled
+// pages still belong exclusively to the normal history/scrollback path.
+const openingPages=new WeakMap<Chat,{focus?:string;sync:number;request:Promise<Page<Message>>}>();
+async function firstPage(chat:Chat,focus?:string) {
+  const pending=openingPages.get(chat);
+  if(pending && pending.focus===focus && pending.sync===lastSync) return pending.request;
+  const request=focus ? call<Page<Message>>("context",{chat:chat.id,message:focus})
+    : call<Page<Message>>("messages",{chat:chat.id});
+  openingPages.set(chat,{focus,sync:lastSync,request});
+  try { return await request; }
+  finally { if(openingPages.get(chat)?.request===request) openingPages.delete(chat); }
+}
+
 async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   if (!active) return;
   if(mode!=="first" && paging) {
@@ -858,19 +916,21 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   let loading=0;
   if(mode==="first") {
     log.replaceChildren();
-    // Show text or a known sticker from the inbox. Keep it outside messages and
+    // Show text or one small image already identified by the inbox. Keep it outside messages and
     // recent so the first history page can replace or withdraw it completely.
     let placeholder:HTMLElement=log;
     const m=active.preview;
-    const sticker=m?.attachments?.length===1 && m.attachments[0].type==="sticker";
+    const file=m?.attachments?.length===1 ? m.attachments[0] : undefined;
+    const visual=file && (file.type==="sticker" || (file.type==="image" && file.size && file.size<=256*1024 &&
+      /^image\/(jpeg|png|webp)$/.test(file.mimeType || "")));
     if(!target && !unreadAfter && m?.id && m.chatID===active.id &&
-        (sticker || (m.text && !m.attachments?.length)) && !m.replyPreview?.attachments?.length && !m.senderDeleted &&
+        (visual || (m.text && !m.attachments?.length)) && !m.replyPreview?.attachments?.length && !m.senderDeleted &&
         Number.isFinite(Date.parse(m.timestamp))) {
       speakerLabel=speakerLabels([m]);
       placeholder=el("div","","history-preview");
       placeholder.inert=true;
       const item=article(m,new Map());
-      const image=item.querySelector<HTMLImageElement>(".sticker img");
+      const image=item.querySelector<HTMLImageElement>(".photo img");
       if(image) {image.fetchPriority="high";image.loading="eager";}
       delete item.dataset.id; // Only authoritative history rows can receive actions.
       placeholder.append(item);
@@ -882,15 +942,15 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   }
   try {
     const focus=target?.id || (mode==="first"?unreadAfter:undefined);
-    const context=focus && (mode==="first" || mode==="refresh");
     let p:Page<Message>;
-    if(context) {
-      try { p=await call<Page<Message>>("context",{chat:active.id,message:focus}); }
+    if(mode==="first") {
+      try { p=await firstPage(active,focus); }
       catch(error) {
-        if(target || version!==threadVersion) throw error;
+        if(!focus || target || version!==threadVersion) throw error;
         p=await call<Page<Message>>("messages",{chat:active.id});
       }
-    } else p=await call<Page<Message>>("messages",{chat:active.id,cursor,direction:mode==="forward"?"forward":undefined});
+    } else if(mode==="refresh" && focus) p=await call<Page<Message>>("context",{chat:active.id,message:focus});
+    else p=await call<Page<Message>>("messages",{chat:active.id,cursor,direction:mode==="forward"?"forward":undefined});
     if (version!==threadVersion) return;
     // Catch up across page boundaries. Only keep old history when the two
     // ranges share an ID. A longer gap restarts pagination at the new range.
@@ -972,6 +1032,9 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     else if(mode==="first" || (mode==="refresh" && bottom && !target)) log.scrollTop=log.scrollHeight;
     else restore(position,mode==="older"?top+log.scrollHeight-height:top);
     lastTop=log.scrollTop;
+    // A pending WebKit resize can run before the restored scroll event.
+    // The bottom of a partial page is not the end of the conversation.
+    following=!newer && remaining()<24;
     updateLatest();
     requestAnimationFrame(fillHistory);
   } catch {
@@ -1061,7 +1124,10 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
   header();
   composer();
   const cached=returning || (!hit && !latestOnly && recent.get(c.id));
-  if(cached && (!unreadAfter || cached.position || cached.items.some(m=>m.id===unreadAfter))) {
+  // A cached page ending at the read marker has no unread row to anchor.
+  // Fetch the boundary directly, since newer messages can span many pages.
+  if(cached && (!unreadAfter || cached.position ||
+      cached.items.some((m,i)=>m.id===unreadAfter && i+1<cached.items.length))) {
     messages=cached.items;
     older=cached.older;
     newer=cached.newer;
@@ -1094,10 +1160,20 @@ results.id="results";
 results.hidden=true;
 get("#find").after(results);
 let beforeSearch:Anchor|undefined;
-function searchAll() {
+function searchAll(debounce=false) {
   clearTimeout(timer);
   query=search.value.trim();
   for (const b of document.querySelectorAll<HTMLButtonElement>("nav button")) b.setAttribute("aria-pressed",String(!query && b.dataset.view===view));
+  ++listVersion;
+  if(query) {
+    const term=query.toLowerCase();
+    previewNames(inboxRows.filter(c=>belongs(c) && c.title.toLowerCase().includes(term)).slice(0,100));
+    list.scrollTop=0;
+    if(debounce) {
+      timer=window.setTimeout(()=>void load(),250);
+      return;
+    }
+  }
   void load();
 }
 // The search list and the selected message share one query. Only go back
@@ -1304,7 +1380,7 @@ function clearSearch() {
   searchAll();
 }
 get("#clear-search").onclick=clearSearch;
-search.oninput=()=>{listVersion++;clearTimeout(timer);timer=window.setTimeout(searchAll,250);};
+search.oninput=()=>searchAll(true);
 get("aside form").onsubmit=e=>{e.preventDefault();searchAll();};
 document.onkeydown=e=>{
   if(expired || e.isComposing || document.querySelector("dialog[open]") || get("#accounts").matches(":popover-open")) return;
@@ -1469,13 +1545,13 @@ list.addEventListener("touchend",async()=>{
   try {await load("refresh");}
   finally {pull.hidden=true;pull.textContent="Release to refresh";}
 });
-function sync(foreground=false) {
+function sync(foreground=false,changed?:string[]) {
   if (expired || document.hidden) return;
   lastSync=Date.now();
   const modal=document.querySelector("dialog[open]");
   if(!query && !search.value.trim()) refreshInbox(foreground);
   else if(foreground || catchup) void refreshContacts();
-  if(modal && !catchup) return;
+  if(!catchup && (modal || (changed && active && !changed.includes(active.id)))) return;
   if(original) refreshOriginal=true;
   contexts.length=0;
   if (active && !target && !newer) void historyPage("refresh");
@@ -1610,7 +1686,7 @@ events.addEventListener("ready",e=>{
   else if(listRevision!==e.data) sync(true);
 });
 events.onerror=()=>recent.clear();
-events.onmessage=()=>sync();
+events.onmessage=e=>sync(false,e.data==="refresh"?undefined:JSON.parse(e.data));
 document.addEventListener("visibilitychange",()=>{
   recent.clear();
   watchPresence(active);

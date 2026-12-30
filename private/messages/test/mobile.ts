@@ -282,3 +282,46 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
   await page.screenshot({path:"test/artifacts/"+engine.name()+"-keyboard-measurements.png",scale:"css"});
   assert.deepEqual(errors,[]);
 });
+
+for(const engine of [webkit,chromium]) test(engine.name()+" opens at the first unread after a cached tail",async t=>{
+  const browser=await engine.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(devices["iPhone 13"]);
+  page.setDefaultTimeout(5000);
+  const items=Array.from({length:110},(_,i)=>({
+    id:"m"+i,chatID:"family",timestamp:new Date(Date.UTC(2026,6,4,14,i)).toISOString(),text:"Trail notes "+i
+  }));
+  const chat={accountID:"wa",network:"WhatsApp",direct:true,id:"family",title:"Family"};
+  const calls:string[]=[];
+  let arrived=false;
+  await page.route("**/*",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    const asset=assets.get(path);
+    if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return route.fulfill({status:204});
+    if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/chats") return route.fulfill({json:{items:[arrived?
+      {...chat,preview:items[109],lastReadID:"m29",unreadCount:80}:{...chat,preview:items[29]}]}});
+    if(["/context","/messages","/state"].includes(path)) calls.push(path);
+    if(path==="/messages") return route.fulfill({json:{items:arrived?items.slice(-40):items.slice(0,30)}});
+    if(path==="/context" && req.postDataJSON().message==="m29")
+      return route.fulfill({json:{items:items.slice(12,58),newestCursor:"forward"}});
+    return route.fulfill({json:{}});
+  });
+  await page.goto("https://messages.invalid/");
+  await page.locator("#list .row").tap();
+  await page.locator('article[data-id="m29"]').waitFor();
+  await page.locator("#back").tap();
+  arrived=true;
+  await page.locator('[data-view="all"]').tap();
+  await page.locator("#list .row").filter({hasText:"Trail notes 109"}).tap();
+  await page.locator("#history article[data-id]").first().waitFor();
+  await page.waitForFunction(()=>document.querySelector('article[data-id="m109"],article[data-id="m30"]'));
+  assert.deepEqual(calls,["/messages","/context"]);
+  const divider=page.locator("#history .unread-divider");
+  assert.equal(await divider.evaluate(n=>n.nextElementSibling?.getAttribute("data-id")),"m30");
+  const offset=(await divider.boundingBox())!.y-(await page.locator("#history").boundingBox())!.y;
+  const margin=await divider.evaluate(n=>parseFloat(getComputedStyle(n).scrollMarginTop));
+  assert.ok(Math.abs(offset-margin)<2,"the first unread should sit at the top of the viewport");
+});

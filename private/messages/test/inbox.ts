@@ -92,6 +92,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   let revision=0, gaps=0, olderRequests=0, uploaded="", contextRequests=0;
   let readBatch:object[]|undefined, readerRequests=0;
   let signalEvent:object|undefined, requestFailed=false;
+  let otherChanged=false;
   let wake: (()=>void)|undefined;
   const sent: Array<{body:string;url?:string;"m.relates_to"?:{"m.in_reply_to"?:{event_id:string}}}> = [];
   const unexpected:string[]=[];
@@ -136,6 +137,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
           wake=()=>{clearTimeout(timeout);resolve();};
           res.once("close",wake);
         });
+      }
+      if(otherChanged) {
+        otherChanged=false;
+        return json({next_batch:"s"+revision,rooms:{join:{[group]:joined[group]}}});
       }
       if(readBatch) {
         const read_updates=readBatch;
@@ -417,6 +422,13 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.deepEqual(refreshes,[]);
   t.diagnostic("500 read updates, 3 visible outbound messages, 0 history/inbox requests, event to next animation frame ms: "+
     await page.evaluate(()=>performance.getEntriesByName("receipt-frame")[0].duration));
+  const updated=page.waitForResponse("**/chats");
+  page.on("request",track);
+  otherChanged=true;
+  revision++; wake?.();
+  await updated;
+  page.off("request",track);
+  assert.deepEqual(refreshes,["/chats"],"background chat refreshed the open timeline");
   assert.equal(await article("sticker").count(),1);
   await article("sticker").scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);

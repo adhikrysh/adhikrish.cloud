@@ -54,6 +54,7 @@ test("only WhatsApp peers in verified rooms trigger typing without refreshing hi
     if (stream.split("\n\n").slice(0,-1).filter(frame=>frame.startsWith("event: incoming")).length===2) break;
   }
   const frames=stream.split("\n\n").filter(frame=>frame.includes("data:") && !frame.startsWith("event: ready"));
+  assert.equal(frames.splice(frames.findIndex(f=>f.startsWith("data: ")),1)[0],"data: "+JSON.stringify([chat]));
   assert.equal(frames.pop(),"event: incoming\ndata: "+JSON.stringify({chat,priority:false,title:"WhatsApp",body:"private preview"}));
   assert.equal(frames.pop(),"event: incoming\ndata: "+JSON.stringify({chat,priority:true,title:"WhatsApp",body:"private preview"}));
   assert.deepEqual(frames,[true,false,true].map(typing=>"event: typing\ndata: "+JSON.stringify({chat,typing})));
