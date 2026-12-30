@@ -23,7 +23,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
       .setIssuer(issuer).setAudience(audience).setExpirationTime(expiry).sign(privateKey);
   const owner = await sign({email:"owner"}), monitor = await sign({common_name:"monitor"});
   const headers = (token: string) => ({"cf-access-jwt-assertion": token});
-  const first = "!chat0:messages.invalid", unrelated = "!other:messages.invalid";
+  const first = "!chat0:messages.invalid", group="!chat1:messages.invalid", unrelated = "!other:messages.invalid";
   const self = "@owner:messages.invalid", bot = "@whatsappbot:messages.invalid";
   const now = Date.now();
   function message(id: string, body: string, offset: number, mine = false, extra = {}) {
@@ -49,7 +49,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
     message("plain","Can we switch to video?",-1390000),
     message("videoCall","Incoming video call. Use the WhatsApp app to answer.",-1100000,false,{"com.beeper.action_message":{type:"call",call_type:"video"}}),
     ...lines.map((line,i)=>({...message(String(i),line,(i-6)*120000,i%2===1,
-      i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {}),unsigned:i===1?{transaction_id:"pending"}:undefined})),
+      i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {}),unsigned:i===1?{transaction_id:"pending"}:i===4?{sender_deleted:true,"m.relations":{"m.replace":{content:{"m.new_content":{msgtype:"m.text",body:"Meet at platform five?"}}}}}:undefined})),
     {...message("sticker","Sticker",0,true),type:"m.sticker",content:{"m.relates_to":{"m.in_reply_to":{event_id:"$2"}},body:"Sticker",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}}},
     {...message("restored","Old sticker",0,false,{msgtype:"m.notice","fi.mau.whatsapp.failed_media":{type:"m.sticker"}}),
       unsigned:{"m.relations":{"m.replace":{origin_server_ts:now,content:{"m.new_content":{
@@ -90,6 +90,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   joined["!space:messages.invalid"]={state:{events:[{...fakeBridge,sender:bot},{type:"m.room.create",state_key:"",sender:bot,content:{type:"m.space"}}]}};
   let online=false;
   let revision=0, gaps=0, olderRequests=0, uploaded="", contextRequests=0;
+  let readBatch:object[]|undefined, readerRequests=0;
   let signalEvent:object|undefined, requestFailed=false;
   let wake: (()=>void)|undefined;
   const sent: Array<{body:string;url?:string;"m.relates_to"?:{"m.in_reply_to"?:{event_id:string}}}> = [];
@@ -102,6 +103,8 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
     const url = new URL(req.url!,"http://localhost");
     const path = decodeURIComponent(url.pathname);
     const json = (value: unknown) => res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(value));
+    if(path==="/privacy") return json({read_receipts:"none"});
+    if(path.match(/^\/rooms\/!chat(0|2|5):messages\.invalid\/presence$/)) return json({online:true,expires_at:Date.now()+60000});
     if(path==="/health") return json({connected:online});
     assert.equal(req.headers.authorization,undefined);
     let body="";
@@ -134,6 +137,11 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
           res.once("close",wake);
         });
       }
+      if(readBatch) {
+        const read_updates=readBatch;
+        readBatch=undefined;
+        return json({next_batch:"s"+revision,read_updates});
+      }
       const changes = since==="s"+revision ? {} : {[first]:{timeline:{events:signalEvent?[signalEvent]:history.slice(-1)}}};
       return json({next_batch:"s"+revision, rooms:{join:changes}});
     }
@@ -153,7 +161,17 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
       const start=Math.max(0,before-29);
       return json({chunk:history.slice(start,before).reverse(),end:start?String(start):"gap"});
     }
-    if (path==="/rooms/!chat1:messages.invalid/messages" || path==="/rooms/!hidden:messages.invalid/messages") return json({chunk:[]});
+    if(path==="/rooms/"+group+"/messages") return json({chunk:[
+      {...message("plan","Meet by the lake at seven?",-1320000,true),room_id:group,read_count:2}
+    ]});
+    if(path==="/rooms/"+group+"/event/$plan/readers") {
+      readerRequests++;
+      return json({readers:[
+        {id:"@whatsapp_456:messages.invalid",name:"Taylor (WA)",ts:now-120000},
+        {id:"@whatsapp_789:messages.invalid",name:"Nina Ellis",ts:now-180000}
+      ]});
+    }
+    if(path==="/rooms/!hidden:messages.invalid/messages") return json({chunk:[]});
     if (path==="/search") {
       assert.equal(req.method,"POST");
       const search=JSON.parse(body).search_categories.room_events;
@@ -259,11 +277,16 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   const browser=await (mobile ? webkit : chromium).launch();
   t.after(()=>browser.close());
   const page=await browser.newPage(mobile ? devices["iPhone 13"] : {viewport:{width:1280,height:840}});
+  const shot=(name:string)=>page.screenshot({path:"test/artifacts/"+name+(mobile?"-phone":"-desktop")+".png",scale:"css"});
   // Force the live failure to arrive before the attachment response on mobile.
-  if(mobile) await page.addInitScript(()=>{
+  await page.addInitScript(()=>{
     window.EventSource=class extends EventSource {
       constructor(url:string|URL,options?:EventSourceInit) {
         super(url,options);
+        this.addEventListener("reads",()=>{
+          performance.mark("receipt-start");
+          requestAnimationFrame(()=>performance.measure("receipt-frame","receipt-start"));
+        },true);
         this.addEventListener("sendstatus",event=>{
           if(JSON.parse(event.data).message==="$sent2") document.body.dataset.attachmentStatus="received";
         });
@@ -314,6 +337,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   if(mobile) await page.screenshot({path:"test/artifacts/list.png",scale:"css"});
   await action("Accounts");
   await page.locator("#accounts .good").waitFor();
+  await page.getByText("Read receipts off",{exact:true}).waitFor();
   await page.screenshot({path:"test/artifacts/accounts-"+(mobile?"phone":"desktop")+".png",scale:"css"});
   await action("Accounts");
   assert.equal(reads.length,0,"previewing the first chat should not mark it read");
@@ -329,6 +353,24 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   }
   await action("Unread");
   await select("Sunday ride");
+  await article("plan").waitFor();
+  assert.equal(readerRequests,0);
+  assert.equal(await page.locator("#presence").isVisible(),false);
+  assert.ok(await page.evaluate(()=>{
+    const center=(s:string)=>{ const r=document.querySelector(s)!.getBoundingClientRect();return r.top+r.height/2; };
+    const title=center("#identity strong");
+    return ["#identity .avatar","#actions button"].every(s=>Math.abs(center(s)-title)<2);
+  }),"single line header controls must share one center line");
+  await shot("group-reads");
+  await action("Read by 2");
+  await page.locator(".reader-list time").first().waitFor();
+  assert.equal(readerRequests,1);
+  assert.deepEqual(await page.locator(".reader-list span").allTextContents(),["Taylor","Nina Ellis"]);
+  assert.equal(await page.locator(".reader-list time").first().getAttribute("datetime"),new Date(now-120000).toISOString());
+  assert.ok(await page.locator(".reader-list p").evaluateAll(rows=>rows.every(row=>
+    row.querySelector("span")!.getBoundingClientRect().right+8<row.querySelector("time")!.getBoundingClientRect().left)));
+  await shot("readers");
+  await action("Close");
   await back();
   await action("All");
   await select("Mira Shah");
@@ -344,10 +386,36 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.doesNotMatch(await article("restored").locator("time").innerText(),/edited/);
   assert.match(await article("changed").innerText(),/After/);
   assert.match(await article("changed").locator("time").innerText(),/edited/);
+  await page.locator("#presence").filter({hasText:"online"}).waitFor();
   assert.equal(await article("1").locator(".delivery.accepted").count(),1,"local send awaiting confirmation");
   for(const id of ["3","sticker","answer"]) {
     assert.equal(await article(id).locator(".delivery.sent").count(),1,"synced WhatsApp history is already sent: "+id);
   }
+  const retained=article("4");
+  assert.match(await retained.innerText(),/Meet at platform five\?.*deleted/s);
+  assert.equal(await retained.locator("button").count(),0);
+  assert.equal(await retained.getAttribute("aria-haspopup"),null);
+  assert.ok(await retained.evaluate(n=>n.classList.contains("withdrawn")));
+  const imageBefore=await article("photo").locator("img").elementHandle();
+  const refreshes:string[]=[];
+  const track=(request:{url():string})=>{
+    const path=new URL(request.url()).pathname;
+    if(["/messages","/chats"].includes(path)) refreshes.push(path);
+  };
+  page.on("request",track);
+  readBatch=Array.from({length:500},(_,i)=>({room:first,id:i<4?["$3","$answer","$4","$5"][i]:"$old"+i,read_count:1}));
+  revision++; wake?.();
+  await article("answer").locator(".delivery.read").waitFor();
+  assert.equal(await article("3").locator(".delivery.read").count(),1);
+  assert.equal(await retained.locator(".delivery").count(),0);
+  assert.equal(await article("sticker").locator(".delivery.sent").count(),1);
+  assert.ok(await imageBefore.evaluate(img=>img.isConnected));
+  await retained.evaluate(n=>n.scrollIntoView({block:"center"}));
+  await shot("receipts");
+  page.off("request",track);
+  assert.deepEqual(refreshes,[]);
+  t.diagnostic("500 read updates, 3 visible outbound messages, 0 history/inbox requests, event to next animation frame ms: "+
+    await page.evaluate(()=>performance.getEntriesByName("receipt-frame")[0].duration));
   assert.equal(await article("sticker").count(),1);
   await article("sticker").scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth);
@@ -368,7 +436,6 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await sticker.locator(".bubble").screenshot({path:"test/artifacts/sticker-reply-"+(mobile?"phone":"desktop")+".png",scale:"css"});
   await article("voice").scrollIntoViewIfNeeded();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  const shot=(name:string)=>page.screenshot({path:"test/artifacts/"+name+(mobile?"-phone":"-desktop")+".png",scale:"css"});
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".photo img")?.naturalWidth &&
     document.querySelector<HTMLImageElement>("#identity .avatar img")?.naturalWidth);
   assert.ok(await article("answer").evaluate(el=>el.classList.contains("mine")));
@@ -399,7 +466,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.deepEqual(reads,[],"opening a chat or playing media must not mark read");
   assert.ok(await page.evaluate(()=>{
     const center=(s:string)=>{ const r=document.querySelector(s)!.getBoundingClientRect();return r.top+r.height/2; };
-    const title=center("#identity strong");
+    const title=center("#identity .chat-labels");
     return ["#identity .avatar","#actions button"].every(s=>Math.abs(center(s)-title)<2);
   }),"header controls must share one center line");
   await page.locator("#file").setInputFiles({name:"lake.jpg",mimeType:"image/jpeg",buffer:readFileSync("test/fixtures/lake.jpg")});

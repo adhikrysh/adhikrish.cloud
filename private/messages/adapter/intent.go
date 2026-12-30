@@ -26,11 +26,31 @@ func (i *intent) SendMessage(ctx context.Context, r id.RoomID, t event.Type, c *
 			e.ID = i.GenerateDeterministicEventID(r, m.Room, m.ID, m.PartID)
 		}
 	}
-	if err := i.Import(ctx, e); err != nil {
+	retain := t == event.EventRedaction && i.senderRevoke(ctx, c, x)
+	if err := i.write(ctx, func(tx *sql.Tx) error { return insertEvent(tx, e, retain) }); err != nil {
 		return nil, err
 	}
 	return &mx.RespSendEvent{EventID: e.ID}, nil
 }
+
+// A fallback bot intent can impersonate the original sender. Require the
+// remote actor as well as the local intent to match the mapped message.
+func (i *intent) senderRevoke(ctx context.Context, c *event.Content, x *b.MatrixSendExtra) bool {
+	if i.br == nil || i.br.Network.GetName().NetworkID != "whatsapp" || x == nil || x.MessageMeta == nil || i.user == i.Owner || i.user == i.bot {
+		return false
+	}
+	remote := b.GetRemoteEventFromContext(ctx)
+	if remote == nil || remote.GetType() != b.RemoteEventMessageRemove {
+		return false
+	}
+	if del, ok := remote.(b.RemoteDeleteOnlyForMe); ok && del.DeleteOnlyForMe() {
+		return false
+	}
+	actor := remote.GetSender()
+	m := x.MessageMeta
+	return !actor.IsFromMe && actor.Sender != "" && actor.Sender == m.SenderID && !m.IsDoublePuppeted && m.SenderMXID == i.user && m.MXID == c.AsRedaction().Redacts
+}
+
 func (i *intent) SendState(ctx context.Context, r id.RoomID, t event.Type, k string, c *event.Content, ts time.Time) (*mx.RespSendEvent, error) {
 	e := &event.Event{RoomID: r, Sender: i.user, Type: t, StateKey: &k, Content: *c}
 	if !ts.IsZero() {
@@ -248,10 +268,10 @@ func putAccount(tx *sql.Tx, r id.RoomID, k string, v any) error {
 func receipt(tx *sql.Tx, r id.RoomID, user id.UserID, key id.EventID, ts int64) error {
 	_, err := tx.Exec(`INSERT INTO receipts VALUES(?,?,?,?) ON CONFLICT(room,user) DO UPDATE SET event_id=excluded.event_id,ts=excluded.ts
  WHERE (SELECT (ts,seq)>=(SELECT ts,seq FROM events WHERE id=receipts.event_id) FROM events WHERE id=excluded.event_id)`, r, user, key, ts)
-	if err != nil {
-		return err
-	}
-	return changed(tx, r)
+	// Owner reads already change account data and batches change the
+	// timeline. Ghost positions don't affect our inbox or prove who
+	// read an individual message. Exact reads have their own sync cursor.
+	return err
 }
 func (i *intent) MarkRead(ctx context.Context, r id.RoomID, key id.EventID, ts time.Time) error {
 	return i.write(ctx, func(tx *sql.Tx) error { return i.markRead(tx, r, key, ts) })

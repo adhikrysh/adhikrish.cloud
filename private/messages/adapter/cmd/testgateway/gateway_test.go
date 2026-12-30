@@ -23,6 +23,14 @@ import (
 	"messages/adapter"
 )
 
+type fixtureSignals struct{}
+
+func (fixtureSignals) Privacy(context.Context) string { return "none" }
+
+func (fixtureSignals) Presence(context.Context, id.RoomID) adapter.Presence {
+	return adapter.Presence{LastSeen: 3000, ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}
+}
+
 func TestGateway(t *testing.T) {
 	const host = "messages.invalid"
 	const bot = "@whatsappbot:" + host
@@ -129,6 +137,7 @@ func TestGateway(t *testing.T) {
 	db.Owner = "@owner:" + host
 	sock := filepath.Join(dir, "adapter.sock")
 	done := make(chan error, 1)
+	db.Signals = fixtureSignals{}
 	go func() { done <- db.Serve(ctx, sock) }()
 	for {
 		if _, err := os.Stat(sock); err == nil {
@@ -353,6 +362,13 @@ func TestGateway(t *testing.T) {
 	}
 	put("removeOriginal", "m.room.redaction", peer, 8200, map[string]any{"redacts": "$before"})
 	verify("removed")
+	put("post", "m.room.message", string(db.Owner), 8300, map[string]any{"msgtype": "m.text", "body": "Meet by the lake"})
+	for _, ts := range []int64{8500, 8400, 8600} {
+		if err = db.RecordReads(ctx, chat, []id.EventID{"$post"}, id.UserID(peer), time.UnixMilli(ts)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify("receipts")
 	t.Log("a failed send left the marker untouched, a confirmed reply advanced it through the reply only with the tab closed")
 	cancel()
 	select {

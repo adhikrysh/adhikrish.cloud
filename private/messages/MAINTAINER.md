@@ -28,6 +28,8 @@ browser                        static files from Cloudflare
 | `/personal` | [drafts, local pin overrides and saved message references](adapter/personal.go) |
 | `/send`, `/edit`, `/react`, `/delete` | an operation with a unique transaction ID |
 | `/upload`, `/media` | local bytes, including range requests for playback |
+| `/privacy`, `/presence` | read-only WhatsApp settings and short-lived direct chat presence |
+| `/readers` | participants and first confirmed read times for one group message |
 | `/health` | connector status and database access |
 
 [call cards](client.ts) use only structured voice and video events from the
@@ -43,7 +45,7 @@ passes the [automated alert filter](ui.ts). older chats remain in unread.
 the [history viewport](inbox.css) starts at the header divider on desktop
 and mobile. keep spacing inside the scrolling area.
 a double-click on an inbox row opens read, pin and archive actions. on phones
-the conversation list stays visible until a chat is selected.
+swipe left to pin or unpin and right to archive or restore. tap undo to reverse an archive change.
 
 the [gateway](matrix.ts) distinguishes media recovery from user edits.
 only explicit sticker metadata restores a sticker from a failed download.
@@ -72,6 +74,17 @@ time and relationships. Messages, edits, reactions and participants are SQL
 views. Read positions, tags, pending sends and media have separate tables.
 History sorts by timestamp then local sequence. A late import changes the
 timeline without pretending an old message just arrived.
+
+[remote_reads](adapter/reads.go) stores the earliest explicit WhatsApp read
+per outbound event and participant. [match](adapter/cmd/whatsapp/reads.go)
+by account, chat, sender and message ID. the third sync cursor carries read
+changes without rebuilding rooms. [presence](adapter/cmd/whatsapp/presence.go)
+expires in memory. an empty result means unknown.
+
+[sender revokes](adapter/intent.go) flag previously received incoming text.
+show its latest valid edit in dark red. keep normal redaction for media,
+expiring messages, owner deletions and unverified actors. this cannot recover
+text already erased.
 
 the [gateway](matrix.ts) shows a waiting clock only for a local send with a
 transaction ID. WhatsApp history and linked device messages start as sent.
@@ -158,8 +171,11 @@ depend on browser support. sending always takes a separate action.
    to find the WhatsApp ID to quote. [The connector sends it](https://github.com/mautrix/whatsapp/blob/5175488/pkg/connector/handlematrix.go#L139).
 4. Success advances the local read marker through $B, even after closing the
    tab. A later message stays unread. Opening a chat and failed sends leave
-   the marker alone. A delivery receipt is a separate event. Never replay
-   an uncertain send automatically.
+   the marker alone. [implicit reads](adapter/runner/run.go) are disabled.
+   after confirmation, [request a WhatsApp read](adapter/reads.go) through
+   the last incoming message at submission. skip unknown privacy or ambiguous
+   targets. phone sync is best effort. other clients control their own reads.
+   never replay an uncertain send automatically.
 
 the adapter returns success only after storing the bridge confirmation.
 on timeout or lost response, manual retry reuses the transaction ID and
@@ -193,9 +209,18 @@ closing the sheet stops remaining copies. a send already in flight may finish.
   start a second copy of its session. The link command
   is only for an empty account. Telegram has a separate executable and
   offline startup tests. The current gateway serves WhatsApp.
-- For a build, run `docker build --target whatsapp -t messages-whatsapp:local adapter`.
-  Install the gateway files on the node, then run messages-gateway.sh.
-  Browser releases use [GitHub Actions](../../.github/workflows/messages.yml).
+- from the repo root, run `bash private/infra/scripts/messages-release.sh stage <user@node> <relative-dir> <sha>`
+  over Tailscale. use the same arguments with `activate`, then `check`.
+  [stage](../infra/scripts/messages-release.sh) tests a private database copy,
+  builds the image and installs the gateway. activation briefly stops the
+  single login, verifies a local snapshot, then switches and probes. keep
+  `.releases/<sha>/previous` private. activation failure reverts code.
+- verify connectivity, history, media and one login before merging to main
+  for [browser deployment](../../.github/workflows/messages.yml). if needed,
+  revert the browser commit and use `rollback` with the activated sha.
+  it preserves newer data. use only for backward-compatible schema changes.
+- benchmark 50 rows from 50,000 synthetic messages over the private socket
+  in `adapter/` with `go test -tags 'fts5 goolm' -run '^$' -bench BenchmarkHistory -benchtime=200x ./cmd/testgateway`.
 - Run `npm run check && npm test && npm run build` here. In `adapter/` run
   `go test -tags 'fts5 goolm' ./...`. [The round trip](adapter/runner/roundtrip_test.go)
   substitutes the network so tests cannot message real contacts.

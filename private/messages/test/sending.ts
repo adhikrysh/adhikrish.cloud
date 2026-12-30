@@ -218,6 +218,10 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   await tiles.nth(1).press("Alt+ArrowLeft");
   assert.equal(await photo.getAttribute("src"),src);
   assert.ok(await tiles.first().evaluate(n=>document.activeElement===n));
+  // Reordering can recreate images. Measure only after the new tiles have
+  // decoded and WebKit has laid them out at their final widths.
+  await page.locator("#attached img").evaluateAll(images=>Promise.all(images.map(image=>(image as HTMLImageElement).decode())));
+  await tiles.first().waitFor({state:"visible"});
   const first=(await tiles.first().boundingBox())!,last=(await tiles.last().boundingBox())!;
   const x=first.x+first.width/2,y=first.y+first.height*.75;
   await page.mouse.move(x,y);

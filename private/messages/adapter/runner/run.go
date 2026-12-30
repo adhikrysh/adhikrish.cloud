@@ -70,6 +70,12 @@ func Open(configPath, dataDir, owner string, network bridgev2.NetworkConnector) 
 	dbOwner := "megabridge/mautrix-" + network.GetName().NetworkID
 	log := zerolog.Nop()
 	if network.GetName().NetworkID == "whatsapp" {
+		// bridgev2 otherwise sends a read before even attempting a message,
+		// edit, reaction or deletion. Only confirmed new messages qualify.
+		network.GetCapabilities().ImplicitReadReceipts = false
+		if network.GetCapabilities().ImplicitReadReceipts {
+			return nil, nil, errors.New("cannot disable implicit WhatsApp reads")
+		}
 		diag, diagErr := newMediaDiagnostics()
 		if diagErr != nil {
 			return nil, nil, diagErr
@@ -96,7 +102,7 @@ func Open(configPath, dataDir, owner string, network bridgev2.NetworkConnector) 
 
 // Keep the existing bridge namespace private to this owner. Upstream
 // Start() would otherwise connect every account present in the database.
-func start(ctx context.Context, br *bridgev2.Bridge, owner id.UserID) error {
+func start(ctx context.Context, br *bridgev2.Bridge, s *adapter.Store, observe ObserveLogin) error {
 	if err := br.StartConnectors(ctx); err != nil {
 		return err
 	}
@@ -105,20 +111,31 @@ func start(ctx context.Context, br *bridgev2.Bridge, owner id.UserID) error {
 		return err
 	}
 	for _, u := range users {
-		if u != owner {
+		if u != s.Owner {
 			return errors.New("unexpected account owner in connector database")
 		}
 	}
-	if err = br.StartLogins(ctx); err != nil {
+	// Attach passive observers before Connect can deliver the offline backlog.
+	active, err := br.GetUsersToStart(ctx)
+	if err != nil {
 		return err
 	}
+	if observe != nil {
+		for _, u := range active {
+			for _, login := range u.GetUserLogins() {
+				observe(ctx, login, s)
+			}
+		}
+	}
+	br.StartLoginsForUsers(ctx, active)
 	go br.PostStart(ctx)
 	return nil
 }
 
+type ObserveLogin func(context.Context, *bridgev2.UserLogin, *adapter.Store)
 type LinkAccount func(context.Context, *bridgev2.Bridge, id.UserID) error
 
-func Main(network bridgev2.NetworkConnector, afterInit func(), linkAccount LinkAccount, background func(context.Context, *bridgev2.Bridge, *adapter.Store)) {
+func Main(network bridgev2.NetworkConnector, afterInit func(), linkAccount LinkAccount, observe ObserveLogin, background func(context.Context, *bridgev2.Bridge, *adapter.Store)) {
 	syscall.Umask(0077)
 	config := flag.String("config", "config.yaml", "resolved upstream config")
 	data := flag.String("data", "/store", "application storage")
@@ -154,7 +171,7 @@ func Main(network bridgev2.NetworkConnector, afterInit func(), linkAccount LinkA
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "link failed or refused. confirm both the login and device stores are empty")
 		}
-	} else if err = start(br.Log.WithContext(ctx), br, s.Owner); err == nil {
+	} else if err = start(br.Log.WithContext(ctx), br, s, observe); err == nil {
 		if background == nil {
 			err = s.Serve(ctx, *socket)
 		} else {

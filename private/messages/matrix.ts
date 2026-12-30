@@ -16,7 +16,7 @@ export {Invalid};
 
 type Event = {
   event_id: string; room_id: string; sender: string; origin_server_ts: number;
-  type: string; content: Record<string, any>; unsigned?: Record<string, any>;
+  read_count?:number; type: string; content: Record<string, any>; unsigned?: Record<string, any>;
 };
 
 function sendBody(input: Record<string, any>) {
@@ -139,6 +139,8 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       senderAvatar:!self.has(event.sender) && index.rooms.get(room)?.direct===false
         ? localMedia.exec(event.unsigned?.sender_avatar)?.[1] : undefined,
       replyPreview:quote(event,room,linkedMessageID),
+      senderDeleted:!self.has(event.sender) && content.msgtype==="m.text" && event.unsigned?.sender_deleted===true || undefined,
+      readCount:self.has(event.sender) && Number.isSafeInteger(event.read_count) && event.read_count!>0 ? event.read_count : undefined,
       ...permissions(event,index?.rooms.get(room),self),
       // Only local sends wait for a bridge status. History can also use the owner ID.
       status:event.sender===owner && event.unsigned?.transaction_id ? "accepted" : self.has(event.sender) ? "sent" : undefined,
@@ -214,6 +216,10 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
     const cursor = typeof input.cursor==="string" ? input.cursor : "";
     const query = typeof input.query==="string" ? input.query.trim() : "";
     if (input.account && input.account !== "whatsapp") throw new Invalid();
+    if (route==="/privacy") {
+      const {read_receipts}=await request("/privacy","GET",undefined,signal,5000);
+      return {readReceipts:read_receipts==="all" || read_receipts==="none" ? read_receipts : undefined};
+    }
     if (route==="/personal") {
       const {field,message,value}=input;
       if (field===undefined) {
@@ -269,6 +275,25 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
     const room="/rooms/"+enc(chat.id);
     const event=input.message;
     switch (route) {
+      case "/presence": {
+        if (chat.direct!==true) throw new Invalid();
+        const {online,last_seen,expires_at}=await request(room+"/presence","GET",undefined,signal,5000);
+        if (!Number.isSafeInteger(expires_at) || expires_at<=Date.now()) return {};
+        if (online===true) return {online:true,expiresAt:expires_at};
+        if (!Number.isSafeInteger(last_seen) || last_seen<1 || last_seen>Date.now()) return {};
+        return {lastSeen:new Date(last_seen).toISOString(),expiresAt:expires_at};
+      }
+      case "/readers": {
+        if (chat.direct!==false || !id(event) || !event.startsWith("$")) throw new Invalid();
+        const {readers}=await request(room+"/event/"+enc(event)+"/readers");
+        const items=[];
+        for(const entry of readers) {
+          if(!id(entry.id) || self.has(entry.id) || !Number.isSafeInteger(entry.ts) || entry.ts<=0) continue;
+          const name=names.sender(entry.id,entry.name);
+          items.push({name:/^lid-/.test(name)?"Participant":name,timestamp:new Date(entry.ts).toISOString()});
+        }
+        return {items};
+      }
       case "/edit": case "/delete": case "/react": case "/unreact":
         return operate(route,input,chat,self,request);
       case "/avatar": {

@@ -2,8 +2,9 @@ import * as connection from "./connection.ts";
 import { type Message, type Chat, type Account, type Page,
   get, linkedText, clock, date, today, unread, priority, automatedAlert, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
 
-import {call, bindMessage, clearSelection, gesture, chatActions, messageActions, appendReactions, sendFailure} from "./actions.ts";
+import {call, bindMessage, clearSelection, gesture, chatActions, messageActions, appendReactions} from "./actions.ts";
 
+import {delivery,readUpdates,mergeReads,watchPresence,showPrivacy} from "./receipts.ts";
 import {attachment} from "./media.ts";
 
 import {browse,loadPersonal} from "./browse.ts";
@@ -66,6 +67,10 @@ function notify(chat:string,important:boolean) {
   alertTimer=window.setTimeout(()=>banner.hidden=true,5000);
 }
 // The account filter applies to both streams and cross-network search.
+const privacyLabel=el("small");
+get("#accounts").addEventListener("toggle",()=>{
+  if(get("#accounts").matches(":popover-open")) void showPrivacy(privacyLabel);
+});
 function filters() {
   const menu=get("#accounts");
   const refresh=button("Refresh accounts",()=>checkAccounts(true),"refresh");
@@ -92,6 +97,7 @@ function filters() {
     const online=a.status==="connected";
     item.append(badge,el("span",label(a)),el("small",online?"connected":"offline",online?"good":"bad"));
     menu.append(item);
+    if(a.accountID==="whatsapp") menu.append(privacyLabel);
     if(!online && a.accountID==="whatsapp") menu.append(el("p","To link WhatsApp, open the private pairing window on your Mac and scan the code in Linked Devices."));
   }
   if(!accounts.size) menu.append(el("p",checking?"Checking accounts…":"Couldn’t load accounts. Try refreshing."));
@@ -106,12 +112,14 @@ function showPreview(node:HTMLElement,c:Chat,hit?:Message) {
   const d=!hit && !query ? drafts.get(c.id) : undefined;
   const m=hit || c.preview;
   node.hidden=false;
+  node.classList.remove("withdrawn");
   if(d && (d.text.trim() || d.reply || d.files?.length)) {
     const type=d.files?.[0]?.file.type.split("/")[0];
     const label=type==="image"?"Photo":type==="video"?"Video":d.files?.length?"Attachment":"Reply";
     node.replaceChildren(el("em","Draft: "),d.text.trim() || label);
   } else if(m) {
     const sender=m.isSender ? "You" : !c.direct && m.senderName;
+    node.classList.toggle("withdrawn",!!m.senderDeleted);
     highlighted(node,(sender && !m.callType ? sender+": " : "")+preview(m),query);
   } else node.hidden=true;
 }
@@ -176,8 +184,8 @@ function row(c:Chat,hit?:Message) {
   if (sameNetwork.length>1) line.insertBefore(el("small",source(c).split(" / ").slice(1).join(" / ")),line.querySelector("time"));
   b.append(avatar(c),caption);
   b.title = source(c);
-  gesture(b,right=>change(c,right?"unread":"archive",right?!unread(c):!c.isArchived),
-    right=>right?(unread(c)?"Read":"Unread"):(c.isArchived?"Restore":"Archive"));
+  if(!hit) gesture(b,right=>change(c,right?"archive":"pin",right?!c.isArchived:!c.isPinned,false,b),
+    right=>right?(c.isArchived?"Restore":"Archive"):(c.isPinned?"Unpin":"Pin"));
   return b;
 }
 function selectRow() {
@@ -232,7 +240,7 @@ function offlineNotice() {
 async function checkAccounts(force=false) {
   if(checking || (!force && Date.now()-accountsAsOf<60000)) return;
   checking=true;
-  if(force) filters();
+  if(force) { filters(); void showPrivacy(privacyLabel); }
   try {
     const data=await call<Account[]>("accounts");
     accounts.clear();
@@ -458,13 +466,16 @@ function header() {
     }
   }
   // Keep the avatar and action targets mounted across preview and read updates.
-  const identity=get("#identity"), key=JSON.stringify([c.id,c.title,c.avatar,c.network]);
+  const identity=get("#identity"), key=JSON.stringify([c.id,c.title,c.avatar,c.network,c.direct]);
   if(rendered.get(identity)===key) {showTyping();return;}
   rendered.set(identity,key);
   const caption = el("div","","caption");
   const labels=el("span","","chat-labels"), typing=el("small","typing…");
   typing.id="typing";
-  labels.append(el("strong",c.title),typing);
+  const presence=el("small");
+  presence.id="presence";
+  presence.hidden=true;
+  labels.append(el("strong",c.title),typing,presence);
   caption.append(avatar(c),labels);
   const details=button("Conversation details",()=>{
     const c=active!;
@@ -479,6 +490,7 @@ function header() {
   details.title="Conversation details";
   details.replaceChildren(caption);
   identity.replaceChildren(details);
+  watchPresence(c);
   showTyping();
   get("#actions").replaceChildren(button("Search conversation",()=>toggleFind(),"search"));
 }
@@ -488,18 +500,26 @@ function clearUndo() {
   document.querySelector(".archive-undo")?.remove();
 }
 document.addEventListener("sessionexpired",clearUndo);
-async function change(c:Chat,field:string,value:boolean,undo=false) {
+async function change(c:Chat,field:string,value:boolean,undo=false,swiped?:HTMLElement) {
   for (const b of get("#actions").querySelectorAll("button")) b.disabled=true;
+  let leave:Animation|undefined;
   try {
+    if(field==="archive" && swiped?.isConnected && !query && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      leave=swiped.animate([{translate:swiped.style.translate,opacity:1},{translate:"100% 0",opacity:0}],
+        {duration:150,easing:"ease-out",fill:"forwards"});
+    }
     if(field==="pin") await call("personal",{chat:c.id,field,value});
     else await call("state",{chat:c.id,field,value,message:c.preview?.id});
     if(expired) return;
     if(field==="archive") {
+      await leave?.finished.catch(()=>{});
+      if(expired) return;
       clearUndo();
       if(!undo) {
-        const notice=el("div",value?"Chat archived":"Chat restored","archive-undo");
+        const notice=el("div","","archive-undo");
         notice.setAttribute("role","status");
-        notice.append(button("Undo",()=>{clearUndo();void change(c,field,!value,true);}));
+        notice.setAttribute("aria-label",value?"Chat archived":"Chat restored");
+        notice.append(button("Undo",()=>{clearUndo();void change(c,field,!value,true);},"undo"));
         document.body.append(notice);
         undoTimer=window.setTimeout(clearUndo,6000);
       }
@@ -520,6 +540,11 @@ async function change(c:Chat,field:string,value:boolean,undo=false) {
     if (active?.id===c.id) { header(); receipt.textContent="Couldn’t update this chat. Check the account and try again."; }
     else { header(); list.prepend(el("p","Couldn’t update "+c.title,"bad")); }
   } finally {
+    if(swiped) {
+      leave?.cancel();
+      swiped.style.removeProperty("translate");
+      swiped.inert=false;
+    }
     for(const b of get("#actions").querySelectorAll("button")) b.disabled=false;
   }
 }
@@ -551,33 +576,6 @@ function quote(m?:Message) {
   else block.textContent="Earlier message";
   return block;
 }
-// A receipt should never detach a playing video or refetch a decoded photo.
-function delivery(item:HTMLElement,m:Message) {
-  if(!m.isSender) return;
-  const state=m.status || "";
-  if((item.dataset.delivery || "")===state && state!=="failed") return;
-  item.dataset.delivery=state;
-  item.querySelector(".send-failed")?.remove();
-  const time=item.querySelector(".bubble > p > time")!;
-  time.querySelector(".delivery")?.remove();
-  if(!m.callType && m.status && m.status!=="failed") {
-    const labels={accepted:"Waiting for WhatsApp",sent:"Sent",delivered:"Delivered"};
-    const status=el("span","","delivery "+m.status);
-    status.title=labels[m.status];
-    status.setAttribute("aria-label",status.title);
-    status.setAttribute("role","img");
-    time.append(status);
-  }
-  if(m.status==="failed") {
-    const warning=button("!",()=>sendFailure(m));
-    warning.className="send-failed";
-    warning.title="Send failed. Show details";
-    warning.setAttribute("aria-label",warning.title);
-    warning.setAttribute("aria-haspopup","dialog");
-    item.querySelector(".bubble")!.after(warning);
-  }
-}
-
 function article(m:Message, byID:Map<string,Message>) {
   const item=el("article","",m.isSender?"mine":""), bubble=el("div","","bubble");
   item.dataset.id=m.id;
@@ -607,14 +605,14 @@ function article(m:Message, byID:Map<string,Message>) {
     body.className="call";
     body.append(icon(m.callType==="video"?"videoCall":"voiceCall"),el("span",preview(m)));
   } else if (m.text) { body.className="captioned"; linkedText(body,m.text,target?.id===m.id ? query : ""); }
-  const time=el("time",(m.editedTimestamp?"edited ":"")+clock(m.timestamp));
+  const time=el("time",(m.senderDeleted?"deleted ":m.editedTimestamp?"edited ":"")+clock(m.timestamp));
   time.dateTime=m.timestamp;
   body.append(time);
   bubble.append(body);
-  appendReactions(m,bubble);
+  if(!m.senderDeleted) appendReactions(m,bubble);
   const c=active!;
   const reply=()=>{
-    if (active?.id!==m.chatID || c.isReadOnly) return;
+    if (active?.id!==m.chatID || c.isReadOnly || m.senderDeleted) return;
     const d=drafts.get(c.id)!;
     if(d.reply?.id!==m.id) delete d.attempt;
     d.reply=m;
@@ -622,9 +620,15 @@ function article(m:Message, byID:Map<string,Message>) {
     composer();
     draft.focus();
   };
-  const menu=()=>messageActions(m,bubble,reply,!!c.isReadOnly);
   item.append(bubble);
-  delivery(item,m);
+  if(m.senderDeleted) {
+    item.classList.add("withdrawn");
+    time.title="Deleted by sender";
+    bindMessage(item,m,true);
+    return item;
+  }
+  const menu=()=>messageActions(m,bubble,reply,!!c.isReadOnly,c.direct===false);
+  delivery(item,m,c.direct);
   item.tabIndex=0;
   item.setAttribute("aria-haspopup","dialog");
   item.setAttribute("aria-keyshortcuts","Shift+F10 Enter");
@@ -668,13 +672,13 @@ function renderHistory() {
     if(i && messages[i-1].id===unreadAfter) log.insertBefore(el("p","Unread messages","day pill unread-divider"),cursor);
     const old=existing.get(m.id);
     const parent=m.linkedMessageID && (byID.get(m.linkedMessageID) ?? m.replyPreview);
-    const {status,failure,...content}=m;
+    const {status,failure,readCount,...content}=m;
     const key=JSON.stringify([content,author(m),parent,parent && author(parent),target?.id===m.id,!!active?.isReadOnly]);
     const reuse=old && rendered.get(old)===key && old===cursor;
     const item=reuse?old:article(m,byID);
     item.classList.toggle("continued",together(i-1));
     item.classList.toggle("continuing",together(i));
-    if(reuse) { delivery(item,m); cursor=item.nextElementSibling; continue; }
+    if(reuse) { delivery(item,m,active?.direct); cursor=item.nextElementSibling; continue; }
     if(currentHit===m.id) markMatch(item,true);
     rendered.set(item,key);
     log.insertBefore(item,cursor);
@@ -899,7 +903,10 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     }
     const keep=mode==="refresh" ? (replace ? [] : messages.slice(0,overlap)) : messages;
     const byID=new Map(keep.map(m=>[m.id,m]));
-    for (const m of p.items) if (m.chatID===active.id) byID.set(m.id,m);
+    for (const m of p.items) if (m.chatID===active.id) {
+      mergeReads(m);
+      byID.set(m.id,m);
+    }
     // A Matrix page can contain only edits, redactions or events we already
     // rendered. Continue immediately because the user may already be at the top.
     if (mode==="older" && older && byID.size===messages.length) {
@@ -923,6 +930,12 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
       return;
     }
     messages=updated;
+    const d=drafts.get(active.id);
+    if(d?.reply && byID.get(d.reply.id)?.senderDeleted) {
+      delete d.reply;
+      delete d.attempt;
+      saveDraft(active.id);
+    }
     compose.hidden=!!active.isReadOnly;
     composer();
     renderHistory();
@@ -1003,6 +1016,8 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   document.body.classList.toggle("open",!!c);
   selectRow();
   if (!c) {
+    watchPresence();
+    rendered.delete(get("#identity"));
     finishRecovery();
     if(fromHistory) void overviewForInbox();
     return;
@@ -1501,7 +1516,7 @@ events.addEventListener("incoming",e=>{
   notify(data.chat,data.priority);
 });
 
-events.addEventListener("error",()=>{catchup=undefined;connection.live(false);typingChat="";showTyping();});
+events.addEventListener("error",()=>{catchup=undefined;connection.live(false);typingChat="";showTyping();watchPresence();});
 events.addEventListener("typing",e=>{
   const {chat,typing}=JSON.parse(e.data);
   if(chat!==active?.id) return;
@@ -1510,6 +1525,7 @@ events.addEventListener("typing",e=>{
   showTyping();
   if(typing) typingTimer=window.setTimeout(()=>{typingChat="";showTyping();},15000);
 });
+events.addEventListener("reads",e=>readUpdates(JSON.parse(e.data),active,messages,log));
 events.addEventListener("sendstatus",e=>{
   const {chat,message,status,failure}=JSON.parse(e.data);
   connection.observe(message,status);
@@ -1519,11 +1535,12 @@ events.addEventListener("sendstatus",e=>{
   if(!item || item.status==="delivered") return;
   Object.assign(item,{status,failure});
   const row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(message)+'"]');
-  if(row) delivery(row,item);
+  if(row) delivery(row,item,active?.direct);
 });
 let connectedOnce=false;
 events.addEventListener("ready",e=>{
   if(connectedOnce) {
+    watchPresence(active);
     catchup={inbox:false};
     connection.live(false);
     return sync(true);
@@ -1538,10 +1555,12 @@ events.onerror=()=>recent.clear();
 events.onmessage=()=>sync();
 document.addEventListener("visibilitychange",()=>{
   recent.clear();
+  watchPresence(active);
   if(!document.hidden) sync(true);
 });
 document.addEventListener("authexpired",()=>{
   expired=true;
+  watchPresence();
   events.close();
   ++listVersion;
   ++threadVersion;

@@ -116,7 +116,7 @@ const replyPreview = `(SELECT (
  FROM events e WHERE e.seq=parent.seq AND ` + visibleMessage + `))
  FROM events parent WHERE parent.id=e.reply_to AND parent.room=e.room)`
 
-const messageFields = `e.seq,e.raw,
+const messageFields = `e.seq,e.raw,(SELECT count(*) FROM remote_reads rr WHERE rr.event_id=e.id),
  (SELECT raw FROM events WHERE seq=(` + latestEdit + `)),
  (SELECT json_group_array(json(x.raw) ORDER BY x.ts,x.seq) FROM events x
  WHERE x.room=e.room AND x.target=e.id AND x.redacted=0
@@ -126,11 +126,12 @@ const messageFields = `e.seq,e.raw,
 func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, error) {
 	var seq int64
 	var raw, relations string
+	var reads int
 	var edit, name, avatar, reply sql.NullString
-	if err := row.Scan(&seq, &raw, &edit, &relations, &name, &avatar, &reply); err != nil {
+	if err := row.Scan(&seq, &raw, &reads, &edit, &relations, &name, &avatar, &reply); err != nil {
 		return 0, nil, err
 	}
-	if !edit.Valid && relations == "[]" && !name.Valid && !avatar.Valid && !reply.Valid && !strings.Contains(raw, `"unsigned"`) {
+	if reads == 0 && !edit.Valid && relations == "[]" && !name.Valid && !avatar.Valid && !reply.Valid && !strings.Contains(raw, `"unsigned"`) {
 		return seq, json.RawMessage(raw), nil
 	}
 	var e map[string]json.RawMessage
@@ -140,6 +141,7 @@ func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, e
 	// Adding related events must not turn a local send into imported history.
 	var original struct {
 		TransactionID string `json:"transaction_id"`
+		SenderDeleted bool   `json:"sender_deleted"`
 	}
 	if raw := e["unsigned"]; raw != nil {
 		if err := json.Unmarshal(raw, &original); err != nil {
@@ -156,6 +158,9 @@ func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, e
 	if reply.Valid {
 		unsigned["reply_preview"] = json.RawMessage(reply.String)
 	}
+	if original.SenderDeleted {
+		unsigned["sender_deleted"] = true
+	}
 	if original.TransactionID != "" {
 		unsigned["transaction_id"] = original.TransactionID
 	}
@@ -165,6 +170,9 @@ func scanMessage(row interface{ Scan(...any) error }) (int64, json.RawMessage, e
 	b, err := json.Marshal(unsigned)
 	if err != nil {
 		return 0, nil, err
+	}
+	if reads > 0 {
+		e["read_count"] = json.RawMessage(strconv.Itoa(reads))
 	}
 	e["unsigned"] = b
 	b, err = json.Marshal(e)

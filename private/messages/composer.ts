@@ -92,7 +92,11 @@ function loadQuote(d:Draft,m:Message) {
   void call<{items:Message[]}>("context",{chat:m.chatID,message:m.id}).then(({items})=>{
     const match=items.find(item=>item.id===m.id);
     if(match && d.reply===m) {
-      d.reply=match;
+      if(match.senderDeleted) {
+        delete d.reply;
+        delete d.attempt;
+        saveDraft(m.chatID);
+      } else d.reply=match;
       if(current()===d) composer();
     }
   }).catch(()=>{}); // The reply ID still works without a preview.

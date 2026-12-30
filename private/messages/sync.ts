@@ -18,6 +18,7 @@ type Room = {
 };
 type Batch = {
   next_batch: string;
+  read_updates?:{room:string;id:string;read_count:number}[];
   rooms?: {
     join?: Record<string, Room>; leave?: Record<string, unknown>;
   };
@@ -181,6 +182,16 @@ export function sync(
     }
     for (const [id, room] of Object.entries(batch.rooms?.join ?? {})) {
       if (update(id, room)) changed = true;
+    }
+    // Read receipts update status only. Avoid reloading inbox and history.
+    if(clients.size && batch.read_updates?.length) {
+      const updates=batch.read_updates.flatMap(({room,id,read_count})=>
+        rooms.has(room) && typeof id==="string" && Number.isSafeInteger(read_count) && read_count>0
+          ? [{chat:room,message:id,count:read_count}] : []);
+      if(updates.length) {
+        const frame="event: reads\ndata: "+JSON.stringify(updates)+"\n\n";
+        for(const client of clients) if(!client.writableEnded) client.write(frame);
+      }
     }
     since = batch.next_batch;
     healthy = true;

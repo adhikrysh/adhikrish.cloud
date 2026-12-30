@@ -12,23 +12,34 @@ import (
 	"time"
 )
 
+func selfAliases() string {
+	self := []string{}
+	if aliases := os.Getenv("WHATSAPP_SELF"); aliases != "" {
+		self = strings.Split(aliases, ",")
+	}
+	aliases, _ := json.Marshal(self)
+	return string(aliases)
+}
+
 // The revision covers room changes, including preferences and typing.
 // The event sequence delivers new confirmations once despite those changes.
 func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
 	rev, seq, _ := strings.Cut(q.Get("since"), ":")
+	seq, readCursor, _ := strings.Cut(seq, ":")
+	sinceRead, _ := strconv.ParseInt(readCursor, 10, 64)
 	since, _ := strconv.ParseInt(rev, 10, 64)
 	after, _ := strconv.ParseInt(seq, 10, 64)
 	timeout, _ := strconv.Atoi(q.Get("timeout"))
 	timer := time.NewTimer(time.Duration(min(max(timeout, 0), 25000)) * time.Millisecond)
 	defer timer.Stop()
-	var high, top int64
+	var high, top, readTop int64
 	for {
 		s.mu.Lock()
 		wake := s.wake
 		s.mu.Unlock()
-		if err := s.DB.QueryRowContext(ctx, "SELECT coalesce(max(rev),0),(SELECT coalesce(max(seq),0) FROM events) FROM changes").Scan(&high, &top); err != nil {
+		if err := s.DB.QueryRowContext(ctx, "SELECT coalesce(max(rev),0),(SELECT coalesce(max(seq),0) FROM events),(SELECT coalesce(max(rev),0) FROM remote_reads) FROM changes").Scan(&high, &top, &readTop); err != nil {
 			respond(w, nil, err)
 			return
 		}
@@ -38,7 +49,7 @@ func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(object{"errcode": "M_UNKNOWN_POS"})
 			return
 		}
-		if high > since || timeout == 0 {
+		if high > since || readTop > sinceRead || timeout == 0 {
 			break
 		}
 		select {
@@ -92,11 +103,7 @@ func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 			err = rows.Err()
 		}
 	}
-	self := []string{}
-	if aliases := os.Getenv("WHATSAPP_SELF"); aliases != "" {
-		self = strings.Split(aliases, ",")
-	}
-	aliases, _ := json.Marshal(self)
+	aliases := selfAliases()
 	join, leave := object{}, object{}
 	for room, deleted := range rooms {
 		if err != nil {
@@ -106,9 +113,13 @@ func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 			leave[room] = object{}
 			continue
 		}
-		join[room], err = s.roomView(ctx, room, string(aliases), updates[room])
+		join[room], err = s.roomView(ctx, room, aliases, updates[room])
 	}
-	respond(w, object{"next_batch": strconv.FormatInt(high, 10) + ":" + strconv.FormatInt(top, 10), "rooms": object{"join": join, "leave": leave}}, err)
+	var readUpdates []object
+	if err == nil && rev != "" && readTop > sinceRead {
+		readUpdates, err = s.readUpdates(ctx, sinceRead, readTop)
+	}
+	respond(w, object{"read_updates": readUpdates, "next_batch": strconv.FormatInt(high, 10) + ":" + strconv.FormatInt(top, 10) + ":" + strconv.FormatInt(readTop, 10), "rooms": object{"join": join, "leave": leave}}, err)
 }
 func (s *Store) roomView(ctx context.Context, room, aliases string, updates []json.RawMessage) (object, error) {
 	var state, account []byte

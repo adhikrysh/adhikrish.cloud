@@ -68,14 +68,24 @@ article.mine { flex-direction:row-reverse }
 }
 .delivery { position:relative; width:1em; height:1em }
 .delivery::before,.delivery::after { content:""; position:absolute }
+.delivery.read { color:var(--chat-read) }
+#history .bubble time button.readers {
+  font:inherit; color:inherit; min-height:0; padding:0; position:relative; text-decoration:underline; text-underline-offset:.16em
+}
+#history button.readers::after { content:""; position:absolute; inset:-.55em -.4em }
+.sheet .reader-list p { display:flex; align-items:baseline; justify-content:space-between; gap:.8em }
+.reader-list time { text-align:right; flex:none; font-size:var(--fs-small); font-variant-numeric:tabular-nums }
+article.withdrawn .bubble { background:var(--chat-withdrawn) }
+article.withdrawn time, .caption p.withdrawn { color:var(--chat-withdrawn-detail) }
+#typing:not([hidden]) + #presence { display:none }
 .delivery.accepted { border:.1em solid; border-radius:50%; width:.9em; height:.9em }
 .delivery.accepted::before { left:42%; top:15%; width:30%; height:45%; border:solid; border-width:0 0 .1em .1em }
-.delivery.delivered { width:1.35em }
-.delivery.sent::before,.delivery.delivered::before,.delivery.delivered::after {
+.delivery:is(.delivered,.read) { width:1.35em }
+.delivery.sent::before,.delivery:is(.delivered,.read)::before,.delivery:is(.delivered,.read)::after {
   width:.87em; height:.45em; left:0; top:.15em; transform:rotate(-45deg);
   border:solid; border-width:0 0 .14em .14em
 }
-.delivery.delivered::after { left:.42em }
+.delivery:is(.delivered,.read)::after { left:.42em }
 .send-failed {
   align-self:end; width:var(--chat-hit); height:var(--chat-hit); padding:0;
   color:var(--bright); font-weight:650; font-size:var(--fs-small);
@@ -320,7 +330,8 @@ footer { position:relative }
 #measurements dt { color:var(--muted) }
 #measurements :is(dt,dd):nth-of-type(6) { margin-top:9px }
 #identity .chat-labels { min-width:0; text-align:left }
-#typing { display:block }
+#typing, #presence { display:block }
+#presence { font-size:var(--fs-tiny); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 @media(max-width:720px), (pointer:coarse) and (max-height:500px) {
   #thread .connection { display:inline-flex }
   #identity .caption { gap:7px }
@@ -419,8 +430,21 @@ dialog.speaker-card {
 }
 .swipe-hint { pointer-events:none; translate:0 -50%; opacity:.75 }
 .swipe-hint.ready,.archive-undo { opacity:1; background:var(--chat-outgoing); color:var(--chat-black) }
-.archive-undo { left:50%; translate:-50%; bottom:calc(env(safe-area-inset-bottom) + 1em); display:flex; align-items:center; gap:1em; white-space:nowrap; padding-block:0 }
-.archive-undo button { color:inherit; text-decoration:underline; min-height:var(--chat-hit) }
+#list { overflow-x:hidden }
+#list .row { position:relative }
+#list .swipe-hint {
+  position:absolute; top:50%; left:100%; display:grid; place-items:center;
+  padding:0; background:none; color:var(--muted)
+}
+#list .swipe-hint.leading { left:auto; right:100% }
+#list .swipe-hint.ready { color:var(--bright) }
+#list .swipe-hint svg { width:var(--fs-title); height:var(--fs-title) }
+.archive-undo {
+  left:50%; translate:-50%; bottom:calc(env(safe-area-inset-bottom) + 1em);
+  display:flex; padding:0; border-radius:50%;
+}
+.archive-undo button { color:inherit; width:var(--chat-hit); height:var(--chat-hit); border-radius:50% }
+.archive-undo button:hover { background:var(--muted) }
 
 .sheet .contact { display:grid; margin:0; padding:0 var(--graph-space); background:none; gap:var(--graph-space) }
 .contact label { font-size:var(--fs-small) }
