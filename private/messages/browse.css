@@ -44,3 +44,9 @@ dialog.browse:not([open]) { display:none }
   #find { padding-inline-end:0 }
   #find input { font-size:var(--fs-body) }
 }
+#accounts { max-height:calc(100dvh - var(--chat-bar) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow:auto }
+#push-settings { display:grid; align-items:center; grid-template-columns:1fr auto; padding:0 var(--graph-gap) var(--graph-gap); font-size:var(--fs-small) }
+#push-settings span { padding-block:var(--graph-space) }
+#push-settings small, #push-settings #push-status + button { grid-column:1/-1 }
+#push-settings small { display:block; color:var(--muted); margin-block:var(--graph-space); overflow-wrap:anywhere }
+#push-settings button { display:flex; justify-content:start; padding:0; color:var(--bright); min-height:var(--chat-hit) }

@@ -1,3 +1,4 @@
+import {pushService,type PushConfig} from "./push.ts";
 import { createServer, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -19,10 +20,11 @@ async function body(req:IncomingMessage, limit:number) {
 export function inbox(config: {
   origin:string; issuer:string; audience:string; owner:string; prober?:string;
   whatsappSelf?:string[]; identitySocket?:string;
-  certs?:string; adapterSocket:string;
+  certs?:string; adapterSocket:string; push?:PushConfig;
 }) {
   const keys=createRemoteJWKSet(new URL(config.certs ?? config.issuer+"/cdn-cgi/access/certs"));
-  const backend=matrix(config);
+  const push=config.push && pushService(config.push,config.origin);
+  const backend=matrix(config,push);
   const server=createServer(async (req,res)=>{
     const start=performance.now();
     res.setHeader("Cache-Control","private, no-store");
@@ -58,7 +60,7 @@ export function inbox(config: {
         return backend.handle("/attachment",input,stop.signal,req.method==="GET"?mediaRange(req):undefined);
       }
       if (req.method==="GET") {
-        const asset=assets.get(route);
+        const asset=assets.get(/^\/\?notification=[0-9a-f]{32}$/.test(route)?"/":route);
         if (asset) return reply(200,...asset);
         if (route==="/events") { await backend.ready(); return backend.events(res,exp!); }
         if (route.startsWith("/avatar?")) {
@@ -98,6 +100,10 @@ export function inbox(config: {
       if (type!=="application/json") return reply(415);
       const input=JSON.parse((await body(req,65536)).toString());
       if (!input || typeof input!=="object" || Array.isArray(input)) return reply(400);
+      if(route.startsWith("/push/")) {
+        if(!push) return reply(503);
+        return reply(200,JSON.stringify(await push.handle(route,input)));
+      }
       if (route==="/accounts") {
         const ok=await backend.connected();
         return reply(200,JSON.stringify([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:ok?"connected":"disconnected"}]));
@@ -119,7 +125,16 @@ export function inbox(config: {
       reply(503);
     }
   });
-  server.once("close",()=>backend.close());
+  // The first subscriber must not be responsible for starting the sync
+  // loop. A gateway boot can race the adapter's socket becoming ready.
+  let retry:NodeJS.Timeout|undefined;
+  function start() {
+    backend.ready().catch(()=>{
+      if(server.listening) retry=setTimeout(start,3000).unref();
+    });
+  }
+  if(push) server.once("listening",start);
+  server.once("close",()=>{clearTimeout(retry);backend.close();push?.close();});
   return server;
 }
 
@@ -136,6 +151,7 @@ if (import.meta.main) {
     owner:required("OWNER_EMAIL"),audience:required("ACCESS_AUD"),prober:process.env.PROBER_ID,
     identitySocket:process.env.IDENTITY_SOCKET,
     whatsappSelf:process.env.WHATSAPP_SELF?.split(","),
+    push:{path:"/push/subscriptions.db",publicKey:required("VAPID_PUBLIC_KEY"),privateKey:required("VAPID_PRIVATE_KEY")},
     adapterSocket:required("ADAPTER_SOCKET")
   });
   server.listen(8080,"0.0.0.0");

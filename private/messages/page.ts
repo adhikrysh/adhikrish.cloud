@@ -132,6 +132,7 @@ export const html = page({
 export const csp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; font-src https://adhikrish.cloud; manifest-src 'self'; img-src 'self' blob: https://adhikrish.cloud; media-src 'self' blob:";
 export const assets = new Map<string,[string|Buffer,string]>([
   ["/", [html,"text/html"]], ["/client.js",[script,"text/javascript"]],
+  ["/sw.js",[browserModule("service-worker"),"text/javascript"]],
   ...voiceAssets,
   ...modules.map((name):[string,[string,string]]=>["/"+name+".js",[browserModule(name),"text/javascript"]]),
   ["/manifest.webmanifest",[manifest,"application/manifest+json"]]

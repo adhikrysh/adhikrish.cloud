@@ -14,13 +14,15 @@ our adapter
   ├─► store.db + media/        local timeline, search, files
   ↕ HTTP over a private Unix socket
 Node gateway                   checks Cloudflare Access signatures
+  ├─► subscriptions.db         SQLite device and delivery records
+  ├─► browser push service     encrypted HTTPS Web Push → /sw.js
   ↕ HTTPS via nginx and Cloudflare Tunnel
 browser                        static files from Cloudflare
 ```
 
 ## API
 
-| browser | gateway asks the adapter for |
+| browser | gateway behavior |
 |---|---|
 | `/chats`, `/events` | one shared incremental `/sync` feed, then server-sent updates |
 | `/messages`, `/context`, `/search` | chronological pages, neighbors, SQLite full-text matches |
@@ -30,6 +32,7 @@ browser                        static files from Cloudflare
 | `/upload`, `/media` | local bytes, including range requests for playback |
 | `/privacy`, `/presence` | read-only WhatsApp settings and short-lived direct chat presence |
 | `/readers` | participants and first confirmed read times for one group message |
+| `/push/{key,subscribe,unsubscribe,view,test,resolve}` | owner-only POSTs for device setup, foreground state and notification taps |
 | `/health` | connector status and database access |
 
 [call cards](client.ts) use only structured voice and video events from the
@@ -189,6 +192,26 @@ transaction ID per message and recipient lets a manual retry skip confirmed
 copies. check the destination before retrying after a lost acknowledgement.
 closing the sheet stops remaining copies. a send already in flight may finish.
 
+## priority notifications
+
+on iPhone use Safari → Share → Add to Home Screen. launch the installed app,
+sign in, then Accounts → Priority notifications → Enable → Allow. tap Test
+notification and lock the phone. the gateway queues one probe for 12 seconds
+later. check notification permissions and Focus if it stays silent.
+
+[the gateway](server.ts) starts sync at boot. [push](push.ts) selects the
+latest eligible DM or personal tag per sync. skip muted, archived, stale and
+currently viewed chats. the foreground signal expires after 65 seconds.
+[the worker](service-worker.ts) shows “New message”. only an opaque reference
+travels in the encrypted payload. the provider can observe delivery timing.
+tapping resolves the reference after Access login without marking read.
+
+keep the signing pair in the private gateway environment. the backed-up
+`inbox/push/subscriptions.db` holds device endpoints, keys and deduplicated
+tap targets for up to a day. disable removes the subscription and its targets.
+[delivery tests](test/push.ts) and [closed-page tests](test/push-browser.ts)
+use synthetic providers. verify a real device separately.
+
 ## operate
 
 - update the adapter and gateway before the browser. the first start creates
@@ -209,8 +232,11 @@ closing the sheet stops remaining copies. a send already in flight may finish.
   is only for an empty account. Telegram has a separate executable and
   offline startup tests. The current gateway serves WhatsApp.
 - from the repo root, run `bash private/infra/scripts/messages-release.sh stage <user@node> <relative-dir> <sha>`
-  over Tailscale. use the same arguments with `activate`, then `check`.
-  [stage](../infra/scripts/messages-release.sh) tests a private database copy,
+  over Tailscale. use `stage-gateway` for gateway-only changes. it verifies
+  unchanged adapter and contacts sources, prepares the private push mount and
+  signing keys, then tests the schema offline. use the same arguments with `activate`, then `check`.
+  gateway-only activation backs up before and after, recreating only Node.
+  full [stage](../infra/scripts/messages-release.sh) tests a private database copy,
   builds the image and installs the gateway. activation briefly stops the
   single login, verifies a local snapshot, then switches and probes. keep
   `.releases/<sha>/previous` private. activation failure reverts code.

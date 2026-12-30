@@ -1,3 +1,4 @@
+import type {PushService} from "./push.ts";
 import {request as httpRequest} from "node:http";
 import {Readable} from "node:stream";
 import { priority, type Message, type Chat } from "./ui.ts";
@@ -53,7 +54,7 @@ function sendBody(input: Record<string, any>) {
 
 // The socket is mounted only into the authenticated gateway. Never forward
 // browser headers or follow redirects from adapter responses.
-export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];identitySocket?:string}) {
+export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];identitySocket?:string},push?:PushService) {
   function fetchAdapter(path:string, method="GET", body?:string|Uint8Array, signal?:AbortSignal, type="application/json", range?:string) {
     return new Promise<Response>((resolve,reject)=>{
       const req=httpRequest({socketPath:config.adapterSocket,path,method,signal,
@@ -160,7 +161,7 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
     return decorate(events.map(event => convert(event, room)).filter((m):m is Message => !!m),[...events,...related],self,index.rooms.get(room)?.direct===true);
   }
 
-  const index = sync(request, convert, names, self);
+  const index = sync(request, convert, names, self, push);
 
   async function upload(file:Buffer, name:string, type:string) {
     if (!id(name) || name.length>255) throw new Invalid();
