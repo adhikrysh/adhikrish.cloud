@@ -2,7 +2,7 @@ import {randomBytes} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {generateRequestDetails,setVapidDetails,type PushSubscription,type RequestDetails} from "web-push";
 import {Invalid} from "./operations.ts";
-import {priority,type Chat,type Message} from "./ui.ts";
+import {notificationPreview,priority,type Chat,type Message} from "./ui.ts";
 
 export type PushConfig={
   path:string; publicKey:string; privateKey:string;
@@ -28,6 +28,7 @@ async function deliver(request:RequestDetails) {
   return res.status;
 }
 
+type Payload={token:string;title:string;body:string}|{test:true};
 type Target={endpoint:string;chat:string;message:string;token:string;created:number;attempts:number};
 type View={endpoint:string;chat:string;until:number};
 
@@ -55,12 +56,12 @@ export function pushService(config:PushConfig,origin:string) {
   const remove=db.prepare("DELETE FROM devices WHERE endpoint=?");
   const getDevice=db.prepare("SELECT subscription FROM devices WHERE endpoint=?");
 
-  function details(device:PushSubscription,data:{token:string}|{test:true}) {
+  function details(device:PushSubscription,data:Payload) {
     return generateRequestDetails(device,JSON.stringify(data),{
       TTL:300,urgency:"high",vapidDetails,...("token" in data ? {topic:data.token} : {})
     });
   }
-  async function send(endpoint:string,payload:{token:string}|{test:true}) {
+  async function send(endpoint:string,payload:Payload) {
     const raw=getDevice.get(endpoint)?.subscription;
     if(typeof raw!=="string") return 410;
     const status=await (config.transport ?? deliver)(details(JSON.parse(raw),payload));
@@ -146,7 +147,7 @@ export function pushService(config:PushConfig,origin:string) {
         }
         // A retry uses the same token and Web Push topic. Bound provider
         // outages independently from the inbox poll and never retry chat sends.
-        const status=await send(a.endpoint,{token:a.token}).catch(()=>0);
+        const status=await send(a.endpoint,{token:a.token,...notificationPreview(chat,current)}).catch(()=>0);
         if(closed) break;
         const retry=!status || status===429 || status>=500;
         const delay=[5000,30000,90000][a.attempts];

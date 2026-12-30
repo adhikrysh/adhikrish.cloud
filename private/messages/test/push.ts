@@ -26,7 +26,7 @@ test("priority push without an open page, encrypted provider handoff and durable
   const msg=(id:string,ts=Date.now(),sender=peer)=>({type:"m.room.message",sender,event_id:"$"+id,
     origin_server_ts:ts,content:{msgtype:"m.text",body:"synthetic private message"}});
   const room=(direct:boolean,latest:ReturnType<typeof msg>,tag?:ReturnType<typeof msg>,account:unknown[]=[])=>({
-    snapshot:true,state:{events:[{type:"m.bridge",sender:bot,content:{
+    snapshot:true,state:{events:[{type:"m.room.name",content:{name:direct?"Sam":"Design"}},{type:"m.bridge",sender:bot,content:{
       "com.beeper.room_type.v2":direct?"dm":"group",bridgebot:bot,protocol:{id:"whatsapp"}}}]},
     timeline:{events:[latest]},account_data:{events:account},
     unread_notifications:{notification_count:1,tagged_message:tag}});
@@ -88,6 +88,8 @@ test("priority push without an open page, encrypted provider handoff and durable
   assert.equal((await post("view",{tab,endpoint,chat:null})).status,200);
   assert.equal(sent.length,0);
   const tag=msg("tag");
+  tag.content.body="Can you review this?";
+  Object.assign(tag,{unsigned:{sender_name:"Sam (WA)"}});
   await publish(group,room(false,msg("chatter"),tag));
   await publish(group,room(false,msg("more"),tag));
   await publish(dm,room(true,msg("hello")));
@@ -99,7 +101,9 @@ test("priority push without an open page, encrypted provider handoff and durable
     return JSON.parse(ece.decrypt(req.body,{version:"aes128gcm",privateKey:device,authSecret:auth}).toString());
   }
   const target=decrypt(sent[0]);
-  assert.deepEqual(Object.keys(target),["token"]);
+  assert.deepEqual(target,{token:target.token,title:"Design",body:"Sam: Can you review this?"});
+  assert.equal(decrypt(sent[1]).title,"Sam");
+  assert.equal(decrypt(sent[1]).body,"synthetic private message");
   assert.match(target.token,/^[a-f0-9]{32}$/);
   assert.deepEqual(await (await post("resolve",target)).json(),{chat:group,message:"$tag"});
   assert.deepEqual(await (await post("resolve",decrypt(sent[1]))).json(),{chat:dm,message:"$hello"});
@@ -118,7 +122,11 @@ test("priority push without an open page, encrypted provider handoff and durable
   await wait(()=>sent.length===3);
   assert.deepEqual(decrypt(sent[2]),{test:true});
   status=410;
-  await publish(dm,room(true,msg("expired")));
+  const voice=msg("expired");
+  Object.assign(voice.content,{msgtype:"m.audio",url:"mxc://messages.invalid/audio",
+    body:"voice.ogg","org.matrix.msc3245.voice":{}});
+  await publish(dm,room(true,voice));
+  assert.equal(decrypt(sent[3]).body,"Voice message");
   assert.equal(sent.length,4);
   await publish(dm,room(true,msg("retired")));
   assert.equal(sent.length,4);

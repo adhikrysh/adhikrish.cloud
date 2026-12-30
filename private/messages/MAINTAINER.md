@@ -95,10 +95,9 @@ edits and status reports. explicit failure and delivery reports take priority.
 backups. draft text and reply IDs survive a restart. unsent files and the
 [send queue](composer.ts) live in the tab. deleting a message removes its
 bookmark and any draft reference. local pin choices override imported pins.
-in-app alerts default to off. the [event stream](sync.ts) announces only the
-chat ID and priority. a new tag alerts once. later chatter does not inherit
-its priority. alerts require a visible tab. the browser keeps the preference
-on this device.
+in-app alerts default to priority. the authenticated [event stream](sync.ts)
+includes the chat ID, priority and preview. later chatter does not inherit
+a tag’s priority. visible tabs skip priority banners when push is active.
 
 [search](browse.ts) uses local dates, including the first midnight and excluding
 midnight after the last date. pass the returned cursor with the same filters
@@ -195,15 +194,17 @@ closing the sheet stops remaining copies. a send already in flight may finish.
 ## priority notifications
 
 on iPhone use Safari → Share → Add to Home Screen. launch the installed app,
-sign in, then Accounts → Priority notifications → Enable → Allow. tap Test
-notification and lock the phone. the gateway queues one probe for 12 seconds
+sign in and tap Allow priority notifications → Allow if prompted. under
+Accounts → Priority notifications, tap Test notification and lock the phone. the gateway queues one probe for 12 seconds
 later. check notification permissions and Focus if it stays silent.
 
 [the gateway](server.ts) starts sync at boot. [push](push.ts) selects the
 latest eligible DM or personal tag per sync. skip muted, archived, stale and
 currently viewed chats. the foreground signal expires after 65 seconds.
-[the worker](service-worker.ts) shows “New message”. only an opaque reference
-travels in the encrypted payload. the provider can observe delivery timing.
+priority is the default. [the client](notifications.ts) enrolls permitted devices
+unless explicitly disabled. [the worker](service-worker.ts) displays the sender,
+group and preview from encrypted push. the provider sees timing. the lock
+screen may show content. only an opaque reference goes into the tap URL.
 tapping resolves the reference after Access login without marking read.
 
 keep the signing pair in the private gateway environment. the backed-up

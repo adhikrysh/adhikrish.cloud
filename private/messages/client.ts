@@ -1,4 +1,4 @@
-import {pushSettings,setupPush,viewing} from "./notifications.ts";
+import {pushActive,pushSettings,setupPush,viewing} from "./notifications.ts";
 import * as connection from "./connection.ts";
 import { type Message, type Chat, type Account, type Page,
   get, linkedText, clock, date, today, unread, priority, automatedAlert, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
@@ -33,9 +33,9 @@ function source(c:Chat) {
   const user = a?.user;
   return [c.network,user?.username || user?.fullName || c.accountID].filter(Boolean).join(" / ");
 }
-// Keep alerts inside this tab. No message data goes to the OS or browser storage.
-let alerts="off", alertTimer=0;
-try { alerts=localStorage.getItem("message-alerts") || "off"; } catch {}
+// Avoid a second banner when the service worker handles a priority alert.
+let alerts="priority", alertTimer=0;
+try { alerts=localStorage.getItem("message-alerts") || "priority"; } catch {}
 const banner=button("",()=>{});
 banner.id="inbox-alert";
 banner.hidden=true;
@@ -53,11 +53,12 @@ function alertSetting() {
   label.append(choice);
   return label;
 }
-function notify(chat:string,important:boolean) {
+function notify(chat:string,important:boolean,title:string,body:string) {
+  if(important && pushActive()) return;
   if(expired || document.hidden || active?.id===chat || !(alerts==="all" || (alerts==="priority" && important))) return;
   clearTimeout(alertTimer);
   banner.hidden=false;
-  banner.textContent="Open new message";
+  banner.textContent=title?[title,body].filter(Boolean).join(" · "):"Open new message";
   banner.onclick=async()=>{
     const version=threadVersion;
     try {
@@ -1535,7 +1536,7 @@ scheduleViewport();
 const events=new EventSource("/events");
 events.addEventListener("incoming",e=>{
   const data=JSON.parse(e.data);
-  notify(data.chat,data.priority);
+  notify(data.chat,data.priority,data.title,data.body);
 });
 
 events.addEventListener("error",()=>{catchup=undefined;connection.live(false);typingChat="";showTyping();watchPresence();});

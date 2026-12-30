@@ -113,7 +113,7 @@ test("closed-app push, exact jump, focused tab and notification settings",{timeo
   await page.goto(origin);
   await page.locator("#profile").click();
   const action=(name:string)=>page.getByRole("button",{name,exact:true});
-  await action("Enable notifications").click();
+  // Already permitted devices enroll without a second switch.
   await action("Disable notifications").waitFor();
   await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
   const registrationId=await registration.promise;
@@ -142,7 +142,7 @@ test("closed-app push, exact jump, focused tab and notification settings",{timeo
       throw Error("notification missing");
     });
   }
-  assert.deepEqual(await deliver({token}),[{title:"New message",body:"",tag:token,data:{token}}]);
+  assert.deepEqual(await deliver({token,title:"Alex",body:"Free for lunch?"}),[{title:"Alex",body:"Free for lunch?",tag:token,data:{token}}]);
   assert.equal(requests("resolve").length,0);
   const click=await simulateClick(worker);
   assert.deepEqual(click,{path:"/?notification="+token,focused:false});
@@ -156,14 +156,14 @@ test("closed-app push, exact jump, focused tab and notification settings",{timeo
   await reopened.screenshot({path:"test/artifacts/push-target.png"});
   await refresh;
   assert.equal(requests("subscribe").length,subscriptionsBeforeClose+1);
-  assert.deepEqual(await deliver({token:second}),[{title:"New message",body:"",tag:second,data:{token:second}}]);
+  assert.deepEqual(await deliver({token:second,title:"Design",body:"Alex: Photo"}),[{title:"Design",body:"Alex: Photo",tag:second,data:{token:second}}]);
   assert.deepEqual(await simulateClick(worker),{path:"",focused:true});
   await reopened.locator('article[data-id="$17"].match').waitFor();
   assert.deepEqual(requests("resolve"),[{token},{token:second}]);
   await deliver({token:"e".repeat(32)});
   assert.deepEqual(await simulateClick(worker),{path:"",focused:true});
   await reopened.getByText(/notification expired/i).waitFor();
-  assert.deepEqual(await deliver({test:true}),[{title:"New message",body:"",tag:"",data:{}}]);
+  assert.deepEqual(await deliver({test:true}),[{title:"Messages",body:"Priority notifications are on.",tag:"",data:{}}]);
   assert.deepEqual(await simulateClick(worker),{path:"",focused:true});
   assert.equal(requests("resolve").length,3);
   assert.equal(calls.filter(c=>c.path==="/state").length,0);
@@ -176,6 +176,18 @@ test("closed-app push, exact jump, focused tab and notification settings",{timeo
   assert.equal(await reopened.evaluate(()=>localStorage.getItem("fixture-subscribed")),null);
   assert.deepEqual(errors,[]);
 
+  await reopened.reload();
+  await reopened.locator("#profile").click();
+  await reopened.getByRole("button",{name:"Enable notifications"}).waitFor();
+  const first=await browser.newPage();
+  await first.route("https://**/*",route=>route.abort());
+  await first.addInitScript(()=>Object.defineProperty(Notification,"permission",{value:"default"}));
+  await first.goto(origin);
+  await first.getByText("Allow priority notifications").waitFor();
+  await first.getByText("Not now").click();
+  await first.reload();
+  await first.locator("#list .row").first().waitFor();
+  assert(await first.locator("#push-prompt").isHidden());
   const denied=await context.newPage();
   await denied.addInitScript(()=>Object.defineProperty(Notification,"permission",{value:"denied"}));
   await denied.goto(origin);

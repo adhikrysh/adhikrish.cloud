@@ -7,9 +7,18 @@ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent) ||
 const homeScreen=matchMedia("(display-mode: standalone)").matches ||
   (navigator as Navigator & {standalone?:boolean}).standalone;
 const supported="serviceWorker" in navigator && "Notification" in window && "PushManager" in window;
-function optedIn() {
-  try {return localStorage.getItem(preference)==="on";} catch {return false;}
+function preferenceValue() {
+  try {return localStorage.getItem(preference);} catch {return null;}
 }
+function optedIn() {return preferenceValue()==="on";}
+export function pushActive() {return !!endpoint && Notification.permission==="granted";}
+const promptRow=el("div");
+promptRow.id="push-prompt";
+const allow=button("Allow priority notifications",()=>void run("enable"));
+promptRow.append(allow,button("Not now",()=>{
+  localStorage.setItem(preference,"off");
+  render();
+}));
 
 export const pushSettings=el("section");
 pushSettings.id="push-settings";
@@ -41,6 +50,9 @@ function render(note="") {
   const on=optedIn();
   const install=ios && !homeScreen;
   const denied=supported && Notification.permission==="denied";
+  promptRow.hidden=install || !supported || Notification.permission!=="default" || preferenceValue()!==null;
+  allow.disabled=busy;
+  allow.textContent=busy?"Connecting…":"Allow priority notifications";
   toggle.textContent=on?"Disable":"Enable";
   toggle.setAttribute("aria-label",toggle.textContent+" notifications");
   toggle.hidden=install || !supported;
@@ -50,7 +62,7 @@ function render(note="") {
   status.textContent=install?"Add Messages to your Home Screen, then open it there.":
     !supported?"Push notifications are unavailable in this browser.":
     denied?"Allow notifications in device or browser settings, then reopen Messages.":
-    note || (on?"On for this device.":"Only “New message” appears on this device.");
+    note || (on?"On for this device.":"Shows sender and message previews.");
 }
 render();
 
@@ -87,7 +99,7 @@ async function disable() {
     await call("push/unsubscribe",{endpoint:subscription.endpoint});
     await subscription.unsubscribe();
   }
-  localStorage.removeItem(preference);
+  localStorage.setItem(preference,"off");
 }
 type Action="enable"|"disable"|"refresh"|"test";
 async function run(action:Action) {
@@ -123,6 +135,7 @@ async function run(action:Action) {
 
 type Destination={chat?:string;message?:string};
 export function setupPush(open:(target:Required<Destination>)=>Promise<void>,notice:(message:string)=>void) {
+  document.getElementById("list")?.before(promptRow);
   let request=0;
   async function resolve(token:string) {
     if(expired) return;
@@ -160,7 +173,7 @@ export function setupPush(open:(target:Required<Destination>)=>Promise<void>,not
   const token=new URL(location.href).searchParams.get("notification");
   if(token) void resolve(token);
   function refresh() {
-    if(!document.hidden && optedIn() && supported && Notification.permission==="granted") void run("refresh");
+    if(!document.hidden && preferenceValue()!=="off" && supported && Notification.permission==="granted") void run("refresh");
   }
   document.addEventListener("sessionexpired",()=>{expired=true;endpoint="";clearTimeout(heartbeat);});
   document.addEventListener("visibilitychange",()=>{report();if(!endpoint) refresh();});
