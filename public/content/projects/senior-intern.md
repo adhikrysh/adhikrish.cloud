@@ -67,4 +67,4 @@ the agent needs to know what to do with a detail when it comes up in conversatio
 
 i can open the same records in a browser and correct them. the next time the agent looks someone up, it gets the correction, even if i've switched to a different agent entirely.
 
-there's still a lot i tell other people that i never think to tell my agent. that's why i'm building <a href="/src/messages">consolidated messages</a>.
+there's still a lot i tell other people that i never think to tell my agent. that's why i'm building <a href="/src/messages">messages</a>.

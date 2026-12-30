@@ -1,18 +1,26 @@
-# consolidated messages
+# messages
 
-i find it ridiculous that i can have twenty apps on the same phone just to talk to people. i want one inbox where i can look someone up, see our conversations and reply wherever they wrote to me. i think my personal agent should have that same autonomy.
+someone tags you in a group chat asking if you can send them the slides. by the time you open whatsapp there are fifty more messages and everyone's talking about dinner. the one message you actually needed to see is somewhere up there.
 
-## what did i say i'd do?
+i built a whatsapp inbox that takes me straight to that question. i can open it on my phone, go looking for the slides on my laptop and still see who i owe a reply to.
 
-there's a question i'd love to be able to ask my personal agent at the end of the day. what did i tell people i'd get back to them on?
+## what gets into priority
 
-think about how much context you'd need to answer that well. i might agree to send you something in a group chat, send it to you privately and hear back from you on a different app. if my agent can only read the group chat, it's going to remind me to do something i've already done.
+every private chat goes in. a group gets in when someone tags me by name and i haven't read the tag yet. a reply on its own doesn't count. pinning a chat moves it up the list. archiving it takes it out of priority.
 
-that's why i want to give it access to my conversations across apps. i'd like to see the messages it based its answer on, right next to the things it thinks i still owe people.
+the tricky bit is that the bridge i use adds you to the list of people mentioned whenever someone replies to you. so for a reply to one of my messages, i also check whether there's a link to me in the message itself. then i show the newest unread tag in the inbox, even if the last message was about dinner.
 
-## how it works today
+## when i'm done with a message
 
-whatsapp lets you link another device to your account. in this case the device is an <a href="/src/adhikrish-cloud">old thinkpad</a>. a library called whatsmeow handles the connection and the encryption. i use an existing bridge called mautrix-whatsapp to translate what happens on whatsapp into events my code can work with.
+i use unread as a to-do list. opening a chat in messages leaves it unread. i can scroll back, play a voice note and start typing a reply. if i hit send and it fails, the chat stays unread.
+
+once whatsapp confirms the send, the inbox marks the conversation read up to my reply. if you asked me a second question while the first answer was on its way, i still see an unread chat. i can also mark it read myself.
+
+whether you read my reply is a separate question. when whatsapp sends a read receipt, i can see blue ticks in a private chat or open a group message to see who read it and when.
+
+## where the messages live
+
+whatsapp lets you link another device to your account. mine is an <a href="/src/adhikrish-cloud">old thinkpad</a>. two open source projects do most of the work of talking to whatsapp. whatsmeow handles the connection and encryption. mautrix-whatsapp translates what happens on whatsapp into events my code can use.
 
 <figure class="diagram">
 <svg viewBox="0 0 600 156" role="img" aria-label="whatsapp exchanges messages with a linked thinkpad. its bridge and local message store serve the browser through a private gateway.">
@@ -36,12 +44,14 @@ whatsapp lets you link another device to your account. in this case the device i
 <figcaption>the whatsapp connection today (schematic). the thinkpad is a linked device, so it can read and store the messages it receives.</figcaption>
 </figure>
 
-i wrote an adapter in go that keeps a searchable copy of the conversations in sqlite, a database on the laptop. the browser talks to it through a private gateway. i can narrow a search down to who sent something, roughly when and whether it was a photo, a file or a text. then i can open the messages on either side of the result to see what we were talking about.
+i wrote the adapter in go. it stores the messages the laptop receives in sqlite and keeps the attachments on disk. the bridge was built for matrix, but the adapter implements the parts of matrix it needs, so i don't have to run a separate matrix server.
 
-building my own inbox also means i get to decide what deserves my attention. i want to see a group if someone replies to me or mentions me, even if fifty other messages have come in since. so the priority view checks the unread history of a group instead of just the last message. i can pin the groups i always want to see.
+the web app talks to a node gateway on the laptop through cloudflare tunnel. the gateway checks who's signed in. whatsapp's end-to-end encryption ends at the laptop. the browser connection is separate and passes through cloudflare.
 
-## what i'd like to open in the morning
+say i remember who sent the slides and roughly when, but i can't remember the filename. i can filter by sender, date and file type, then jump back into the conversation around the file. the search runs on the laptop.
 
-today the inbox works with whatsapp. one problem with adding more apps is figuring out when two accounts belong to the same person. two people can have the same name. one person can have three numbers.
+## what did i say i'd do?
 
-eventually i'd like to open my plan for the day in <a href="/src/senior-intern">senior intern</a> and see the promises i made yesterday alongside the work i already had planned. if i need to reply, i want to do it right there and have it reach you in the app you chose.
+eventually i'd like to ask my personal agent what i told people i'd get back to them on. the interesting part is figuring out what i've already done. i might promise you the slides in the group, send them to you privately and get a thank you on a different app.
+
+today the inbox works with whatsapp. i'd like to connect the other apps and have <a href="/src/senior-intern">senior intern</a> show me the promises that are still open, each linked to the conversation so i can check for myself.
