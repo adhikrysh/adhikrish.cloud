@@ -3,6 +3,7 @@
     --chat-width: clamp(340px, 31vw, 440px); --chat-pad: clamp(18px, 3vw, 52px);
     --chat-bar: 78px; --chat-wide: 860px; --chat-icon: 18px; --chat-corner: 16px;
     --chat-media: 340px; --chat-audio: 280px; --chat-outgoing: #fff;
+    --chat-read:#0769cb; --chat-withdrawn:#361d20; --chat-withdrawn-detail:#e3a3a6;
     --chat-black: #000; --chat-incoming: #161614; --chat-inset: #0001;
   }
   :root {

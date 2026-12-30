@@ -33,6 +33,8 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
     const asset=assets.get(path);
     if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
     if(path==="/events") return route.fulfill({status:204});
+    if(path==="/presence") return route.fulfill({json:req.postDataJSON().chat==="notes"?
+      {lastSeen:new Date(Date.now()-120000).toISOString(),expiresAt:Date.now()+60000}:{}});
     if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
     if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
     if(path==="/chats") {
@@ -83,6 +85,7 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   const position=()=>page.locator('article[data-id="$32"]').evaluate(node=>node.getBoundingClientRect().top);
   await open();
   await page.locator(".unread-divider").waitFor();
+  await page.locator("#presence").filter({hasText:/last seen/}).waitFor();
   assert.ok(await page.locator(".unread-divider").evaluate(n=>Math.abs(n.getBoundingClientRect().top-n.parentElement!.getBoundingClientRect().top-parseFloat(getComputedStyle(n).scrollMarginTop))<2));
   assert.deepEqual(reads,[]);
   await log.evaluate(n=>{n.scrollTop=n.scrollHeight;});
@@ -189,6 +192,16 @@ for(const mobile of [false,true]) test("reading and returning on "+(mobile?"phon
   assert.equal(await page.locator("body").getAttribute("data-clipboard"),"Updated field report\nField report 32");
   assert.equal(await page.locator("article.selected").count(),0);
   assert.deepEqual(reactions,["$32 ❤️"]);
+  // A sender can revoke a message while its destination picker is open.
+  await row(31).dispatchEvent("contextmenu");
+  await action("Forward text");
+  await page.getByLabel("Search destinations").waitFor();
+  Object.assign(history[31],{senderDeleted:true});
+  await page.evaluate(()=>document.dispatchEvent(new CustomEvent("messagechange",{
+    detail:{route:"edit",chat:"notes",message:"$31"}
+  })));
+  await page.locator('article.withdrawn[data-id="$31"]').waitFor();
+  assert.equal(await page.locator("dialog").isVisible(),false);
   await page.evaluate(()=>document.body.setAttribute("data-denied",""));
   await row(32).dispatchEvent("contextmenu");
   await action("Copy text");

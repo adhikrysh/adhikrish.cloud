@@ -62,3 +62,14 @@ BEGIN
  DELETE FROM drafts WHERE room=NEW.room;
  DELETE FROM account WHERE room=NEW.room AND kind='com.adhikrish.pin';
 END;
+
+-- Explicit remote reads are per message and participant. "receipts" above
+-- only tracks a user's position in a room and cannot answer who read what.
+CREATE TABLE IF NOT EXISTS remote_reads(
+ rev INTEGER PRIMARY KEY AUTOINCREMENT,
+ event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+ reader TEXT NOT NULL, ts INTEGER NOT NULL,
+ UNIQUE(event_id,reader)
+);
+CREATE TRIGGER IF NOT EXISTS clear_remote_reads AFTER UPDATE OF redacted ON events
+WHEN NEW.redacted=1 BEGIN DELETE FROM remote_reads WHERE event_id=NEW.id; END;

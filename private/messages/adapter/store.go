@@ -34,6 +34,7 @@ var schema string
 
 type object = map[string]any
 type Store struct {
+	Signals       NetworkSignals
 	DB            *sql.DB
 	Owner         id.UserID
 	GhostTemplate string
@@ -163,6 +164,7 @@ func (s *Store) SendMessageStatus(ctx context.Context, st *b.MessageStatus, info
 		content.Message = ""
 	}
 	evt := &event.Event{RoomID: info.RoomID, Sender: s.bot, Type: event.BeeperMessageStatus, Content: event.Content{Parsed: content}}
+	var confirmed bool
 	err := s.write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 		if err := insert(tx, evt); err != nil {
 			return err
@@ -200,10 +202,13 @@ func (s *Store) SendMessageStatus(ctx context.Context, st *b.MessageStatus, info
 			return insert(tx, &e)
 		}
 		// Only an acknowledged new message advances the local read position.
+		confirmed = true
 		return (&intent{s, s.Owner}).markRead(tx, info.RoomID, info.SourceEventID, time.Now())
 	})
 	if err != nil {
 		s.connected.Store(false)
+	} else if confirmed && s.Signals != nil && s.br != nil {
+		go s.confirmedRead(context.WithoutCancel(ctx), info.RoomID, info.SourceEventID)
 	}
 }
 func hash(values ...any) string {
@@ -267,6 +272,9 @@ func (s *Store) ImportBatch(ctx context.Context, events []*event.Event) error {
 	})
 }
 func insert(tx *sql.Tx, e *event.Event) error {
+	return insertEvent(tx, e, false)
+}
+func insertEvent(tx *sql.Tx, e *event.Event, senderRevoke bool) error {
 	if e.RoomID == "" || e.Type.Type == "" {
 		return errors.New("missing room or event type")
 	}
@@ -314,6 +322,25 @@ func insert(tx *sql.Tx, e *event.Event) error {
 	}
 	// Redactions can arrive before the original during history import.
 	if e.Type == event.EventRedaction {
+		if senderRevoke {
+			// Keep the original and its authenticated edits. Never restore a
+			// previously removed event or retain media and timed messages.
+			marked, err := tx.Exec(`UPDATE events AS e SET raw=json_set(raw,'$.unsigned.sender_deleted',json('true'))
+			 WHERE room=? AND sender=? AND id=(SELECT target FROM events WHERE seq=?)
+			 AND `+visibleMessage+` AND kind='m.room.message'
+			 AND json_extract(raw,'$.content.msgtype')='m.text'
+			 AND json_type(raw,'$.content.body')='text'
+			 AND json_extract(raw,'$.content.url') IS NULL AND json_extract(raw,'$.content.file') IS NULL
+			 AND coalesce(json_extract(raw,'$.content."com.beeper.disappearing_timer"'),'{}')='{}'`, e.RoomID, e.Sender, seq)
+			if err != nil {
+				return err
+			}
+			if n, err := marked.RowsAffected(); err != nil {
+				return err
+			} else if n == 1 {
+				return changed(tx, e.RoomID)
+			}
+		}
 		_, err = tx.Exec(`UPDATE events SET redacted=1, raw=json_set(raw,'$.content',json('{}')) WHERE room=? AND id=(SELECT target FROM events WHERE seq=?)`, e.RoomID, seq)
 	} else {
 		_, err = tx.Exec(`UPDATE events SET redacted=1, raw=json_set(raw,'$.content',json('{}')) WHERE seq=? AND EXISTS(SELECT 1 FROM events WHERE room=? AND target=? AND kind='m.room.redaction')`, seq, e.RoomID, e.ID)

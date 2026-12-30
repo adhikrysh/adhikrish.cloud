@@ -24,14 +24,18 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
   const chat={accountID:"wa",network:"WhatsApp",direct:true,id:"family",title:"Mom",preview:items.at(-1)};
   const earlier=Promise.withResolvers<void>(), photo=Promise.withResolvers<void>();
   let pages=0, photoRequests=0;
-  const archives:boolean[]=[];
+  const archives:boolean[]=[], pins:boolean[]=[];
   await page.route("**/*",async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     const asset=assets.get(path);
     if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
     if(path.endsWith(".woff2")) return route.fulfill({path:"../../public/site/assets/inter-latin-c940764593d0.woff2",headers:{"access-control-allow-origin":"*"}});
     if(path==="/events") return route.fulfill({status:204});
-    if(path==="/personal") return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    if(path==="/personal") {
+      const input=req.postDataJSON();
+      if(input?.field==="pin") pins.push(input.value);
+      return route.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    }
     if(path==="/accounts") return route.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
     if(path==="/state"){
       const {field,value}=req.postDataJSON();
@@ -206,8 +210,25 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
   assert.deepEqual(archives,[]);
   await drag(row,"down",265);
   await drag(row,"move",164);
-  assert.equal(await page.locator(".swipe-hint.ready").innerText(),"Archive");
+  const hint=page.locator(".swipe-hint.ready");
+  assert.equal(await hint.innerText(),"");
+  assert.equal(await hint.locator("use").getAttribute("href"),"#i-pin");
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-pin.png",scale:"css"});
   await drag(row,"up",164);
+  await page.waitForTimeout(220);
+  assert.deepEqual(pins,[true]);
+  assert.deepEqual(archives,[]);
+  await drag(row,"down",100);
+  await drag(row,"move",195);
+  await drag(row,"cancel",195);
+  assert.equal(await hint.count(),0);
+  assert.deepEqual(archives,[]);
+  await drag(row,"down",100);
+  await drag(row,"move",195);
+  assert.equal(await hint.innerText(),"");
+  assert.equal(await hint.locator("use").getAttribute("href"),"#i-archive");
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-archive.png",scale:"css"});
+  await drag(row,"up",195);
   const restored=page.waitForResponse(r=>r.url().endsWith("/state") && !r.request().postDataJSON().value);
   await page.getByRole("button",{name:"Undo",exact:true}).tap();
   await restored;

@@ -8,6 +8,15 @@ const backend=matrix({adapterSocket:process.argv[2],whatsappSelf:["@whatsapp_lid
 try {
   await backend.ready();
   if(process.argv[3]==="speakers" || process.argv[3]==="removed") await checkSpeakers(process.argv[3]==="removed");
+  else if(process.argv[3]==="receipts") {
+    await assert.rejects(backend.handle("/presence",{chat}),Invalid);
+    const history:any=await backend.handle("/messages",{chat});
+    assert.equal(history.items.find((m:any)=>m.id==="$post").readCount,1);
+    assert.deepEqual(await backend.handle("/readers",{chat,message:"$post"}),{
+      items:[{name:"Taylor",timestamp:new Date(8400).toISOString()}]
+    });
+    console.log("group read counts, participant names and earliest timestamps");
+  }
   else if(process.argv[3]==="browse") await checkBrowse();
   else if(process.argv[3]==="personal") await checkPersonal();
   else if(process.argv[3]==="priority") {
@@ -43,6 +52,9 @@ try {
 async function checkHistory(){
   const room=backend.rooms.get(chat);
   assert.equal(room?.title,"Test portal");
+  assert.deepEqual(await backend.handle("/privacy",{}),{readReceipts:"none"});
+  assert.equal((await backend.handle("/presence",{chat}) as any).lastSeen,new Date(3000).toISOString());
+  await assert.rejects(backend.handle("/readers",{chat,message:"$reply"}),Invalid);
   assert.equal(room.preview?.id,"$reply");
   assert.ok(room.preview.isSender);
   assert.equal(room.unreadCount,0);

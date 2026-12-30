@@ -23,16 +23,34 @@ import (
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 	"maunium.net/go/mautrix/bridgev2/status"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+	"messages/adapter"
 	"messages/adapter/runner"
 )
 
 // Only the remote account is simulated. The upstream bridge, its mapping
 // database, room creation, message queue, store and Unix HTTP server are real.
 type account struct {
+	reads   chan b.MatrixReadReceipt
+	privacy chan string
 	reject  atomic.Bool
 	calls   atomic.Int32
 	reply   chan string
 	release chan struct{}
+}
+
+func (a *account) Privacy(ctx context.Context) string {
+	select {
+	case v := <-a.privacy:
+		return v
+	case <-ctx.Done():
+		return ""
+	}
+}
+func (*account) Presence(context.Context, id.RoomID) adapter.Presence { return adapter.Presence{} }
+func (a *account) HandleMatrixReadReceipt(_ context.Context, r *b.MatrixReadReceipt) error {
+	a.reads <- *r
+	return nil
 }
 
 func (*account) Connect(context.Context)                       {}
@@ -148,6 +166,9 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := &account{reply: make(chan string, 4), release: make(chan struct{}, 1)}
+	remote.reads = make(chan b.MatrixReadReceipt, 32)
+	remote.privacy = make(chan string, 1)
+	s.Signals = remote
 	defer close(remote.release)
 	login, err := user.NewLogin(ctx, &database.UserLogin{ID: "self", RemoteName: "fixture"}, &b.NewLoginParams{LoadUserLogin: func(ctx context.Context, l *b.UserLogin) error { l.Client = remote; return nil }})
 	if err != nil {
@@ -185,11 +206,15 @@ func TestRoundTrip(t *testing.T) {
 		}
 		return string(data)
 	}
-	recv := func(id n.MessageID) (room, eventID string) {
+	recv := func(id n.MessageID, timers ...database.DisappearingSetting) (room, eventID string) {
 		t.Helper()
+		var timer database.DisappearingSetting
+		if len(timers) > 0 {
+			timer = timers[0]
+		}
 		result := login.QueueRemoteEvent(&simplevent.PreConvertedMessage{
 			EventMeta: simplevent.EventMeta{Type: b.RemoteEventMessage, PortalKey: n.PortalKey{ID: "peer", Receiver: "self"}, Sender: b.EventSender{Sender: "peer"}, CreatePortal: true},
-			ID:        id, Data: &b.ConvertedMessage{Parts: []*b.ConvertedMessagePart{{Type: event.EventMessage, Content: &event.MessageEventContent{MsgType: event.MsgText, Body: string(id)}}}},
+			ID:        id, Data: &b.ConvertedMessage{Disappear: timer, Parts: []*b.ConvertedMessagePart{{Type: event.EventMessage, Content: &event.MessageEventContent{MsgType: event.MsgText, Body: string(id)}}}},
 		})
 		if !result.Queued && !result.Success {
 			t.Fatalf("receive: %+v", result)
@@ -282,8 +307,8 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal("reported success before connector confirmation")
 	case <-time.After(100 * time.Millisecond):
 	}
-	if marker() != "" {
-		t.Fatal("pending reply marked read")
+	if marker() != "" || len(remote.reads) != 0 {
+		t.Fatal("opening, failure or pending reply marked read")
 	}
 	remote.release <- struct{}{}
 	for range 2 {
@@ -301,6 +326,19 @@ func TestRoundTrip(t *testing.T) {
 	waitFor(t, "missing confirmation", func() bool { return statusOf(sent) == "SUCCESS" })
 	checkSend(sent, "SUCCESS")
 	_, newer := recv("newer")
+	remote.privacy <- "all"
+	select {
+	case r := <-remote.reads:
+		var submitted int64
+		if err := s.DB.QueryRow("SELECT ts FROM events WHERE id=?", sent).Scan(&submitted); err != nil {
+			t.Fatal(err)
+		}
+		if r.Implicit || string(r.EventID) != inbound || r.Receipt.Timestamp.UnixMilli() != submitted || r.ReadUpTo.UnixMilli() > submitted {
+			t.Fatal("read extended beyond submitted reply")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing confirmed network read")
+	}
 	if marker() != sent || marker() == newer {
 		t.Fatalf("wrong read marker %s", marker())
 	}
@@ -373,5 +411,55 @@ func TestRoundTrip(t *testing.T) {
 	checkMutation(1, 0)
 	request("PUT", base+"/redact/"+sent+"/delete-ok", "{}", 200)
 	checkMutation(1, 1)
+	// Exercise the real bridge removal path, including removal of the upstream mapping.
+	for _, tc := range []struct {
+		name                  string
+		mine, expires, retain bool
+	}{
+		{"sender-revoke", false, false, true},
+		{"owner-delete", true, false, false},
+		{"disappearing", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var timer database.DisappearingSetting
+			if tc.expires {
+				timer = database.DisappearingSetting{Type: event.DisappearingTypeAfterSend, Timer: time.Hour}
+			}
+			mid := n.MessageID(tc.name)
+			_, target := recv(mid, timer)
+			var sender id.UserID
+			if err := s.DB.QueryRow("select sender from events where id=?", target).Scan(&sender); err != nil {
+				t.Fatal(err)
+			}
+			if tc.retain {
+				edit := &event.Event{ID: "$revision", RoomID: id.RoomID(room), Sender: sender, Type: event.EventMessage, Content: event.Content{Raw: map[string]any{"msgtype": "m.text", "body": "* corrected", "m.new_content": map[string]string{"msgtype": "m.text", "body": "corrected"}, "m.relates_to": map[string]string{"rel_type": "m.replace", "event_id": target}}}}
+				if err := s.Import(ctx, edit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			actor := b.EventSender{Sender: "peer"}
+			if tc.mine {
+				actor = b.EventSender{}
+			}
+			login.QueueRemoteEvent(&simplevent.MessageRemove{EventMeta: simplevent.EventMeta{Type: b.RemoteEventMessageRemove, PortalKey: n.PortalKey{ID: "peer", Receiver: "self"}, Sender: actor}, TargetMessage: mid, OnlyForMe: tc.mine})
+			waitFor(t, "mapping removal", func() bool {
+				var count int
+				return br.DB.RawDB.QueryRow("select count(*) from message where id=?", mid).Scan(&count) == nil && count == 0
+			})
+			raw := request("GET", base+"/messages?limit=50", "", 200)
+			if tc.retain {
+				if !strings.Contains(raw, `"sender_deleted":true`) || !strings.Contains(raw, `"body":"corrected"`) {
+					t.Fatal("missing marked edited text after revoke")
+				}
+				request("PUT", base+"/send/m.room.message/stale-reply", fmt.Sprintf(`{"msgtype":"m.text","body":"test","m.relates_to":{"m.in_reply_to":{"event_id":%q}}}`, target), 404)
+				request("PUT", base+"/send/m.reaction/stale-reaction", fmt.Sprintf(`{"m.relates_to":{"rel_type":"m.annotation","key":"x","event_id":%q}}`, target), 404)
+			} else if strings.Contains(raw, `"body":"`+tc.name+`"`) {
+				t.Fatal("protected or locally deleted text still visible")
+			}
+		})
+	}
+	if len(remote.reads) != 0 {
+		t.Fatal("duplicate send, edit, reaction or deletion emitted another read")
+	}
 	t.Logf("confirmed %s, refused %s, newer message unread, %d network sends", sent, failed, remote.calls.Load())
 }

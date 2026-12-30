@@ -14,7 +14,7 @@ import (
 	"messages/adapter/runner"
 )
 
-func main() { runner.Main(&connector.WhatsAppConnector{}, nil, link, recoverMedia) }
+func main() { runner.Main(&connector.WhatsAppConnector{}, nil, link, observeLogin, recoverMedia) }
 
 // Only a private foreground terminal may show a rotating credential. Never
 // write QR data to stdout, stderr, files, bridge logs or the gateway.

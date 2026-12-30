@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Synthetic data only. The test opens no TCP ports and starts no connector.
+# Synthetic data only. No production sessions or credentials.
 set -euo pipefail
 cd "$(dirname "$0")/../../messages/adapter"
 mkdir -p ../test/artifacts
-go test -tags sqlite_fts5 -count=1 -v ./cmd/testgateway | tee ../test/artifacts/adapter.txt
+go test -tags 'fts5 goolm' -count=1 -v ./... | tee ../test/artifacts/adapter.txt

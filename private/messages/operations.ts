@@ -1,6 +1,6 @@
 import {emoji, type Chat, type Message} from "./ui.ts";
 
-type Event = {type:string; event_id:string; room_id:string; sender:string; origin_server_ts:number; content:Record<string,any>};
+type Event = {unsigned?:{sender_deleted?:boolean};type:string; event_id:string; room_id:string; sender:string; origin_server_ts:number; content:Record<string,any>};
 type Request = (path:string,method?:string,body?:unknown)=>Promise<any>;
 const enc=encodeURIComponent;
 const owner="@owner:messages.invalid";
@@ -26,7 +26,7 @@ export async function operate(route:string,input:Record<string,any>,chat:Chat,se
     typeof message!=="string" || !/^\$[^/\\\s]+$/.test(message)) throw new Invalid();
   const room="/rooms/"+enc(chat.id);
   const event:Event=await request(room+"/event/"+enc(message));
-  if(event.event_id!==message || event.room_id!==chat.id) throw new Invalid();
+  if(event.event_id!==message || event.room_id!==chat.id || event.unsigned?.sender_deleted) throw new Invalid();
   const access=permissions(event,chat,self);
   const send=(type:string,body:unknown)=>request(room+"/send/"+type+"/"+transactionID,"PUT",body);
   if(route==="/delete") {

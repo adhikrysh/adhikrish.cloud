@@ -19,5 +19,5 @@ func main() {
 		if d.DeviceModel == "auto" || d.DeviceModel == "" {
 			d.DeviceModel = "mautrix-telegram"
 		}
-	}, nil, nil)
+	}, nil, nil, nil)
 }

@@ -1,13 +1,15 @@
 import {savedAction} from "./browse.ts";
-import { type Message, type Chat, type Page, preview, get, button, el, icon, emoji, networkLabel, download } from "./ui.ts";
+import { type Message, type Chat, type Page, date, clock, today, preview, get, button, el, icon, emoji, networkLabel, download } from "./ui.ts";
 
 import {Rejected, requestJSON as call} from "./connection.ts";
 export {call};
 
 const panel=get<HTMLDialogElement>("dialog");
 const close=()=>panel.close();
+const panelTargets=new Set<string>();
 panel.onclick=e=>{ if(e.target===panel) close(); };
 function show(title:string,...nodes:HTMLElement[]) {
+  panelTargets.clear();
   panel.classList.remove("context");
   panel.style.removeProperty("left");
   panel.style.removeProperty("top");
@@ -19,6 +21,29 @@ function show(title:string,...nodes:HTMLElement[]) {
   if(!panel.open) panel.showModal();
   panel.scrollTop=0;
 }
+export async function showReaders(message:Message) {
+  const list=el("div","","reader-list");
+  list.setAttribute("role","status");
+  list.append(el("p","Loading…"));
+  show("Read by",list);
+  try {
+    const {items}=await call<{items:{name:string;timestamp:string}[]}>("readers",{chat:message.chatID,message:message.id});
+    if(!list.isConnected || !panel.open) return;
+    list.replaceChildren();
+    if(!items.length) list.append(el("p","No confirmed reads yet."));
+    for(const {name,timestamp} of items) {
+      const row=el("p"), day=date(timestamp);
+      const time=el("time",(day===today()?"":day+" ")+clock(timestamp));
+      time.dateTime=timestamp;
+      time.title=new Date(timestamp).toLocaleString();
+      row.append(el("span",name),time);
+      list.append(row);
+    }
+  } catch {
+    list.replaceChildren(el("p","Couldn’t load read receipts."),button("Try again",()=>showReaders(message)));
+  }
+}
+
 export function sendFailure(m:Message) {
   show("Send failed",el("p",m.failure?.reason || "WhatsApp didn’t confirm this message."),
     el("p",m.failure?.retryable ? "Check WhatsApp before trying again to avoid sending twice." : "Check this chat in WhatsApp before sending again."));
@@ -195,6 +220,7 @@ export function forward(messages:Message[]) {
   };
   input.oninput=()=>void search();
   show("Forward copies",chosen,review,input,results);
+  for(const m of messages) panelTargets.add(m.id);
   input.focus();
   void search();
 }
@@ -267,6 +293,7 @@ function confirmForward(messages:Message[],targets:Chat[]) {
   });
   send.className="forward-send";
   show("Confirm recipients",el("p","Each recipient gets a new copy without the original sender’s name."),rows,send);
+  for(const m of messages) panelTargets.add(m.id);
 }
 
 function operation(m:Message,route:string,fields:Record<string,unknown>={}) {
@@ -331,7 +358,7 @@ function confirmDelete(m:Message) {
     el("p","This asks WhatsApp to delete your message for everyone. Other copies may remain."),
     button("Cancel",close),task("Delete for everyone",operation(m,"delete",{confirm:true})));
 }
-export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, noReply=false) {
+export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, noReply=false, group=false) {
   const options:HTMLElement[]=[];
   if(!noReply) options.push(button("Reply",()=>{close();reply();}));
   if(m.text && !m.callType) options.push(copyButton(m.text,false));
@@ -341,6 +368,11 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
   });
   const glyphs=[...(!noReply?["reply"]:[]),...(m.text && !m.callType?["copy"]:[])];
   options.forEach((b,i)=>b.prepend(icon(glyphs[i] || "file")));
+  if(group && m.isSender && !m.callType) {
+    const readers=button("Read by",()=>showReaders(m));
+    readers.prepend(icon("read"));
+    options.push(readers);
+  }
   if((m.attachments?.length || m.text) && !m.callType) {
     const b=button(m.attachments?.length?"Forward media":"Forward text",()=>forward([m]));
     b.prepend(icon("forward"));
@@ -369,6 +401,7 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
   }
   if(!options.length) return;
   show(preview(m),...options);
+  panelTargets.add(m.id);
   placeMenu(anchor,!!m.isSender);
 }
 
@@ -386,19 +419,24 @@ function placeMenu(anchor:HTMLElement,right:boolean) {
 // A horizontal swipe never intercepts the start of a vertical scroll.
 export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(right:boolean)=>string, hold?:()=>void) {
   let start:PointerEvent|undefined, timer=0, suppress=false;
-  let hint:HTMLElement|undefined;
+  let hint:HTMLElement|undefined, settle:Animation|undefined;
+  const row=node.classList.contains("row");
   const stop=()=>{
+    if(row && hint && node.isConnected && !node.inert && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      settle=node.animate([{translate:node.style.translate},{translate:"0px"}],{duration:160,easing:"ease-out"});
     clearTimeout(timer);
     start=undefined;
     hint?.remove();
     hint=undefined;
-    node.style.removeProperty("translate");
+    if(!node.inert) node.style.removeProperty("translate");
     document.removeEventListener("sessionexpired",stop);
     window.removeEventListener("blur",stop);
   };
   node.addEventListener("pointerdown",e=>{
+    if(node.inert) return;
     suppress=false;
     stop();
+    settle?.cancel();
     const target=e.target as Element;
     if(firstTap && (!e.isPrimary || !canReact(target))) firstTap=undefined;
     if(e.pointerType==="mouse" || !e.isPrimary || target.closest("input,video[controls],audio,a,.speaker-name")) return;
@@ -422,16 +460,29 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
     if(!action || start.clientX<16 || start.clientX>innerWidth-16 || (hold && selected.size)) return stop();
     if(!hint) {
       hint=el("span","","swipe-hint");
-      document.body.append(hint);
+      (row?node:document.body).append(hint);
       suppress=true;
     }
-    const rect=node.getBoundingClientRect();
-    hint.textContent=action;
-    hint.style.top=(rect.top+rect.height/2)+"px";
-    hint.style.left=dx>0?"var(--speaker-gap)":"auto";
-    hint.style.right=dx>0?"auto":"var(--speaker-gap)";
-    hint.classList.toggle("ready",Math.abs(dx)>=64);
-    node.style.translate=Math.sign(dx)*Math.min(Math.abs(dx),88)+"px";
+    const distance=Math.abs(dx);
+    const offset=distance<=64 ? distance : 64+24*(1-Math.exp((64-distance)/50));
+    if(row) {
+      if(hint.getAttribute("aria-label")!==action) {
+        hint.setAttribute("aria-label",action);
+        hint.setAttribute("role","img");
+        hint.replaceChildren(icon(action.toLowerCase()));
+      }
+      hint.classList.toggle("leading",dx>0);
+      hint.style.width=offset+"px";
+      hint.style.opacity=String(Math.min(1,distance/64));
+    } else {
+      const rect=node.getBoundingClientRect();
+      hint.textContent=action;
+      hint.style.top=(rect.top+rect.height/2)+"px";
+      hint.style.left=dx>0?"var(--speaker-gap)":"auto";
+      hint.style.right=dx>0?"auto":"var(--speaker-gap)";
+    }
+    hint.classList.toggle("ready",distance>=64);
+    node.style.translate=Math.sign(dx)*offset+"px";
   });
   node.addEventListener("pointercancel",e=>{if(e.pointerId===start?.pointerId) {firstTap=undefined;stop();}});
   node.addEventListener("pointerup",e=>{
@@ -440,6 +491,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
     if(!hint && e.pointerType==="touch") tapReaction(node,start,e);
     else firstTap=undefined;
     const commit=hint && node.isConnected && Math.abs(dx)>=64 && Math.abs(e.clientY-start.clientY)<=24 && label(dx>0);
+    if(commit && row && dx>0) node.inert=true;
     stop();
     if(commit) swipe(dx>0);
   });
@@ -627,6 +679,11 @@ document.addEventListener("messagechange",e=>{
 });
 
 export function bindMessage(item:HTMLElement,m:Message,readOnly:boolean) {
+  if(m.senderDeleted) {
+    if(panel.open && panelTargets.has(m.id)) close();
+    if(selected.delete(m.id)) refreshSelection();
+    return;
+  }
   if(m.callType) return;
   const prior=selected.get(m.id);
   if(prior) {
