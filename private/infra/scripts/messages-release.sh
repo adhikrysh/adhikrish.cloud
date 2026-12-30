@@ -52,7 +52,7 @@ run_node=(docker run --rm --pull never --read-only --cap-drop ALL --security-opt
 # Use a fresh gateway instance for each probe. Do not put keys or content
 # into logs. A failed auth check is expected without a Cloudflare assertion.
 check() {
-  timeout 20 docker compose exec -T messages node --input-type=module -e '
+  timeout --foreground 20 docker compose exec -T messages node --input-type=module -e '
     import {matrix} from "./matrix.ts"
     const e=process.env
     const backend=matrix({adapterSocket:e.ADAPTER_SOCKET,telegramSocket:e.TELEGRAM_SOCKET,identitySocket:e.IDENTITY_SOCKET,whatsappSelf:e.WHATSAPP_SELF.split(",")})
