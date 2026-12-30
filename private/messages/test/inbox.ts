@@ -75,7 +75,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
         ...([0,1,2,5,6,8].includes(i)?[{type:"m.room.avatar",state_key:"",sender:bot,content:{url:"mxc://messages.invalid/contact"+i}}]:[])
       ]},
       account_data:{events:[{type:"m.tag",content:{tags:i===0||i===3?{"m.favourite":{}}:{}}}]},
-      unread_notifications:{notification_count:i===1?3:0,directed:i===1},
+      unread_notifications:{notification_count:i===1?3:0,directed:i===1,tagged_message:i===1?timeline:undefined},
       timeline:{events:[timeline]}
     }];
   }));
@@ -324,7 +324,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await page.locator(".row").first().waitFor();
   status.resolve();
   assert.equal(await page.locator('[data-view="priority"]').getAttribute("aria-pressed"),"true");
-  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Studio","Sunday ride","Leo Chen"]);
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Sunday ride","Leo Chen","Nina Ellis"]);
   await action("Archive");
   await page.locator(".row").filter({hasText:"Studio"}).waitFor();
   assert.equal(await page.locator(".row").count(),1);
@@ -344,7 +344,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await action("Priority");
   await page.locator(".row").filter({hasText:"Old friends"}).waitFor({state:"detached"});
   await page.locator(".row").filter({hasText:"Leo Chen"}).waitFor();
-  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Studio","Sunday ride","Leo Chen"]);
+  assert.deepEqual(await page.locator(".row strong").allTextContents(),["Mira Shah","Sunday ride","Leo Chen","Nina Ellis"]);
   if(mobile) {
     await page.screenshot({path:"test/artifacts/priority.png",scale:"css"});
     await page.setViewportSize({width:320,height:568});

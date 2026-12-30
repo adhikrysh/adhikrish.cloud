@@ -11,7 +11,7 @@ type Message = {
   text?:string; linkedMessageID?:string; attachments?:{fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];
 };
 type Chat = {
-  isPinned?:boolean; directed?:boolean; directedMessage?:Message;
+  isPinned?:boolean; directed?:boolean; directedMessage?:Message; taggedMessage?:Message;
   avatar?:string; lastReadID?:string; canRedactOthers?:boolean; direct?:boolean; isReadOnly?:boolean; id:string; title:string; network:string; accountID:string; preview?:Message;
   lastActivity?:string; unreadCount?:number; isMarkedUnread?:boolean; isArchived?:boolean; participants?:{items:{fullName?:string;username?:string;id:string}[]};
 };
@@ -24,12 +24,9 @@ const clock = (s:string) => timeFormat.format(new Date(s));
 const date = (s:string) => dayFormat.format(new Date(s));
 const today = () => date(new Date().toISOString());
 const unread = (c:Chat) => !!(c.unreadCount || c.isMarkedUnread);
-// Priority only affects this view. Keep uncertain senders, including unknown numbers.
+// Pinning affects order only. An ordinary reply isn't a personal tag.
 export function priority(chat:Chat) {
-  if (chat.isArchived) return false;
-  if (!chat.direct) return !!(chat.isPinned || chat.directed);
-  if (!["whatsapp","telegram","slack","x","twitter"].includes(chat.network.toLowerCase())) return false;
-  return !chat.preview || chat.preview.isSender || !automatedAlert(chat.preview);
+  return !chat.isArchived && (chat.direct===true || !!chat.taggedMessage);
 }
 export function automatedAlert(message:Message) {
   const text=message.text?.trim() ?? "";

@@ -79,7 +79,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   if(mobile) assert.ok(await page.locator("#empty").isHidden());
   else {
     await page.locator("#empty strong").first().waitFor();
-    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Ridge"]);
+    assert.deepEqual(await page.locator("#empty strong").allTextContents(),["Ridge","Lake"]);
     await page.screenshot({path:"test/artifacts/overview.png"});
     await page.locator("#empty").getByText("Ridge").click();
     await page.locator("article").waitFor();
@@ -205,7 +205,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     await page.route("**/chats",route=>{
       const {view,cursor}=route.request().postDataJSON();
       const data=view==="unread" && cursor ? {items:[
-        {...chat("Design team","Later chatter",3600000,false),directed:true,directedMessage:hit},
+        {...chat("Design team","Later chatter",3600000,false),directed:true,directedMessage:hit,taggedMessage:hit},
         chat("Nina","Still on for Saturday?",day),
         chat("Leo","I’ll send it over.",1000,true,true),
         chat("Old","Long ago",7*day+60000),
@@ -219,7 +219,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
       };
       return route.fulfill({json:data});
     });
-    await page.locator('[data-view="priority"]').click();
+    await page.locator('[data-view="all"]').click();
     const board=page.locator("#empty");
     await board.getByText("Design team").waitFor();
     assert.deepEqual(await board.locator("strong").allTextContents(),["Design team","Studio","Nina","Mira"]);
@@ -229,6 +229,9 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     assert.equal(await page.locator("#empty").getByText("All unread").count(),0);
     assert.equal(await board.getByText("Later chatter").count(),0);
     assert.equal(await board.locator("time").first().getAttribute("datetime"),hit.timestamp);
+    await page.locator('[data-view="priority"]').click();
+    await board.getByRole("heading",{name:"Mentions",exact:true}).waitFor();
+    assert.deepEqual(await board.locator("strong").allTextContents(),["Design team","Bank","Nina","Mira"]);
     await board.getByText("Alex: "+hit.text).click();
     await page.locator('article.match[data-id="mention"]').waitFor();
     await page.locator('[data-view="unread"]').click();

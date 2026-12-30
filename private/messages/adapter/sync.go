@@ -124,21 +124,32 @@ func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 func (s *Store) roomView(ctx context.Context, room, aliases string, updates []json.RawMessage) (object, error) {
 	var state, account []byte
 	var unread int
-	var directedSeq int64
+	var directedSeq, taggedSeq int64
 	// Test every unread message, not just the preview. A linked phone's
 	// own message counts as a reply. Web sends only advance the receipt on
 	// confirmation, so a failed send cannot clear a mention.
+	//
+	// 1 = directed, 2 = explicitly tagged. bridgev2 adds a reply's parent
+	// sender to m.mentions automatically. Require WhatsApp's formatted
+	// mention link on replies, including those with missing parents.
+	// Owner, phone and LID identifiers use unescaped Matrix.to paths.
 	err := s.DB.QueryRowContext(ctx, `WITH
  self(sender) AS (SELECT ?2 UNION SELECT value FROM json_each(?3)),
  read_to AS (SELECT ts,seq FROM events WHERE room=?1 AND id=(SELECT event_id FROM receipts WHERE room=?1 AND user=?2)),
  phone AS (SELECT e.ts,e.seq FROM events e WHERE e.room=?1 AND `+visibleMessage+`
+   AND e.ts>=(SELECT coalesce(max(ts),0) FROM read_to)
    AND e.sender IN (SELECT value FROM json_each(?3)) ORDER BY e.ts DESC,e.seq DESC LIMIT 1),
- unread AS (SELECT e.seq,e.ts, CASE WHEN (e.ts,e.seq)>(SELECT coalesce(max(ts),0),coalesce(max(seq),0) FROM phone) THEN
-   EXISTS (SELECT 1 FROM events parent WHERE parent.id=e.reply_to AND parent.room=e.room
-     AND parent.sender IN self AND parent.redacted=0 AND parent.kind IN ('m.room.message','m.sticker'))
-   OR EXISTS (SELECT 1 FROM json_each(coalesce(
+ unread AS MATERIALIZED (SELECT e.seq,e.ts, CASE WHEN (e.ts,e.seq)>(SELECT coalesce(max(ts),0),coalesce(max(seq),0) FROM phone) THEN
+   coalesce((SELECT max(CASE WHEN e.reply_to IS NULL
+        OR instr(json_extract(tag.json,'$.formatted_body'),'<a href="https://matrix.to/#/'||tag.value||'">')
+        THEN 2 ELSE 1 END)
+     FROM json_each(coalesce(
        (SELECT json_extract(raw,'$.content."m.new_content"') FROM events WHERE seq=(`+latestEdit+`)),
-       json_extract(e.raw,'$.content')), '$."m.mentions".user_ids') WHERE value IN self)
+       CASE WHEN instr(e.raw,'"m.mentions"') THEN json_extract(e.raw,'$.content') END), '$."m.mentions".user_ids') tag
+     WHERE tag.value IN self AND json_extract(e.raw,'$.unsigned.sender_deleted') IS NOT 1),
+     EXISTS (
+       SELECT 1 FROM events parent WHERE parent.id=e.reply_to AND parent.room=e.room
+       AND parent.kind IN ('m.room.message','m.sticker') AND parent.sender IN self AND parent.redacted=0))
  END AS directed
  FROM events e WHERE e.room=?1 AND `+visibleMessage+`
  AND e.sender NOT IN self
@@ -147,14 +158,29 @@ func (s *Store) roomView(ctx context.Context, room, aliases string, updates []js
  (SELECT json_group_array(json(raw)) FROM state JOIN events USING(seq) WHERE state.room=?1 AND state.kind IN ('m.room.name','m.room.create','m.room.avatar','m.room.power_levels','m.bridge','uk.half-shot.bridge','m.room.encryption')),
  (SELECT json_group_array(json_object('type',kind,'content',json(raw))) FROM account WHERE room=?1),
  (SELECT count(*) FROM unread),
- coalesce((SELECT seq FROM unread WHERE directed ORDER BY ts DESC,seq DESC LIMIT 1),0)`, room, s.Owner, aliases).Scan(&state, &account, &unread, &directedSeq)
+ coalesce((SELECT seq FROM unread WHERE directed ORDER BY ts DESC,seq DESC LIMIT 1),0),
+ coalesce((SELECT seq FROM unread WHERE directed=2 ORDER BY ts DESC,seq DESC LIMIT 1),0)`, room, s.Owner, aliases).Scan(&state, &account, &unread, &directedSeq, &taggedSeq)
 	if err != nil {
 		return nil, err
 	}
-	var directedMessage json.RawMessage
-	if directedSeq != 0 {
-		_, directedMessage, err = scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+messageFields+` FROM events e WHERE e.room=? AND e.seq=? AND `+visibleMessage, room, directedSeq))
-		if err != nil && err != sql.ErrNoRows {
+	lookup := func(seq int64) (json.RawMessage, error) {
+		if seq == 0 {
+			return nil, nil
+		}
+		_, raw, err := scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+messageFields+` FROM events e WHERE e.room=? AND e.seq=? AND `+visibleMessage, room, seq))
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return raw, err
+	}
+	directedMessage, err := lookup(directedSeq)
+	if err != nil {
+		return nil, err
+	}
+	taggedMessage := directedMessage
+	if taggedSeq != directedSeq {
+		taggedMessage, err = lookup(taggedSeq)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -171,5 +197,5 @@ func (s *Store) roomView(ctx context.Context, room, aliases string, updates []js
 		}
 	}
 	s.mu.Unlock()
-	return object{"snapshot": true, "state": object{"events": json.RawMessage(state)}, "account_data": object{"events": json.RawMessage(account)}, "timeline": object{"events": events}, "ephemeral": object{"events": []object{{"type": "m.typing", "content": object{"user_ids": users}}}}, "unread_notifications": object{"notification_count": unread, "directed": len(directedMessage) > 0, "directed_message": directedMessage}}, nil
+	return object{"snapshot": true, "state": object{"events": json.RawMessage(state)}, "account_data": object{"events": json.RawMessage(account)}, "timeline": object{"events": events}, "ephemeral": object{"events": []object{{"type": "m.typing", "content": object{"user_ids": users}}}}, "unread_notifications": object{"notification_count": unread, "directed": len(directedMessage) > 0, "directed_message": directedMessage, "tagged_message": taggedMessage}}, nil
 }

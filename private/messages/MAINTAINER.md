@@ -36,12 +36,14 @@ browser                        static files from Cloudflare
 [gateway](matrix.ts). a call start gives no outcome or duration. plain text
 stays text. the inbox reuses unchanged rows in the current tab.
 
-desktop starts with [all unarchived unread chats](client.ts) in the overview,
-including groups outside priority. the overview lists up to three chats per
-section. each group shows its newest unread mention or reply, sorted by
-that message’s time. selecting it opens its context without marking it read.
-direct messages need an incoming preview from the last seven days that
-passes the [automated alert filter](ui.ts). older chats remain in unread.
+[priority](ui.ts) includes every unarchived direct chat and groups with
+an unread personal tag. pins only sort. [the adapter](adapter/sync.go) checks
+the latest edit and the owner's aliases. bridgev2 adds a reply's author to
+the mentions list, so replies also need an explicit mention link. tapping
+a priority group jumps to its newest unread tag without marking it read.
+
+the [desktop overview](client.ts) shows up to three unread chats per section.
+all and unread also surface replies and filter recent DMs for automated alerts.
 the [history viewport](inbox.css) starts at the header divider on desktop
 and mobile. keep spacing inside the scrolling area.
 a double-click on an inbox row opens read, pin and archive actions. on phones
@@ -50,11 +52,6 @@ swipe left to pin or unpin and right to archive or restore. tap undo to reverse 
 the [gateway](matrix.ts) distinguishes media recovery from user edits.
 only explicit sticker metadata restores a sticker from a failed download.
 an image alone cannot identify one.
-
-priority keeps pinned groups and groups with unread personal mentions or
-replies to the owner. archive wins. the adapter supplies `directed` from
-unread history so later messages cannot bury a mention. room-wide tags
-and plain text do not count. see [the filter](ui.ts).
 
 background inbox updates can reuse [contact names and pins](sync.ts) for
 30 seconds. opening, resuming, searching and manual refresh check immediately.
@@ -96,7 +93,9 @@ backups. draft text and reply IDs survive a restart. unsent files and the
 [send queue](composer.ts) live in the tab. deleting a message removes its
 bookmark and any draft reference. local pin choices override imported pins.
 in-app alerts default to off. the [event stream](sync.ts) announces only the
-chat ID and priority. the browser keeps the preference on this device.
+chat ID and priority. a new tag alerts once. later chatter does not inherit
+its priority. alerts require a visible tab. the browser keeps the preference
+on this device.
 
 [search](browse.ts) uses local dates, including the first midnight and excluding
 midnight after the last date. pass the returned cursor with the same filters

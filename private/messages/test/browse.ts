@@ -79,6 +79,7 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
     return route.abort();
   });
   await page.goto("https://messages.invalid/");
+  await page.locator('[data-view="all"]').click();
   const action=(name:string)=>page.getByRole("button",{name,exact:true})[mobile?"tap":"click"]();
   await page.locator("#list").getByText("Draft: Saturday?").waitFor();
   await page.locator("#list .row").filter({hasText:"Sam: See"})[mobile?"tap":"click"]();

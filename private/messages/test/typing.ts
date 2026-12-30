@@ -29,15 +29,18 @@ test("only WhatsApp peers in verified rooms trigger typing without refreshing hi
     assert.equal(url.pathname,"/sync");
     assert.equal(url.searchParams.get("timeout"),url.searchParams.has("since")?"20000":"0");
     const n=Number(url.searchParams.get("since"));
-    if (n>4) return;
+    if (n>5) return;
+    const tag={type:"m.room.message",content:{msgtype:"m.text",body:"private preview"},
+      event_id:"$hello",origin_server_ts:1000,sender:peer};
     if (n===3) await delay(350);
     const room=[
       {state:{events:[{type:"m.bridge",sender:bot,content:{bridgebot:bot,protocol:{id:"whatsapp"}}}]}},
       typing(me,peer),
       typing(me,bot,"@owner:messages.invalid","@other:messages.invalid","@whatsapp_123:elsewhere"),
       typing("@whatsapp_456:messages.invalid"),
-      {timeline:{events:[{type:"m.room.message",content:{msgtype:"m.text",body:"private preview"},
-        event_id:"$hello",origin_server_ts:Date.now(),sender:peer}]},unread_notifications:{notification_count:1}}
+      {timeline:{events:[tag]},unread_notifications:{notification_count:1,tagged_message:tag}},
+      {timeline:{events:[{...tag,event_id:"$other",origin_server_ts:2000}]},
+        unread_notifications:{notification_count:2,tagged_message:tag}}
     ][n];
     res.end(JSON.stringify({next_batch:String(n+1),rooms:{join:{[chat]:room,"!other:messages.invalid":typing(peer)}}}));
   });
@@ -48,10 +51,11 @@ test("only WhatsApp peers in verified rooms trigger typing without refreshing hi
   let stream="";
   for await (const chunk of response.body!) {
     stream+=Buffer.from(chunk).toString();
-    if (stream.split("\n\n").slice(0,-1).some(frame=>frame.startsWith("event: incoming"))) break;
+    if (stream.split("\n\n").slice(0,-1).filter(frame=>frame.startsWith("event: incoming")).length===2) break;
   }
   const frames=stream.split("\n\n").filter(frame=>frame.includes("data:") && !frame.startsWith("event: ready"));
   assert.equal(frames.pop(),"event: incoming\ndata: "+JSON.stringify({chat,priority:false}));
+  assert.equal(frames.pop(),"event: incoming\ndata: "+JSON.stringify({chat,priority:true}));
   assert.deepEqual(frames,[true,false,true].map(typing=>"event: typing\ndata: "+JSON.stringify({chat,typing})));
   mkdirSync("test/artifacts",{recursive:true});
   writeFileSync("test/artifacts/typing.txt",stream);
