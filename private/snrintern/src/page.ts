@@ -44,18 +44,17 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + links.join("");
   const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
-  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD, viewport: ", viewport-fit=cover",
+  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD,
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css })
     // Replace the shared favicon so browsers never choose it over the home screen photo.
     .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png">');
 }
-/** Added to the home screen, it opens as its own app: black to the top of the screen (the bar keeps clear of the notch, see CSS), named
- * senior intern, with its own icon (apple-touch-icon.png, copied into the served files by vite.config.ts). */
+/** Let iOS keep the page below the opaque status bar, even while scrolling. */
 const HEAD = `<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="senior intern">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#000">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 `;

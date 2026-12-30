@@ -267,6 +267,8 @@ test("home screen tabs share one standalone app", async () => {
     const {status, body} = await call("home screen " + path, path, { token });
     expect(status).toBe(200);
     expect(body).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">');
+    expect(body).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="black">');
+    expect(body).not.toContain('viewport-fit=cover');
     for (const tab of tabs) expect(body).toMatch(new RegExp('<a href="/' + tab + '"(?: class="on" aria-current="page")?>'));
   }
   const response = await fetch(`http://localhost:${port}/manifest.webmanifest`, {
