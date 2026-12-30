@@ -85,6 +85,40 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
   assert.ok(Math.abs(reserved.width/reserved.height-1179/2556)<.01);
   await draft.tap();
   const writes=await resize(386);
+  let picked=false;
+  page.once("filechooser",()=>picked=true);
+  const clip=page.locator("#attach");
+  await clip.dispatchEvent("pointerdown",{pointerType:"touch",isPrimary:true});
+  await page.locator("#attachment-choices").waitFor();
+  await clip.dispatchEvent("pointerup",{pointerType:"touch",isPrimary:true});
+  await clip.dispatchEvent("click",{detail:1});
+  const choices=page.locator("#attachment-choices");
+  assert.equal(picked,false,"picker opened before the composer settled");
+  assert(await draft.evaluate(el=>el===document.activeElement),"paperclip stole keyboard focus");
+  await choices.waitFor();
+  const separation=()=>choices.evaluate(el=>document.querySelector("#compose")!.getBoundingClientRect().top-el.getBoundingClientRect().bottom);
+  const spacing=await separation();
+  assert(spacing>=0 && spacing<20);
+  for(const h of [470,620,852,386]){
+    await resize(h);
+    assert(Math.abs(await separation()-spacing)<1,"attachment choices detached during keyboard resize");
+  }
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-attachment-menu.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
+  await draft.evaluate(el=>el.blur());
+  await page.keyboard.press("Escape");
+  assert(await choices.isHidden(),"Escape should dismiss the attachment menu");
+  assert(await clip.isVisible(),"Escape should not close the conversation");
+  await clip.dispatchEvent("pointerdown",{pointerType:"touch",isPrimary:true,clientX:20});
+  await clip.dispatchEvent("pointermove",{pointerType:"touch",isPrimary:true,clientX:80});
+  await page.waitForTimeout(540);
+  assert(await choices.isHidden(),"dragging should cancel the attachment menu");
+  await clip.dispatchEvent("pointercancel",{pointerType:"touch",isPrimary:true});
+  await clip.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),"Camera");
+  await page.keyboard.press("Escape");
+  assert(await clip.evaluate(el=>document.activeElement===el));
+  await draft.tap();
   // The keyboard toolbar can settle after the last resize event.
   const gap=()=>page.locator("#compose").evaluate(el=>visualViewport!.height+visualViewport!.offsetTop-el.getBoundingClientRect().bottom);
   assert.ok(Math.abs(await gap()-4)<=1);
@@ -147,6 +181,14 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
   await draft.fill("I’ll bring water");
   await page.screenshot({path:"test/artifacts/"+engine.name()+"-mobile-viewport.png",clip:{x:0,y:0,width:393,height:386},scale:"css"});
   const bubble=page.locator("article").last().locator(".bubble");
+  const text=page.locator('article[data-id="m42"] .bubble');
+  await text.dispatchEvent("pointerdown",{pointerType:"touch",isPrimary:true});
+  await text.evaluate(el=>window.getSelection()?.selectAllChildren(el));
+  await page.locator("dialog[open]").waitFor();
+  await text.dispatchEvent("pointerup",{pointerType:"touch",isPrimary:true});
+  assert.equal(await page.evaluate(()=>getSelection()?.toString()),"","word remained selected during long press");
+  assert.equal(await text.evaluate(el=>getComputedStyle(el).userSelect || getComputedStyle(el).getPropertyValue("-webkit-user-select")),"none");
+  await page.locator("dialog[open]").getByRole("button",{name:"Close",exact:true}).tap();
   await bubble.dispatchEvent("contextmenu");
   const menu=page.locator("dialog[open]");
   await menu.waitFor();

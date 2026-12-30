@@ -95,11 +95,20 @@ edits and status reports. explicit failure and delivery reports take priority.
 backups. draft text and reply IDs survive a restart. unsent files and the
 [send queue](composer.ts) live in the tab. deleting a message removes its
 bookmark and any draft reference. local pin choices override imported pins.
+keep the outgoing bubble until the same message ID appears in history.
+after ten seconds the user can dismiss the placeholder without resending.
+while a first page loads, show an available text preview unless opening at a
+specific message or unread marker. history replaces the preview.
+
+on phones tap the clip for photos and videos. hold for the [attachment menu](composer.ts).
+pending files stay with the original draft. hold a bubble for actions including copy.
+
 in-app alerts default to priority. the authenticated [event stream](sync.ts)
 includes the chat ID, priority and preview. later chatter does not inherit
 a tag’s priority. visible tabs skip priority banners when push is active.
 
-[search](browse.ts) uses local dates, including the first midnight and excluding
+the header shows WhatsApp and live stream status. tap it for latency and request errors.
+[search](browse.ts) highlights message text only. it uses local dates, including the first midnight and excluding
 midnight after the last date. pass the returned cursor with the same filters
 and direction. [the viewer](viewer.ts) and [voice player](audio.ts) can seek
 outside the loaded page. [photo groups](albums.ts) are visual only. the bridge

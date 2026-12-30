@@ -80,6 +80,8 @@
   aspect-ratio:1; object-fit:cover; border-radius:calc(var(--chat-corner) - .18em)
 }
 #outbox .pending-info { min-width:0; overflow-wrap:anywhere }
+#outbox .pending-info:has(.delivery) { display:flex; gap:var(--graph-space); align-items:end }
+#outbox .delivery { flex:none; margin-bottom:.2em; font-size:var(--fs-tiny) }
 #outbox progress { width:100%; min-width:6em; display:block; height:.4em; margin-top:.25em; accent-color:var(--bg) }
 #outbox button { min-height:var(--chat-hit); min-width:var(--chat-hit) }
 #history .visual.still .local-echo { position:absolute; inset:0; opacity:1; pointer-events:none }
@@ -100,3 +102,16 @@
 @media (prefers-reduced-motion:no-preference) {
   .photos:has(.lifted) .draft-file:not(.lifted) { transition:transform .14s ease-out }
 }
+
+#compose { position:relative }
+#attachment-choices {
+  position:absolute; inset-inline-start:0; bottom:calc(100% + var(--graph-space)); z-index:2;
+  padding:calc(var(--graph-space) / 2); border-radius:var(--chat-corner);
+  background:var(--raised); box-shadow:0 var(--graph-space) var(--chat-hit) var(--chat-black);
+  max-height:calc(var(--visible-height,100dvh) - 100% - var(--chat-hit)); overflow-y:auto
+}
+#attachment-choices button {
+  display:flex; width:100%; justify-content:flex-start; gap:var(--graph-gap);
+  padding-inline:var(--graph-gap); min-height:var(--chat-hit); color:var(--bright)
+}
+#attach[aria-expanded="true"] { color:var(--bright) }

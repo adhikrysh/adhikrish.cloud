@@ -33,6 +33,8 @@ const icons = {
   forward:"M14 5l7 7-7 7v-4q-8-1-11 4Q3 9 14 9Z",
   download:"M12 3v12m-6-6 6 6 6-6M4 15v5h16v-5",
   refresh:"M20 5v6h-6M4 19v-6h6M4 9a8.5 8.5 0 0 1 16 1M20 15a8.5 8.5 0 0 1-16-1",
+  photo:"M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 4-5 5 5M16 7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+  camera:"M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   clip:"M20 11 11 20a5.7 5.7 0 0 1-8-8L13 2a4 4 0 0 1 5.7 5.7L9 17.4a2 2 0 0 1-2.8-2.8l9-9",
   filter:"M3 6h18M6 12h12M9 18h6",
   search:"M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
@@ -62,7 +64,7 @@ export const html = page({
     <header>
       <button id="profile" title="Accounts" aria-label="Accounts" popovertarget="accounts">${icon("profile")}</button>
       <div popover id="accounts" aria-label="Messaging accounts"><p>Checking accounts…</p></div>
-      <form role="search">${icon("search")}<input type="search" placeholder="search" aria-label="Search chats and messages" autocomplete="off"><button type="button" id="browse-all" aria-label="Search filters" title="Search filters">${icon("filter")}</button></form>
+      <form role="search">${icon("search")}<input type="search" placeholder="search" aria-label="Search chats and messages" autocomplete="off"><button type="button" id="clear-search" aria-label="Clear search">${icon("close")}</button><button type="button" id="browse-all" aria-label="Search filters" title="Search filters">${icon("filter")}</button></form>
       <button class="connection" popovertarget="diagnostics" aria-label="Connection details">Checking</button>
     </header>
     <nav aria-label="Streams">${["Priority","Unread","All","Archive"].map(label=>`<button data-view="${label.toLowerCase()}">${label}</button>`).join("")}</nav>
@@ -85,7 +87,12 @@ export const html = page({
         <div id="attached" hidden></div>
         <div id="quote" hidden></div>
         <input id="file" type="file" hidden>
-        <button id="attach" type="button" aria-label="Attach file" title="Attach file">${icon("clip")}</button>
+        <button id="attach" type="button" aria-expanded="false" aria-controls="attachment-choices" aria-label="Attach file" title="Attach file" aria-description="Tap for photos and videos. Hold for camera and files.">${icon("clip")}</button>
+        <div id="attachment-choices" role="group" aria-label="Attachments" hidden>
+          <button type="button" data-source="media">${icon("photo")}Photo or video</button>
+          <button type="button" data-source="camera">${icon("camera")}Camera</button>
+          <button type="button" data-source="file">${icon("file")}File</button>
+        </div>
         <textarea rows="1" placeholder="message" aria-label="Message" required></textarea>
         <button id="send" aria-label="Send" title="Send">${icon("send")}</button>
       </form>

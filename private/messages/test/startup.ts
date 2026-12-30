@@ -105,9 +105,10 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   title="Summit";
   events!.end();
   await reconnect;
-  assert.equal(await page.locator("aside .connection").textContent(),"Reconnecting");
+  assert.equal(await page.locator("aside .connection").textContent(),"Syncing");
   catchUp.resolve();
   await list.filter({hasText:"Summit"}).waitFor();
+  assert.equal(await page.locator("aside .connection").textContent(),"Connected");
   assert.equal((await reconnect).postDataJSON().background,false);
   assert.equal(connections,2);
   assert.equal(chats,3);
@@ -171,6 +172,17 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   held.resolve();
   await finished;
   assert.equal(await selected.getAttribute("data-view"),"priority");
+  assert.equal(await search.inputValue(),"");
+  const searched=page.waitForResponse("**/search");
+  await search.fill("Lake");
+  await list.filter({hasText:"Lake"}).waitFor();
+  await searched;
+  const refreshed=page.waitForResponse("**/chats");
+  events!.end();
+  await refreshed;
+  await page.waitForFunction(()=>document.querySelector("aside .connection")?.textContent==="Connected");
+  assert.equal(await search.inputValue(),"Lake");
+  await page.locator("#clear-search").click();
   assert.equal(await search.inputValue(),"");
   assert.ok(await selected.evaluate(b=>b.getBoundingClientRect().height>=44));
   extra=30;
@@ -246,7 +258,8 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   t.after(()=>browser.close());
   const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1280,height:800}});
   page.setDefaultTimeout(5000);
-  const chat={id:"lake",title:"Lake",accountID:"whatsapp",network:"WhatsApp",direct:true,isReadOnly:false};
+  const preview={id:"59",chatID:"lake",text:"Before edit",timestamp:"2026-01-01T00:59:00Z"};
+  const chat={id:"lake",title:"Lake",accountID:"whatsapp",network:"WhatsApp",direct:true,isReadOnly:false,preview};
   const photo={id:"last",chatID:chat.id,timestamp:"2026-01-01T01:00:00Z",isSender:true,status:"accepted",
     attachments:[{type:"image",width:800,height:450,fileName:"lake.jpg"}]};
   const items=[...Array.from({length:60},(_,i)=>({
@@ -287,14 +300,27 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   await page.route("**/media?*",r=>r.fulfill({path:"test/fixtures/lake.jpg",contentType:"image/jpeg"}));
   await page.goto("http://127.0.0.1:"+a.port,{waitUntil:"domcontentloaded"});
   const pending=page.waitForRequest("**/messages");
+  const started=Date.now();
   await page.locator("#list .row").click();
   await pending;
+  const bubble=page.locator('#history article[data-id="59"]');
+  const initial=page.locator("#history .history-preview article");
+  await initial.getByText("Before edit").waitFor();
+  assert.equal(await bubble.count(),0);
+  t.diagnostic("first bubble visible within "+(Date.now()-started)+" ms including the click, while history is blocked");
+  await page.locator("#history").getByText("Loading…").waitFor();
+  assert.equal(histories,1);
+  assert.equal(await page.locator("#history article").count(),1);
+  assert.ok(await initial.evaluate(n=>!!n.closest("[inert]")));
   const draft=page.locator("#compose textarea");
   assert.ok(await draft.isVisible(),"composer must open before history loads");
   await draft.fill("Still here");
   delayed.resolve();
   const image=await page.locator(".photo img").elementHandle();
   await image.evaluate(n=>(n as HTMLImageElement).decode());
+  assert.equal(await bubble.count(),1);
+  assert.match(await bubble.innerText(),/Route 59/);
+  assert.equal(await page.locator("#history [inert]").count(),0);
   const identity=await page.locator("#identity button").elementHandle();
   const day=await page.locator("#history .day").elementHandle();
   photo.status="delivered";
@@ -303,7 +329,7 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   const refresh=page.waitForResponse("**/messages");
   events!.end();
   await refresh;
-  await page.waitForFunction(()=>document.querySelector<HTMLElement>("#thread .connection")?.title.startsWith("Live"));
+  await page.waitForFunction(()=>document.querySelector<HTMLElement>("#thread .connection")?.title.startsWith("Connected"));
   assert.equal(histories,2);
   assert.equal(await draft.inputValue(),"Still here");
   assert.ok(await image.evaluate(n=>n.isConnected),"delivery replaced a decoded photo");
@@ -313,4 +339,51 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   events!.write("data: refresh\n\n");
   await draft.waitFor({state:"hidden"});
   assert.equal(await page.locator("#history .quick").count(),0);
+});
+
+test("a slow first page cannot leak its preview into a tag or unread jump",async t=>{
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const release=Promise.withResolvers<void>();
+  t.after(()=>release.resolve());
+  const message=(chatID:string,id:string)=>({chatID,id,text:id,timestamp:new Date().toISOString()});
+  const items=["plain","tagged","unread"].map(id=>({
+    id,title:id,accountID:"whatsapp",network:"WhatsApp",direct:id!=="tagged",preview:message(id,"last-"+id),
+    ...(id==="tagged"?{taggedMessage:message(id,"my-tag"),unreadCount:1}:{}),
+    ...(id==="unread"?{lastReadID:"marker",unreadCount:4}:{})
+  }));
+  const reads:string[]=[];
+  await page.route("**/*",async r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    const asset=assets.get(path);
+    if(asset) return r.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return r.fulfill({status:204});
+    if(path==="/chats") return r.fulfill({json:{items}});
+    if(path==="/accounts") return r.fulfill({json:[{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/personal") return r.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    if(path==="/state") reads.push(req.postData()!);
+    if(path==="/messages" || path==="/context") {
+      const {chat,message:hit}=req.postDataJSON();
+      await release.promise;
+      return r.fulfill({json:{items:[message(chat,hit || "stale-page"),message(chat,chat+"-after")]}});
+    }
+    return r.fulfill({json:{}});
+  });
+  await page.goto("https://messages.invalid/");
+  const open=(chat:string)=>page.locator('#list .row[data-chat="'+chat+'"]').click();
+  await open("plain");
+  await page.locator("#history .history-preview").getByText("last-plain").waitFor();
+  for(const [chat,id] of [["tagged","my-tag"],["unread","marker"]]) {
+    const request=page.waitForRequest("**/context");
+    await open(chat);
+    assert.equal((await request).postDataJSON().message,id);
+    await page.locator("#history .note").waitFor();
+    assert.equal(await page.locator("#history article").count(),0);
+  }
+  release.resolve();
+  await page.locator("#history .unread-divider").waitFor();
+  assert.deepEqual(await page.locator("#history article").evaluateAll(rows=>rows.map(r=>r.dataset.id)),["marker","unread-after"]);
+  assert.deepEqual(reads,[]);
 });

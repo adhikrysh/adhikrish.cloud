@@ -124,7 +124,8 @@ function showPreview(node:HTMLElement,c:Chat,hit?:Message) {
   } else if(m) {
     const sender=m.isSender ? "You" : !c.direct && m.senderName;
     node.classList.toggle("withdrawn",!!m.senderDeleted);
-    highlighted(node,(sender && !m.callType ? sender+": " : "")+preview(m),query);
+    highlighted(node,preview(m),query);
+    if(sender && !m.callType) node.prepend(sender+": ");
   } else node.hidden=true;
 }
 document.addEventListener("draftchange",e=>{
@@ -169,7 +170,7 @@ function row(c:Chat,hit?:Message) {
   b.dataset.chat = c.id;
   b.dataset.hit = hit?.id || "";
   const caption = el("div","","caption"), line = el("div","","name"), title = el("strong");
-  highlighted(title,c.title,query);
+  title.textContent=c.title;
   line.append(title);
   if(c.isPinned && !hit) {
     const pin=icon("pin");
@@ -698,8 +699,7 @@ function renderHistory() {
     const more=button("Load earlier messages",()=>historyPage("older"));
     more.className="history-edge";
     log.prepend(more);
-  } else if(messages.length) log.prepend(el("p","Start of synced history","history-edge"));
-  else log.append(el("p","No synced messages","note"));
+  } else if(!messages.length) log.append(el("p","No messages yet","note"));
   arrangeAlbums(log,messages);
   acknowledgeMessages(log);
   if(active && !active.direct) placeSpeakers(log,byID,speakerLabel,showSender);
@@ -708,7 +708,7 @@ function renderHistory() {
 type Anchor={id:string; offset:number};
 function anchor():Anchor|undefined {
   const top=log.getBoundingClientRect().top;
-  for(const row of log.querySelectorAll("article")) {
+  for(const row of log.querySelectorAll<HTMLElement>("article[data-id]")) {
     const rect=row.getBoundingClientRect();
     if(rect.bottom>top) return {id:row.dataset.id!,offset:rect.top-top};
   }
@@ -748,11 +748,11 @@ function jumpLatest() {
 type Snapshot={items:Message[]; older?:string; newer?:string; position?:Anchor};
 const recent=new Map<string,Snapshot>();
 const origins:{chat:Chat;snapshot:Snapshot}[]=[];
-const returnButton=button("Return to reading",()=>{
+const returnButton=button("Back to previous position",()=>{
   const origin=origins.pop();
   returnButton.hidden=!origins.length;
   if(origin) openChat(origin.chat,undefined,true,false,false,origin.snapshot);
-});
+},"back");
 returnButton.id="return-position";
 returnButton.hidden=true;
 get("footer").prepend(returnButton);
@@ -823,7 +823,7 @@ new ResizeObserver(()=>{
 log.addEventListener("scroll",()=>{
   const top=log.scrollTop;
   following=remaining()<24;
-  if (older && top<lastTop && top<=historyLead()) {
+  if (older && top<lastTop && top<=historyLead() && !log.querySelector(".history-edge.history-retry")) {
     if (paging) queuedScroll=true;
     else void historyPage("older");
   }
@@ -858,8 +858,23 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   let loading=0;
   if(mode==="first") {
     log.replaceChildren();
+    // Show only the text already in the inbox. Keep it outside messages and
+    // recent so the first history page can replace or withdraw it completely.
+    let placeholder:HTMLElement=log;
+    const m=active.preview;
+    if(!target && !unreadAfter && m?.id && m.chatID===active.id && m.text &&
+        !m.attachments?.length && !m.replyPreview?.attachments?.length && !m.senderDeleted &&
+        Number.isFinite(Date.parse(m.timestamp))) {
+      speakerLabel=speakerLabels([m]);
+      placeholder=el("div","","history-preview");
+      placeholder.inert=true;
+      const item=article(m,new Map());
+      delete item.dataset.id; // Only authoritative history rows can receive actions.
+      placeholder.append(item);
+      log.append(placeholder);
+    }
     loading=window.setTimeout(()=>{
-      if(version===threadVersion) log.append(el("p","Loading…","note"));
+      if(version===threadVersion) placeholder.prepend(el("p","Loading…","note"));
     },180);
   }
   try {
@@ -964,6 +979,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
         log.replaceChildren(el("p",target?"Message unavailable":"Messages unavailable","note"),retry);
       } else if(mode==="older" && edge?.isConnected) {
         edge.disabled=false;
+        edge.classList.add("history-retry");
         edge.textContent="Retry loading earlier messages";
       } else receipt.replaceChildren("Messages unavailable ",button("Retry",()=>historyPage(mode)));
     }
@@ -1279,6 +1295,12 @@ get("#browse-all").onclick=()=>browse(jump,undefined,"all",search.value);
 get("#browse-chat").onclick=()=>browse(jump,active,"all",find.value);
 find.oninput=()=>{resetMatches();localTimer=window.setTimeout(searchThread,200);};
 findForm.onsubmit=e=>{e.preventDefault();stepMatch(1);};
+function clearSearch() {
+  search.value="";
+  search.blur();
+  searchAll();
+}
+get("#clear-search").onclick=clearSearch;
 search.oninput=()=>{listVersion++;clearTimeout(timer);timer=window.setTimeout(searchAll,250);};
 get("aside form").onsubmit=e=>{e.preventDefault();searchAll();};
 document.onkeydown=e=>{
@@ -1293,7 +1315,7 @@ document.onkeydown=e=>{
   if(e.key==="Escape") {
     if(chatMenu.matches(":popover-open")) return;
     if(!get("#find").hidden) closeFind();
-    else if(search.value && (!phone.matches || !active)) {search.value="";searchAll();}
+    else if(search.value && (!phone.matches || !active)) clearSearch();
     else if(active) back();
     return;
   }
@@ -1369,10 +1391,16 @@ void loadPersonal().then(saved=>{if(!expired) restoreDrafts(saved);}).catch(()=>
 // Update names in place while the user is searching.
 let contactsVersion=0;
 async function refreshContacts() {
-  const version=++contactsVersion, snapshot=listVersion;
+  const version=++contactsVersion, snapshot=listVersion, recovery=catchup;
   try {
     const page=await call<Page<Chat>>("chats",{active:active?.id,view:query?"all":view,account});
     if(version!==contactsVersion || snapshot!==listVersion) return;
+    // Search keeps its result list in place. This fresh inbox snapshot also
+    // completes the inbox half of reconnect without replacing those results.
+    if(recovery && recovery===catchup) {
+      recovery.inbox=true;
+      finishRecovery();
+    }
     if(contactsAvailable!==page.contactsAvailable) {
       contactsAvailable=page.contactsAvailable;
       filters();
@@ -1386,7 +1414,7 @@ async function refreshContacts() {
       if(!old || JSON.stringify(old)===JSON.stringify(c)) continue;
       Object.assign(old,c);
       rendered.delete(node);
-      highlighted(node.querySelector("strong")!,c.title,query);
+      node.querySelector("strong")!.textContent=c.title;
       node.querySelector(".avatar")?.replaceWith(avatar(c));
     }
     if(active && updated.has(active.id)) {
@@ -1443,7 +1471,7 @@ function sync(foreground=false) {
   lastSync=Date.now();
   const modal=document.querySelector("dialog[open]");
   if(!query && !search.value.trim()) refreshInbox(foreground);
-  else if(foreground) void refreshContacts();
+  else if(foreground || catchup) void refreshContacts();
   if(modal && !catchup) return;
   if(original) refreshOriginal=true;
   contexts.length=0;
@@ -1565,7 +1593,7 @@ events.addEventListener("ready",e=>{
   if(connectedOnce) {
     watchPresence(active);
     catchup={inbox:false};
-    connection.live(false);
+    connection.syncing();
     return sync(true);
   }
   connection.live(true);

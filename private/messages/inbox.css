@@ -180,6 +180,9 @@ dialog::backdrop { background:var(--chat-overlay) }
 .sheet img,.sheet video,.sheet audio { display:block; max-width:100%; max-height:72dvh; margin:auto }
 dialog:has(img,video) { width:100vw; max-width:100vw; max-height:100dvh; background:var(--chat-black) }
 dialog:has(img,video) .sheet { padding:8px }
+@media (pointer:coarse) {
+  #history .bubble, #attach { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }
+}
 @media (pointer:coarse), (max-width:720px) {
   .bubble,.row { touch-action:pan-y pinch-zoom; -webkit-touch-callout:none }
   .bubble { max-width:calc(100% - var(--chat-hit)) }
@@ -277,7 +280,7 @@ dialog.context { width:min(290px,94vw) }
 
 .avatar img { position:absolute; inset:0; width:100%; height:100%; border-radius:50%; object-fit:cover; background:var(--line) }
 footer { position:relative }
-#latest { position:absolute; right:var(--chat-pad); bottom:calc(100% + 8px); border-radius:50%; background:var(--raised); color:var(--bright); width:var(--chat-hit); height:var(--chat-hit); box-shadow:0 3px 16px var(--chat-overlay); z-index:1 }
+#latest, #return-position { position:absolute; right:var(--chat-pad); bottom:calc(100% + 8px); border-radius:50%; background:var(--raised); color:var(--bright); width:var(--chat-hit); height:var(--chat-hit); box-shadow:0 3px 16px var(--chat-overlay); z-index:1 }
 #results { flex:none; max-height:32dvh; overflow-y:auto; padding:0 var(--chat-pad); overscroll-behavior:contain }
 #results .row { display:block; margin-inline:auto; max-width:var(--chat-wide) }
 #results .row time { float:right }
@@ -465,3 +468,6 @@ dialog.speaker-card {
     to { scale:1; translate:-50% -115%; opacity:0 }
   }
 }
+
+.history-preview { display:grid; align-content:end; min-height:100% }
+.history-preview article { width:100% }
