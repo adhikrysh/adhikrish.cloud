@@ -858,17 +858,20 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
   let loading=0;
   if(mode==="first") {
     log.replaceChildren();
-    // Show only the text already in the inbox. Keep it outside messages and
+    // Show text or a known sticker from the inbox. Keep it outside messages and
     // recent so the first history page can replace or withdraw it completely.
     let placeholder:HTMLElement=log;
     const m=active.preview;
-    if(!target && !unreadAfter && m?.id && m.chatID===active.id && m.text &&
-        !m.attachments?.length && !m.replyPreview?.attachments?.length && !m.senderDeleted &&
+    const sticker=m?.attachments?.length===1 && m.attachments[0].type==="sticker";
+    if(!target && !unreadAfter && m?.id && m.chatID===active.id &&
+        (sticker || (m.text && !m.attachments?.length)) && !m.replyPreview?.attachments?.length && !m.senderDeleted &&
         Number.isFinite(Date.parse(m.timestamp))) {
       speakerLabel=speakerLabels([m]);
       placeholder=el("div","","history-preview");
       placeholder.inert=true;
       const item=article(m,new Map());
+      const image=item.querySelector<HTMLImageElement>(".sticker img");
+      if(image) {image.fetchPriority="high";image.loading="eager";}
       delete item.dataset.id; // Only authoritative history rows can receive actions.
       placeholder.append(item);
       log.append(placeholder);

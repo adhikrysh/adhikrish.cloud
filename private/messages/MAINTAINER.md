@@ -97,8 +97,9 @@ backups. draft text and reply IDs survive a restart. unsent files and the
 bookmark and any draft reference. local pin choices override imported pins.
 keep the outgoing bubble until the same message ID appears in history.
 after ten seconds the user can dismiss the placeholder without resending.
-while a first page loads, show an available text preview unless opening at a
-specific message or unread marker. history replaces the preview.
+show the inbox text or start loading its sticker alongside the first page.
+skip this preview on jumps to a specific message or unread marker.
+history replaces the preview.
 
 on phones tap the clip for photos and videos. hold for the [attachment menu](composer.ts).
 pending files stay with the original draft. hold a bubble for actions including copy.
