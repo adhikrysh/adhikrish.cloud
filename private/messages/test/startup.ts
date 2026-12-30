@@ -387,3 +387,44 @@ test("a slow first page cannot leak its preview into a tag or unread jump",async
   assert.deepEqual(await page.locator("#history article").evaluateAll(rows=>rows.map(r=>r.dataset.id)),["marker","unread-after"]);
   assert.deepEqual(reads,[]);
 });
+
+for(const engine of [webkit,chromium]) test(engine.name()+" starts the latest sticker before history and reuses the image",async t=>{
+  const browser=await engine.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(devices["iPhone 13"]);
+  const history=Promise.withResolvers<void>();
+  t.after(()=>history.resolve());
+  const preview={id:"sticker",chatID:"stickers",timestamp:new Date().toISOString(),
+    attachments:[{type:"sticker",mimeType:"image/png",height:96,width:96}]};
+  const chat={id:preview.chatID,network:"WhatsApp",title:"Stickers",accountID:"wa",direct:true,preview};
+  let downloads=0;
+  await page.route("**/*",async r=>{
+    const url=new URL(r.request().url()), path=url.pathname;
+    const asset=assets.get(path);
+    if(asset) return r.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return r.fulfill({status:204});
+    if(path==="/accounts") return r.fulfill({json:[{accountID:"wa",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/personal") return r.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    if(path==="/chats") return r.fulfill({json:{items:[chat]}});
+    if(path==="/messages") {
+      await history.promise;
+      return r.fulfill({json:{items:[preview]}});
+    }
+    if(path==="/media" && url.searchParams.get("message")===preview.id){
+      downloads++;
+      return r.fulfill({path:"test/fixtures/contact0.png",contentType:"image/png",headers:{"Cache-Control":"private, no-store"}});
+    }
+    return r.abort();
+  });
+  await page.goto("https://messages.invalid/");
+  await page.locator("#list .row").first().tap();
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".sticker img")?.naturalWidth,null,{timeout:2000});
+  assert.equal(downloads,1);
+  history.resolve();
+  const image=page.locator('#history article[data-id="sticker"] .sticker img');
+  await image.waitFor({timeout:5000});
+  await image.evaluate(img=>(img as HTMLImageElement).decode());
+  assert.equal(downloads,1);
+  assert.equal(await page.locator(".sticker").count(),1);
+  await page.screenshot({path:"test/artifacts/"+engine.name()+"-sticker-open.png",scale:"css"});
+});
