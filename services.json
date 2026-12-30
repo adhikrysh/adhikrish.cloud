@@ -21,6 +21,13 @@
       "about": "what notion is trying to be for the personal agent zeitgeist but this actually works!"
     },
     {
+      "name": "messages",
+      "url": "https://messages.adhikrish.cloud/",
+      "health": "https://messages.adhikrish.cloud/health",
+      "expectedStatus": 200,
+      "about": "private inbox and WhatsApp connection"
+    },
+    {
       "name": "npm",
       "url": "https://npm.adhikrish.cloud/",
       "about": "nginx proxy manager: routes each hostname to its container"

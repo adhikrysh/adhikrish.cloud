@@ -4,7 +4,7 @@ import services from "../../../services.json";
 
 // `heartbeat`: a job that reports when it finishes (POST /_heartbeat/<name>) instead of being probed; it's up while its
 // last report is newer than this many hours.
-export type Service = { name: string; url: string; health?: string; cloudflare?: boolean; heartbeat?: number; about?: string };
+export type Service = { name: string; url: string; health?: string; expectedStatus?: number; cloudflare?: boolean; heartbeat?: number; about?: string };
 export type ProbeResult = { service: string; at: number; up: boolean; status: number | null; ms: number | null; error: string | null };
 
 export const publicSites: Service[] = services.public;
@@ -32,6 +32,10 @@ export async function probe(service: Service, token: { id: string; secret: strin
     if (response.status >= 500) {
       const error = response.status === 530 ? "tunnel unreachable" : `server error ${response.status}`;
       return { service: service.name, at, up: false, status: response.status, ms, error };
+    }
+    // A private health endpoint may refuse the prober without redirecting to Access.
+    if (service.expectedStatus !== undefined && response.status !== service.expectedStatus) {
+      return { service: service.name, at, up: false, status: response.status, ms, error: "health check returned " + response.status };
     }
     // A cloudflare worker reports its own number: how long its database query took, measured inside it, where its
     // placement runs it. So the number doesn't depend on where this probe started.

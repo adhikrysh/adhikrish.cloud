@@ -12,7 +12,7 @@ const MIN = 60_000, HOUR = 60 * MIN;
 type Email = { from: { email: string }; to: string; subject: string; text: string };
 
 const broken = new Set<string>(); // hostnames that answer 530, the way cloudflare does when it can't reach the tunnel
-let mailDown = false;
+let mailDown = false, messagesStatus = 200;
 const inbox: Email[] = [];
 const log: { run: string; email: Email | null }[] = [];
 
@@ -25,7 +25,14 @@ const mf = new Miniflare(convertV4MiniflareOptions({
       d1Databases: ["DB"],
       serviceBindings: { SELF: "admin", EMAIL: { name: "mail", entrypoint: "Mail" } },
       bindings: { ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", HEARTBEAT_KEY: "key" },
-      outboundService: (request: { url: string }) => new Response("{}", { status: broken.has(new URL(request.url).hostname) ? 530 : 200 }),
+      outboundService: (request: { url: string; headers: Headers }) => {
+        const url = new URL(request.url);
+        if (url.hostname === "messages.adhikrish.cloud") {
+          const authorized = request.headers.get("CF-Access-Client-Id") === "id" && request.headers.get("CF-Access-Client-Secret") === "secret";
+          return new Response("{}", { status: url.pathname === "/health" && authorized ? messagesStatus : 503 });
+        }
+        return new Response("{}", { status: broken.has(url.hostname) ? 530 : 200 });
+      },
     },
     {
       name: "mail",
@@ -81,6 +88,7 @@ test("an email when a service goes down, one when it's back, and nothing else", 
   const page = await (await mf.dispatchFetch("https://uptime.adhikrish.cloud/")).text();
   assert.doesNotMatch(page, /dns[.]adhikrish[.]cloud|adguard/i);
   assert.match(page, /system stats/);
+  assert.ok(page.includes('<a href="https://messages.adhikrish.cloud/"><span><i class="dot up"></i>messages</span>'));
   assert.match(page, /senior intern connector/);
   assert.doesNotMatch(page, /meeting backup|wispr/i);
 
@@ -132,4 +140,14 @@ test("a job that stops reporting, then reports", async () => {
   const db = await mf.getD1Database("DB", "admin");
   await db.prepare("DELETE FROM probes WHERE at > ?").bind(now).run(); // the timer's clock went back to the report's
   assert.deepEqual((await run("it reported")).map((e) => e.subject), ["recovered: meeting backup"]);
+});
+
+test("messages needs an authenticated, connected health response", async () => {
+  messagesStatus = 403;
+  assert.deepEqual(await run("messages access refused"), []);
+  assert.deepEqual((await run("messages still refused")).map(e => e.subject), ["down: messages"]);
+  messagesStatus = 503;
+  assert.deepEqual(await run("WhatsApp disconnected"), []);
+  messagesStatus = 200;
+  assert.deepEqual((await run("WhatsApp connected")).map(e => e.subject), ["recovered: messages"]);
 });
