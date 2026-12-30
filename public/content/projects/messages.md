@@ -1,26 +1,26 @@
 # messages
 
-someone tags you in a group chat asking if you can send them the slides. by the time you open whatsapp there are fifty more messages and everyone's talking about dinner. the one message you actually needed to see is somewhere up there.
+i find it ridiculous that you can have twenty apps on the same phone just to talk to people. i want to be able to look someone up, see all our conversations and reply to them wherever they messaged me.
 
-i built a whatsapp inbox that takes me straight to that question. i can open it on my phone, go looking for the slides on my laptop and still see who i owe a reply to.
+i want my personal agent to be able to do the same thing.
 
-## what gets into priority
+## what did i say i'd do?
 
-every private chat goes in. a group gets in when someone tags me by name and i haven't read the tag yet. a reply on its own doesn't count. pinning a chat moves it up the list. archiving it takes it out of priority.
+one of the first things i'd like to ask <a href="/src/senior-intern">senior intern</a> is what i told people i'd get back to them on.
 
-the tricky bit is that the bridge i use adds you to the list of people mentioned whenever someone replies to you. so for a reply to one of my messages, i also check whether there's a link to me in the message itself. then i show the newest unread tag in the inbox, even if the last message was about dinner.
+there's a fair bit of my life in senior intern already. my plans for the week, my notes, who i know and how i met them. but a lot of what i agree to do for other people only ever comes up in conversation.
 
-## when i'm done with a message
+so i have to remember to tell my agent what i want it to remind me of. and i've already written it down once, in a message to the person i said i'd do it for.
 
-i use unread as a to-do list. opening a chat in messages leaves it unread. i can scroll back, play a voice note and start typing a reply. if i hit send and it fails, the chat stays unread.
+i'd like it to be able to go through the same conversations i can, check what i've already followed up on and link me to the messages it's basing its answer on. whether i've gotten back to someone is a question about the person. why should it matter which app i used?
 
-once whatsapp confirms the send, the inbox marks the conversation read up to my reply. if you asked me a second question while the first answer was on its way, i still see an unread chat. i can also mark it read myself.
+## why i'm running it myself
 
-whether you read my reply is a separate question. when whatsapp sends a read receipt, i can see blue ticks in a private chat or open a group message to see who read it and when.
+i'm happy to give a model running in the cloud access to my messages. i also want to be the one who decides which agents get access and what they can do with it. i didn't want to route every conversation through another company's messaging service just to get everything into one inbox.
 
-## where the messages live
+i started with whatsapp. one of the first things i asked when i was building this was why we needed to store any messages at all. i thought whatsapp desktop just read them off a server.
 
-whatsapp lets you link another device to your account. mine is an <a href="/src/adhikrish-cloud">old thinkpad</a>. two open source projects do most of the work of talking to whatsapp. whatsmeow handles the connection and encryption. mautrix-whatsapp translates what happens on whatsapp into events my code can use.
+when i linked my <a href="/src/adhikrish-cloud">old thinkpad</a> to whatsapp, it became another device on my account. whatsapp sends it an encrypted copy of each new message. the laptop decrypts it and keeps it so i can search it later. now i can close the browser on my phone, open it on my laptop and query the same database.
 
 <figure class="diagram">
 <svg viewBox="0 0 600 156" role="img" aria-label="whatsapp exchanges messages with a linked thinkpad. its bridge and local message store serve the browser through a private gateway.">
@@ -41,17 +41,19 @@ whatsapp lets you link another device to your account. mine is an <a href="/src/
 <path class="d-line" d="M430 78H475" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
 </g>
 </svg>
-<figcaption>the whatsapp connection today (schematic). the thinkpad is a linked device, so it can read and store the messages it receives.</figcaption>
+<figcaption>how the inbox works today (schematic). the thinkpad stays connected to whatsapp when i close the browser.</figcaption>
 </figure>
 
-i wrote the adapter in go. it stores the messages the laptop receives in sqlite and keeps the attachments on disk. the bridge was built for matrix, but the adapter implements the parts of matrix it needs, so i don't have to run a separate matrix server.
+two open source projects do most of the work here. <a href="https://github.com/tulir/whatsmeow">whatsmeow</a> talks to whatsapp and handles the encryption. <a href="https://github.com/mautrix/whatsapp">mautrix-whatsapp</a> was built to get those conversations into another messaging system called matrix.
 
-the web app talks to a node gateway on the laptop through cloudflare tunnel. the gateway checks who's signed in. whatsapp's end-to-end encryption ends at the laptop. the browser connection is separate and passes through cloudflare.
+i wanted to reuse all the work they'd done getting whatsapp to work without having to run a whole matrix server. so i wrote an adapter in go that implements the parts of matrix the bridge calls. it writes the messages to sqlite, keeps the attachments on disk and lets me search the history. when i reply, the adapter hands the message back to the bridge to send through whatsapp.
 
-say i remember who sent the slides and roughly when, but i can't remember the filename. i can filter by sender, date and file type, then jump back into the conversation around the file. the search runs on the laptop.
+whatsapp's end-to-end encryption ends at the thinkpad. i use cloudflare access to sign in and a cloudflare tunnel to reach the gateway on the laptop. that means cloudflare handles the traffic between my browser and the gateway.
 
-## what did i say i'd do?
+## what works today
 
-eventually i'd like to ask my personal agent what i told people i'd get back to them on. the interesting part is figuring out what i've already done. i might promise you the slides in the group, send them to you privately and get a thank you on a different app.
+i can use messages for whatsapp. i can search by who sent something, when they sent it and what kind of file it was, then open the conversation around it.
 
-today the inbox works with whatsapp. i'd like to connect the other apps and have <a href="/src/senior-intern">senior intern</a> show me the promises that are still open, each linked to the conversation so i can check for myself.
+i also got to change a couple of things that annoy me about messaging apps. i use unread as a to-do list, so opening a chat leaves it unread. once whatsapp confirms my reply, messages marks the chat read up to that reply. my priority inbox is all my unarchived dms and any unarchived group where i have an unread tag. tapping the group takes me to the tag.
+
+the part i still need to figure out as i connect more apps is how to tell when two accounts belong to the same person. i'd like to get that right before i have senior intern telling me who i owe a reply to. it doesn't have access to this inbox yet.

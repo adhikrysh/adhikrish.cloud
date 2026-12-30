@@ -6,7 +6,7 @@ think about how much time you spend explaining what you're working on, who someo
 
 i want to talk to one personal agent throughout my day and bring the number of times i have to open another application down to an absolute minimum.
 
-senior intern is my attempt at figuring out what that takes.
+senior intern is my attempt at this.
 
 ## where does all that context go?
 
