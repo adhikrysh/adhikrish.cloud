@@ -130,16 +130,18 @@ func (s *Store) confirmedRead(ctx context.Context, room id.RoomID, reply id.Even
  JOIN events e ON e.room=out.room AND e.ts<=out.ts AND e.seq<out.seq
  WHERE out.id=? AND out.room=? AND out.sender=? AND out.kind='m.room.message'
  AND e.sender<>out.sender AND e.sender NOT IN (SELECT value FROM json_each(?))
- AND `+visibleMessage+` ORDER BY e.ts DESC,e.seq DESC LIMIT 1`, reply, room, s.Owner, selfAliases()).Scan(&target, &submitted)
+ AND `+visibleMessage+` ORDER BY e.ts DESC,e.seq DESC LIMIT 1`, reply, room, s.Owner, s.selfAliases()).Scan(&target, &submitted)
 	if err != nil {
 		return
 	}
 	// whatsmeow changes read to read-self when privacy is "none". It would
 	// default to public on a failed settings lookup, so fail closed here.
-	switch s.Signals.Privacy(ctx) {
-	case "all", "none":
-	default:
-		return
+	if s.TelegramSelf == "" {
+		switch s.Signals.Privacy(ctx) {
+		case "all", "none":
+		default:
+			return
+		}
 	}
 	msg, err := s.br.DB.Message.GetPartByMXID(ctx, target)
 	if err != nil || msg == nil || msg.Timestamp.UnixMilli() > submitted || msg.Timestamp.IsZero() {

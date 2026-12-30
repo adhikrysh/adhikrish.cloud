@@ -11,6 +11,7 @@ require (
 	go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536
 	go.mau.fi/whatsmeow v0.0.0-20261216125811-64f1e9c15737
 	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	maunium.net/go/mautrix v0.34.1-0.20261222121217-b5c23b17dfae

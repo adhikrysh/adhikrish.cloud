@@ -342,7 +342,13 @@ func (s *Store) searchMessages(w http.ResponseWriter, r *http.Request) {
 		direction, op = "ASC", ">"
 	}
 	if cursor := r.URL.Query().Get("next_batch"); cursor != "" {
-		query += " AND (e.ts,e.seq)" + op + "(SELECT ts,seq FROM events WHERE seq=?)"
+		// A merged search page may stop before this store's page ends.
+		// Resume from its last emitted event rather than skipping the rest.
+		column := "seq"
+		if strings.HasPrefix(cursor, "$") {
+			column = "id"
+		}
+		query += " AND (e.ts,e.seq)" + op + "(SELECT ts,seq FROM events WHERE " + column + "=?)"
 		args = append(args, cursor)
 	}
 	items, next, err := s.queryPage(r.Context(), query+" ORDER BY e.ts "+direction+",e.seq "+direction+" LIMIT ?", append(args, limit+1), limit)

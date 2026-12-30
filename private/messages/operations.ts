@@ -4,7 +4,8 @@ type Event = {unsigned?:{sender_deleted?:boolean};type:string; event_id:string; 
 type Request = (path:string,method?:string,body?:unknown)=>Promise<any>;
 const enc=encodeURIComponent;
 const owner="@owner:messages.invalid";
-const bot="@whatsappbot:messages.invalid";
+export type Network="whatsapp"|"telegram";
+export const networks={whatsapp:"WhatsApp",telegram:"Telegram"};
 export const statusType="com.beeper.message_send_status";
 export class Invalid extends Error {}
 
@@ -58,28 +59,28 @@ const reasons=new Map([
   ["m.event_too_old","This message was too old to send."]
 ]);
 
-export function bridgeStatus(e:{type:string;sender?:string;content:Record<string,any>}):
+export function bridgeStatus(e:{type:string;sender?:string;content:Record<string,any>},network:Network):
   {status:"sent"|"delivered"|"failed";failure?:Message["failure"]}|undefined {
-  if(e.type!==statusType || e.sender!==bot) return;
+  if(e.type!==statusType || e.sender!=="@"+network+"bot:messages.invalid") return;
   const {status,delivered_to_users:to,reason}=e.content;
   if(status==="SUCCESS") return {status:Array.isArray(to)&&to.some(id=>typeof id==="string" && id)?"delivered":"sent"};
   if(status==="FAIL_PERMANENT" || status==="FAIL_RETRIABLE") {
     return {status:"failed",failure:{
-      reason:reasons.get(reason) ?? "The internal node saved your message but couldn’t send it through WhatsApp. The cause is unknown.",
+      reason:(reasons.get(reason) ?? "The internal node saved your message but couldn’t send it through WhatsApp. The cause is unknown.").replace("WhatsApp",networks[network]),
       retryable:status==="FAIL_RETRIABLE"
     }};
   }
 }
 
 // Fold the surrounding events in timeline order. Do not issue a request per bubble.
-export function decorate(items:Message[],events:Event[],self:Set<string>,direct:boolean) {
+export function decorate(items:Message[],events:Event[],self:Set<string>,direct:boolean,network:Network) {
   const byId=new Map(items.map(m=>[m.id,m]));
   const senders=new Map<string,Map<string,{key:string;mine?:string}>>();
   for(const e of events) {
     const relation=e.content?.["m.relates_to"];
     const target=byId.get(relation?.event_id);
     if(!target) continue;
-    const update=target.isSender && bridgeStatus(e);
+    const update=target.isSender && bridgeStatus(e,network);
     if(update && target.status!=="delivered") {
       target.status=update.status;
       target.failure=update.failure;

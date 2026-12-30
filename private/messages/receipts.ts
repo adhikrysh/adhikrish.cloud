@@ -28,12 +28,13 @@ export function readUpdates(updates:Update[],chat:Chat|undefined,messages:Messag
   if(!visible.size) return;
   for(const row of log.querySelectorAll<HTMLElement>("article[data-id]")) {
     const m=visible.get(row.dataset.id!);
-    if(m) delivery(row,m,chat?.direct);
+    if(m) delivery(row,m,chat);
   }
 }
 
 // Only the status inside the timestamp changes. Keep media elements attached.
-export function delivery(item:HTMLElement,m:Message,direct?:boolean) {
+export function delivery(item:HTMLElement,m:Message,chat?:Chat) {
+  const direct=chat?.direct, network=chat?.network || "the messaging app";
   if(!m.isSender) return;
   mergeReads(m);
   const readCount=m.readCount || 0;
@@ -45,20 +46,20 @@ export function delivery(item:HTMLElement,m:Message,direct?:boolean) {
   const time=item.querySelector(".bubble > p > time")!;
   time.querySelector(".delivery,.readers")?.remove();
   if(m.callType) return;
-  if(readCount && direct===false) {
+  if(readCount && direct===false && network==="WhatsApp") {
     const readers=button("Read by "+readCount,()=>showReaders(m));
     readers.className="readers";
     readers.setAttribute("aria-haspopup","dialog");
     time.append(readers);
   } else if(status==="failed") {
-    const warning=button("!",()=>sendFailure(m));
+    const warning=button("!",()=>sendFailure(m,network));
     warning.className="send-failed";
     warning.title="Send failed. Show details";
     warning.setAttribute("aria-label",warning.title);
     warning.setAttribute("aria-haspopup","dialog");
     item.querySelector(".bubble")!.after(warning);
   } else if(status) {
-    const labels={accepted:"Waiting for WhatsApp",sent:"Sent",delivered:"Delivered",read:"Read"};
+    const labels={accepted:"Waiting for "+network,sent:"Sent",delivered:"Delivered",read:"Read"};
     const ticks=el("span","","delivery "+status);
     ticks.title=labels[status];
     ticks.setAttribute("aria-label",ticks.title);
@@ -77,7 +78,7 @@ export function watchPresence(chat?:Chat) {
   if(!label) return;
   label.hidden=true;
   label.textContent="";
-  if(document.hidden || !chat?.direct) return;
+  if(document.hidden || !chat?.direct || chat.network!=="WhatsApp") return;
   const room=chat.id;
   async function check() {
     const presence=await call<Presence>("presence",{chat:room}).catch(():Presence=>({}));

@@ -71,7 +71,7 @@ function notify(chat:string,important:boolean,title:string,body:string) {
 // The account filter applies to both streams and cross-network search.
 const privacyLabel=el("small");
 get("#accounts").addEventListener("toggle",()=>{
-  if(get("#accounts").matches(":popover-open")) void showPrivacy(privacyLabel);
+  if(get("#accounts").matches(":popover-open") && accounts.has("whatsapp")) void showPrivacy(privacyLabel);
 });
 function filters() {
   const menu=get("#accounts");
@@ -96,15 +96,19 @@ function filters() {
     item.className="account";
     if(accounts.size>1) item.setAttribute("aria-pressed",String(a.accountID===account));
     const badge=networkLabel({network:a.bridge.type},a.bridge.type);
+    badge.setAttribute("aria-hidden","true");
     const online=a.status==="connected";
     item.append(badge,el("span",label(a)),el("small",online?"connected":"offline",online?"good":"bad"));
     menu.append(item);
-    if(a.accountID==="whatsapp") menu.append(privacyLabel);
+    if(a.accountID==="whatsapp") {
+      menu.append(privacyLabel);
+      if(contactsAvailable!==undefined) menu.append(el("small",contactsAvailable?"Contacts available":"Contacts unavailable"));
+    }
+    if(!online && a.accountID==="telegram") menu.append(el("p","For first login, scan the private pairing code in Telegram under Settings → Devices → Link Desktop Device."));
     if(!online && a.accountID==="whatsapp") menu.append(el("p","To link WhatsApp, open the private pairing window on your Mac and scan the code in Linked Devices."));
   }
   if(!accounts.size) menu.append(el("p",checking?"Checking accounts…":"Couldn’t load accounts. Try refreshing."));
-  if(contactsAvailable!==undefined) menu.append(el("small",contactsAvailable?"Contacts available":"Contacts unavailable"));
-  menu.append(button("Saved messages",()=>{menu.hidePopover();browse(jump,undefined,"saved");}),alertSetting(),pushSettings);
+  menu.append(button("Saved messages",()=>{menu.hidePopover();browse(jump,undefined,"saved","",undefined,account);}),alertSetting(),pushSettings);
   const selected=accounts.get(account);
   get("#profile").classList.toggle("filtered",!!selected);
   search.placeholder=selected?"search "+label(selected):"search";
@@ -239,26 +243,38 @@ async function load(mode:"reset"|"refresh"|"more"="reset",background=false) {
 }
 let checking=false;
 function offlineNotice() {
-  list.querySelector(".offline")?.remove();
-  if(accountsAsOf && (!accounts.size || [...accounts.values()].some(a=>a.status!=="connected")))
-    list.prepend(el("p","WhatsApp is offline","note offline"));
+  list.querySelectorAll(".offline").forEach(n=>n.remove());
+  for(const a of accounts.values()) {
+    if(accountsAsOf && (!account || a.accountID===account) && a.status!=="connected")
+      list.prepend(el("p",a.bridge.type+" is offline","note offline"));
+  }
 }
 async function checkAccounts(force=false) {
   if(checking || (!force && Date.now()-accountsAsOf<60000)) return;
   checking=true;
-  if(force) { filters(); void showPrivacy(privacyLabel); }
+  if(force) { filters(); if(accounts.has("whatsapp")) void showPrivacy(privacyLabel); }
   try {
     const data=await call<Account[]>("accounts");
     accounts.clear();
     data.forEach(a=>accounts.set(a.accountID,a));
     accountsAsOf=Date.now();
+    if(account && !accounts.has(account)) {
+      account="";
+      reset();
+    }
     offlineNotice();
     if(force) void refreshContacts();
     if(active) header();
   } catch {
     accounts.clear();
     accountsAsOf=0;
-  } finally { checking=false; if(!expired) filters(); }
+  } finally {
+    checking=false;
+    if(!expired) {
+      connection.networks([...accounts.values()]);
+      filters();
+    }
+  }
 }
 const overview=get("#empty");
 const stamp=(c:Chat)=>c.preview?.timestamp || c.lastActivity || "";
@@ -298,6 +314,7 @@ function showOverview(items:Chat[]) {
         item.disabled=true;
         caption.append(el("p","Message unavailable"));
       }
+      if(accounts.size>1) item.append(networkLabel(c,c.network));
       item.append(caption);
       if(t) {
         const time=el("time",date(t)===today()?clock(t):date(t));
@@ -681,8 +698,8 @@ function article(m:Message, byID:Map<string,Message>) {
     bindMessage(item,m,true);
     return item;
   }
-  const menu=()=>messageActions(m,bubble,reply,!!c.isReadOnly,c.direct===false);
-  delivery(item,m,c.direct);
+  const menu=()=>messageActions(m,bubble,reply,c);
+  delivery(item,m,c);
   item.tabIndex=0;
   item.setAttribute("aria-haspopup","dialog");
   item.setAttribute("aria-keyshortcuts","Shift+F10 Enter");
@@ -732,7 +749,7 @@ function renderHistory() {
     const item=reuse?old:article(m,byID);
     item.classList.toggle("continued",together(i-1));
     item.classList.toggle("continuing",together(i));
-    if(reuse) { delivery(item,m,active?.direct); cursor=item.nextElementSibling; continue; }
+    if(reuse) { delivery(item,m,active); cursor=item.nextElementSibling; continue; }
     if(currentHit===m.id) markMatch(item,true);
     rendered.set(item,key);
     log.insertBefore(item,cursor);
@@ -1100,6 +1117,7 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
   paging=false;
   older=newer=undefined;
   active=c;
+  connection.scope(account,c?.accountID);
   viewing(c?.id ?? null);
   following=false;
   target=hit;
@@ -1370,7 +1388,7 @@ function toggleFind() {
   find.focus();
 }
 get('#find [aria-label="Close search"]').onclick=closeFind;
-get("#browse-all").onclick=()=>browse(jump,undefined,"all",search.value);
+get("#browse-all").onclick=()=>browse(jump,undefined,"all",search.value,undefined,account);
 get("#browse-chat").onclick=()=>browse(jump,active,"all",find.value);
 find.oninput=()=>{resetMatches();localTimer=window.setTimeout(searchThread,200);};
 findForm.onsubmit=e=>{e.preventDefault();stepMatch(1);};
@@ -1662,14 +1680,14 @@ events.addEventListener("typing",e=>{
 events.addEventListener("reads",e=>readUpdates(JSON.parse(e.data),active,messages,log));
 events.addEventListener("sendstatus",e=>{
   const {chat,message,status,failure}=JSON.parse(e.data);
-  connection.observe(message,status);
+  connection.observe(chat,message,status);
   recent.delete(chat);
   if(active?.id!==chat) return;
   const item=messages.find(m=>m.id===message && m.isSender);
   if(!item || item.status==="delivered") return;
   Object.assign(item,{status,failure});
   const row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(message)+'"]');
-  if(row) delivery(row,item,active?.direct);
+  if(row) delivery(row,item,active);
 });
 let connectedOnce=false;
 events.addEventListener("ready",e=>{

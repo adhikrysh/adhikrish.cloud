@@ -1,4 +1,4 @@
-import {type Message,type Chat,type Page,button,el,date,clock,preview,highlighted} from "./ui.ts";
+import {type Message,type Chat,type Page,button,el,date,clock,preview,highlighted,networkLabel} from "./ui.ts";
 import {requestJSON as call} from "./connection.ts";
 import {openViewer,source} from "./viewer.ts";
 
@@ -42,7 +42,7 @@ function midnight(day:string,next=false) {
   return d.getTime();
 }
 
-export function browse(jump:Jump,chat?:Chat,initial:keyof typeof types="all",phrase="",person?:{id:string;name:string}) {
+export function browse(jump:Jump,chat?:Chat,initial:keyof typeof types="all",phrase="",person?:{id:string;name:string},account?:string) {
   const panel=el("dialog","","browse"), head=el("header"), form=el("form"), body=el("div","","matches");
   const title=chat?.title || (initial==="saved"?"Saved messages":"Search messages");
   panel.setAttribute("aria-label",title);
@@ -108,18 +108,19 @@ export function browse(jump:Jump,chat?:Chat,initial:keyof typeof types="all",phr
     const loading=el("p","Searching…","note");
     body.append(loading);
     try {
-      const page=await call<Page<Message>>("browse",{chat:chat?.id,sender:sender.value || undefined,
+      const page=await call<Page<Message>>("browse",{chat:chat?.id,account:account || undefined,sender:sender.value || undefined,
         after,before,kind:type==="all"?undefined:type,query:query.value.trim() || undefined,cursor,
         direction:jumpToDate?"forward":undefined});
       if(id!==version) return;
       loading.remove();
       for(const m of page.items) {
         const c=chat || page.chats?.[m.chatID];
-        if(!c || c.id!==m.chatID) continue;
+        if(!c || c.id!==m.chatID || (account && c.accountID!==account)) continue;
         if(jumpToDate) return visit(c,m);
         if(m.senderID && !m.isSender) addPerson(m.senderID,m.senderName || m.senderID);
         const line=el("div","","name");
         const who=m.isSender?"You":m.senderName || c.title;
+        if(!chat) line.append(networkLabel(c,c.network));
         line.append(el("strong",chat?who:c.title),el("time",date(m.timestamp)+" "+clock(m.timestamp)));
         const tile=body.classList.contains("tiles");
         const b=button("",()=>tile?openViewer(c.id,m):visit(c,m));

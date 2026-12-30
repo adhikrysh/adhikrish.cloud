@@ -12,9 +12,11 @@ import (
 	"time"
 )
 
-func selfAliases() string {
+func (s *Store) selfAliases() string {
 	self := []string{}
-	if aliases := os.Getenv("WHATSAPP_SELF"); aliases != "" {
+	if s.TelegramSelf != "" {
+		self = []string{string(s.TelegramSelf)}
+	} else if aliases := os.Getenv("WHATSAPP_SELF"); aliases != "" {
 		self = strings.Split(aliases, ",")
 	}
 	aliases, _ := json.Marshal(self)
@@ -103,7 +105,7 @@ func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 			err = rows.Err()
 		}
 	}
-	aliases := selfAliases()
+	aliases := s.selfAliases()
 	join, leave := object{}, object{}
 	for room, deleted := range rooms {
 		if err != nil {
@@ -113,13 +115,22 @@ func (s *Store) syncRooms(w http.ResponseWriter, r *http.Request) {
 			leave[room] = object{}
 			continue
 		}
-		join[room], err = s.roomView(ctx, room, aliases, updates[room])
+		var snapshot object
+		snapshot, err = s.roomView(ctx, room, aliases, updates[room])
+		if err == nil && s.IsBroadcast != nil {
+			snapshot["broadcast"], err = s.IsBroadcast(ctx, id.RoomID(room))
+		}
+		join[room] = snapshot
 	}
 	var readUpdates []object
 	if err == nil && rev != "" && readTop > sinceRead {
 		readUpdates, err = s.readUpdates(ctx, sinceRead, readTop)
 	}
-	respond(w, object{"read_updates": readUpdates, "next_batch": strconv.FormatInt(high, 10) + ":" + strconv.FormatInt(top, 10) + ":" + strconv.FormatInt(readTop, 10), "rooms": object{"join": join, "leave": leave}}, err)
+	response := object{"read_updates": readUpdates, "next_batch": strconv.FormatInt(high, 10) + ":" + strconv.FormatInt(top, 10) + ":" + strconv.FormatInt(readTop, 10), "rooms": object{"join": join, "leave": leave}}
+	if s.TelegramSelf != "" {
+		response["self"] = s.TelegramSelf
+	}
+	respond(w, response, err)
 }
 func (s *Store) roomView(ctx context.Context, room, aliases string, updates []json.RawMessage) (object, error) {
 	var state, account []byte
@@ -130,7 +141,7 @@ func (s *Store) roomView(ctx context.Context, room, aliases string, updates []js
 	// confirmation, so a failed send cannot clear a mention.
 	//
 	// 1 = directed, 2 = explicitly tagged. bridgev2 adds a reply's parent
-	// sender to m.mentions automatically. Require WhatsApp's formatted
+	// sender to m.mentions automatically. Require the formatted
 	// mention link on replies, including those with missing parents.
 	// Owner, phone and LID identifiers use unescaped Matrix.to paths.
 	err := s.DB.QueryRowContext(ctx, `WITH

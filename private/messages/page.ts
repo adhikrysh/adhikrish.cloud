@@ -99,9 +99,10 @@ export const html = page({
     </footer>
   </section>
   <div popover id="diagnostics" aria-label="Connection details">
-    <header>${icon("whatsapp")}<strong>WhatsApp</strong><span id="network-state"></span>
+    <header><strong>Connections</strong>
       <button popovertarget="diagnostics" popovertargetaction="hide" aria-label="Close connection details">${icon("close")}</button>
     </header>
+    <div id="networks"></div>
     <p id="connection-note" role="status"></p>
     <dl class="latency">
       <dt>Inbox latency</dt>

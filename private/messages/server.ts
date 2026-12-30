@@ -20,7 +20,7 @@ async function body(req:IncomingMessage, limit:number) {
 export function inbox(config: {
   origin:string; issuer:string; audience:string; owner:string; prober?:string;
   whatsappSelf?:string[]; identitySocket?:string;
-  certs?:string; adapterSocket:string; push?:PushConfig;
+  certs?:string; adapterSocket:string; telegramSocket?:string; push?:PushConfig;
 }) {
   const keys=createRemoteJWKSet(new URL(config.certs ?? config.issuer+"/cdn-cgi/access/certs"));
   const push=config.push && pushService(config.push,config.origin);
@@ -95,7 +95,8 @@ export function inbox(config: {
         const file=await body(req,limit);
         const name=decodeURIComponent(String(req.headers["x-filename"]??""));
         if (file.length!==length) return reply(400);
-        return reply(200,JSON.stringify(await backend.upload(file,name,type||"application/octet-stream")));
+        const chat=decodeURIComponent(String(req.headers["x-chat"]??""));
+        return reply(200,JSON.stringify(await backend.upload(file,name,type||"application/octet-stream",chat)));
       }
       if (type!=="application/json") return reply(415);
       const input=JSON.parse((await body(req,65536)).toString());
@@ -105,8 +106,7 @@ export function inbox(config: {
         return reply(200,JSON.stringify(await push.handle(route,input)));
       }
       if (route==="/accounts") {
-        const ok=await backend.connected();
-        return reply(200,JSON.stringify([{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:ok?"connected":"disconnected"}]));
+        return reply(200,JSON.stringify(await backend.accounts()));
       }
       const result=await (route==="/attachment" ? attachment(input) : backend.handle(route,input));
       if (result instanceof Response) {
@@ -152,7 +152,7 @@ if (import.meta.main) {
     identitySocket:process.env.IDENTITY_SOCKET,
     whatsappSelf:process.env.WHATSAPP_SELF?.split(","),
     push:{path:"/push/subscriptions.db",publicKey:required("VAPID_PUBLIC_KEY"),privateKey:required("VAPID_PRIVATE_KEY")},
-    adapterSocket:required("ADAPTER_SOCKET")
+    adapterSocket:required("ADAPTER_SOCKET"),telegramSocket:process.env.TELEGRAM_SOCKET
   });
   server.listen(8080,"0.0.0.0");
 }

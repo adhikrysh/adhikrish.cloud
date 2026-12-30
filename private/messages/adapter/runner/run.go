@@ -69,13 +69,13 @@ func Open(configPath, dataDir, owner string, network bridgev2.NetworkConnector) 
 	// use the namespace of the existing database.
 	dbOwner := "megabridge/mautrix-" + network.GetName().NetworkID
 	log := zerolog.Nop()
+	// bridgev2 otherwise sends a read before even attempting a message,
+	// edit, reaction or deletion. Only confirmed new messages qualify.
+	network.GetCapabilities().ImplicitReadReceipts = false
+	if network.GetCapabilities().ImplicitReadReceipts {
+		return nil, nil, errors.New("cannot disable implicit reads")
+	}
 	if network.GetName().NetworkID == "whatsapp" {
-		// bridgev2 otherwise sends a read before even attempting a message,
-		// edit, reaction or deletion. Only confirmed new messages qualify.
-		network.GetCapabilities().ImplicitReadReceipts = false
-		if network.GetCapabilities().ImplicitReadReceipts {
-			return nil, nil, errors.New("cannot disable implicit WhatsApp reads")
-		}
 		diag, diagErr := newMediaDiagnostics()
 		if diagErr != nil {
 			return nil, nil, diagErr
@@ -120,8 +120,11 @@ func start(ctx context.Context, br *bridgev2.Bridge, s *adapter.Store, observe O
 	if err != nil {
 		return err
 	}
-	if observe != nil {
-		for _, u := range active {
+	for _, u := range active {
+		if len(u.GetUserLogins()) > 1 {
+			return errors.New("multiple account logins in one connector")
+		}
+		if observe != nil {
 			for _, login := range u.GetUserLogins() {
 				observe(ctx, login, s)
 			}

@@ -1,10 +1,10 @@
 import type {PushService} from "./push.ts";
-import {bridgeStatus} from "./operations.ts";
+import {bridgeStatus,networks,type Network} from "./operations.ts";
 import type { ServerResponse } from "node:http";
 import { identity } from "./identity.ts";
 import {notificationPreview,priority, type Chat, type Message} from "./ui.ts";
 
-const bot = "@whatsappbot:messages.invalid";
+
 const owner = "@owner:messages.invalid";
 const bridgeTypes = ["m.bridge", "uk.half-shot.bridge"];
 type Event = {
@@ -12,12 +12,14 @@ type Event = {
   state_key?: string; event_id?: string; redacts?: string;
 };
 type Room = {
+  broadcast?: boolean;
   snapshot?: boolean;
   ephemeral?: {events: Event[]};
   state?: {events: Event[]}; timeline?: {events: Event[]}; account_data?: {events: Event[]};
   unread_notifications?: {notification_count?: number; directed?: boolean; directed_message?: Event; tagged_message?:Event};
 };
 type Batch = {
+  self?: string;
   next_batch: string;
   read_updates?:{room:string;id:string;read_count:number}[];
   rooms?: {
@@ -25,21 +27,24 @@ type Batch = {
   };
 };
 
-function portal(events: Event[], previous?: Chat) {
+function portal(network:Network,events: Event[], previous?: Chat) {
+  const bot="@"+network+"bot:messages.invalid";
   // The bridge also creates a personal filtering space. Only its chat rooms can be send targets.
   if (events.some(e => e.type === "m.room.encryption" ||
     (e.type === "m.room.create" && e.content.type === "m.space"))) return false;
   const info = events.findLast(e => bridgeTypes.includes(e.type));
   if (!info) return !!previous;
   return info.sender === bot && info.content.bridgebot === bot &&
-    info.content.protocol?.id === "whatsapp" &&
+    info.content.protocol?.id === network &&
     !["space", "personal_filtering_space"].includes(info.content["com.beeper.room_type.v2"]);
 }
 
-// One /sync cursor per owner. Keep a preview per portal, never a second history.
+// One /sync cursor per account. Keep a preview per portal, never a second history.
 export function sync(
   request: (path:string, method?:string, body?:unknown, signal?:AbortSignal) => Promise<any>,
   convert: (event:any, roomID:string) => Message | undefined | null,
+  network:Network,
+  stream:ReturnType<typeof eventStream>,
   names = identity(),
   self = new Set<string>(),
   push?:PushService
@@ -50,17 +55,18 @@ export function sync(
   const favourites = new WeakSet<Chat>();
   const avatarEvents = new WeakMap<Chat,string>();
   const previewSender = new WeakMap<Chat, string>();
-  const clients = new Set<ServerResponse>();
+  const {clients,refresh}=stream;
   const stop = new AbortController();
+  const started=Date.now();
   let since: string | undefined;
-  let timer: NodeJS.Timeout | undefined, wake: NodeJS.Timeout | undefined;
+  let timer: NodeJS.Timeout | undefined;
   let initial: Promise<void> | undefined;
-  let revision=crypto.randomUUID();
+
   let healthy = false, delay = 1000;
 
   function applyNames(chat:Chat) {
     const title=roomNames.get(chat);
-    chat.title = (chat.direct && names.title(chat.id,title)) || title || "WhatsApp";
+    chat.title = (chat.direct && names.title(chat.id,title)) || title || networks[network];
     chat.isPinned = pins.get(chat) ?? names.pinned(chat.id) ?? favourites.has(chat);
     if(chat.taggedMessage?.senderID) chat.taggedMessage.senderName=names.sender(chat.taggedMessage.senderID,chat.taggedMessage.senderName);
     if(chat.directedMessage?.senderID) chat.directedMessage.senderName=names.sender(chat.directedMessage.senderID);
@@ -80,15 +86,16 @@ export function sync(
     const previous = rooms.get(id), prior=previous?.preview;
     const timeline = room.timeline?.events ?? [];
     const events = [...(room.state?.events ?? []), ...timeline];
-    if (!portal(events, previous)) return rooms.delete(id);
+    if (!portal(network,events, previous)) return rooms.delete(id);
     const users = room.ephemeral?.events?.findLast(e => e.type === "m.typing")?.content.user_ids;
     if (Array.isArray(users)) {
       const typing = users.some(user => typeof user === "string" &&
-        /^@whatsapp_(?:lid-)?\d+:messages\.invalid$/.test(user) && !self.has(user));
+        (network==="telegram"?/^@telegram_\d+:messages\.invalid$/:/^@whatsapp_(?:lid-)?\d+:messages\.invalid$/).test(user) && !self.has(user));
       const frame = "event: typing\ndata: " + JSON.stringify({chat:id, typing}) + "\n\n";
       for (const client of clients) if (!client.writableEnded) client.write(frame);
     }
-    const chat: Chat = previous ?? {id, title:"WhatsApp", network:"WhatsApp", accountID:"whatsapp"};
+    const chat: Chat = previous ?? {id, title:networks[network],network:networks[network],accountID:network};
+    if(network==="telegram" && room.broadcast!==undefined) chat.broadcast=room.broadcast;
     const unread = chat.unreadCount, directed = chat.directed, previousTag=chat.taggedMessage?.id;
     if (room.snapshot) {
       delete chat.preview;
@@ -103,10 +110,11 @@ export function sync(
     if (info) chat.direct = info["com.beeper.room_type.v2"] === "dm";
     const name = events.findLast(e => e.type === "m.room.name")?.content.name ||
       info?.channel?.displayname;
-    if (typeof name === "string" && name) roomNames.set(chat,chat.direct ? name.replace(/ \(WA\)$/, "") : name);
+    if (typeof name === "string" && name) roomNames.set(chat,chat.direct && network==="whatsapp" ? name.replace(/ \(WA\)$/, "") : name);
     const powers = events.findLast(e=>e.type==="m.room.power_levels" && e.state_key==="")?.content;
     if (powers) {
       const level=powers.users?.[owner] ?? powers.users_default ?? 0;
+      if(network==="telegram") chat.isReadOnly=level<(powers.events?.["m.room.message"] ?? powers.events_default ?? 0);
       const redact=powers.redact ?? 50;
       chat.canRedactOthers=Number.isFinite(level) && Number.isFinite(redact) && level>=redact;
     } else if (!previous) chat.canRedactOthers=false;
@@ -117,7 +125,7 @@ export function sync(
       chat.avatar = /^mxc:\/\/messages\.invalid\/([A-Za-z0-9_-]+)$/.exec(avatar.content.url)?.[1];
     }
     for (const e of timeline) {
-      const update=bridgeStatus(e);
+      const update=bridgeStatus(e,network);
       const targetID=e.content["m.relates_to"]?.event_id;
       if(update && typeof targetID==="string" && clients.size) {
         const frame="event: sendstatus\ndata: "+JSON.stringify({chat:id,message:targetID,...update})+"\n\n";
@@ -176,11 +184,14 @@ export function sync(
       // with the tag as the destination, even with no connected browsers.
       const tag=chat.taggedMessage;
       const target=chat.direct ? latest : tag && tag.id!==previousTag && (!prior || tag.timestamp>=prior.timestamp) ? tag : undefined;
+      // Telegram creates conversations progressively after pairing. Old
+      // snapshots are history even when they arrive on an incremental poll.
+      const history=network==="telegram" && !previous && !!since && Date.parse((target ?? latest).timestamp)<started;
       const important=!!target && priority(chat);
-      if(important && push) {
+      if(important && push && !history) {
         try {push.observe(chat,target,!since);} catch { /* keep chat sync independent of push storage */ }
       }
-      if(since && clients.size) {
+      if(since && clients.size && !history) {
         const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:important,...notificationPreview(chat,target ?? latest)})+"\n\n";
         for(const client of clients) if(!client.writableEnded) client.write(frame);
       }
@@ -193,6 +204,7 @@ export function sync(
     if (since) params.set("since", since);
     const batch: Batch = await request("/sync?" + params, "GET", undefined, stop.signal);
     if (!batch.next_batch || stop.signal.aborted) throw Error("invalid sync");
+    if(network==="telegram" && batch.self && /^@telegram_\d+:messages\.invalid$/.test(batch.self)) self.add(batch.self);
     const changed:string[]=[];
     if (!since) rooms.clear();
     for (const id of Object.keys(batch.rooms?.leave ?? {})) {
@@ -211,7 +223,7 @@ export function sync(
         for(const client of clients) if(!client.writableEnded) client.write(frame);
       }
     }
-    try {push?.synced(rooms);} catch { /* delivery is independent of inbox availability */ }
+    try {push?.synced(rooms,network);} catch { /* delivery is independent of inbox availability */ }
     if(!healthy || !since) refresh();
     else if(changed.length) refresh(changed);
     since = batch.next_batch;
@@ -224,9 +236,9 @@ export function sync(
     timer = setTimeout(() => {
       poll().then(() => schedule(100), error => {
         if (error?.errcode === "M_UNKNOWN_POS") since = undefined;
-        push?.disconnect();
+        push?.disconnect(network);
         healthy = false;
-        for (const client of clients) client.end();
+        stream.offline();
         schedule(delay);
         delay = Math.min(delay * 2, 30000);
       });
@@ -244,6 +256,27 @@ export function sync(
     if (!healthy) throw Error("sync unavailable");
   }
 
+  function close() {
+    stop.abort();
+    clearTimeout(timer);
+    rooms.clear();
+    healthy=false;
+  }
+
+  function pin(chat:Chat,value:boolean) {
+    pins.set(chat,value);
+    applyNames(chat);
+    refresh([chat.id]);
+  }
+
+  return {pin, rooms, ready, refreshNames, close};
+}
+
+// Both connectors publish into one browser stream. Only their cursors are independent.
+export function eventStream(shared:boolean) {
+  const clients=new Set<ServerResponse>();
+  let revision=crypto.randomUUID();
+  let wake:NodeJS.Timeout|undefined;
   // The first change after idle goes straight through. Coalesce bursts,
   // carrying every changed chat so unrelated timelines can stay untouched.
   const dirty=new Set<string>();
@@ -279,19 +312,12 @@ export function sync(
   }
 
   function close() {
-    stop.abort();
-    clearTimeout(timer);
     clearTimeout(wake);
-    for (const client of clients) client.end();
-    rooms.clear();
-    healthy = false;
+    for(const client of clients) client.end();
   }
-
-  function pin(chat:Chat,value:boolean) {
-    pins.set(chat,value);
-    applyNames(chat);
-    refresh([chat.id]);
+  function offline() {
+    if(shared) refresh();
+    else for(const client of clients) client.end();
   }
-
-  return {pin,revision:()=>revision, rooms, ready, events, refresh, refreshNames, close};
+  return {clients,refresh,revision:()=>revision,events,offline,close};
 }

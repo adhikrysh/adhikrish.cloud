@@ -13,6 +13,9 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
   const errors:string[]=[];
   page.on("pageerror",e=>errors.push(e.message));
   const chats=["Field notes","North","South"].map((title,i)=>({id:String(i),title,direct:true,network:"WhatsApp",accountID:"whatsapp"}));
+  // On desktop both recipients can share a media reference. On the
+  // phone the second destination belongs to a different local store.
+  if(mobile) Object.assign(chats[2],{network:"Telegram",accountID:"telegram"});
   const items=[
     {id:"$1",text:"Meet here",isSender:true,canEdit:true,canDelete:true},
     {id:"$2",attachments:[{type:"file",fileName:"map.txt",mimeType:"text/plain",size:3}],canDelete:true,isSender:true}
@@ -21,9 +24,9 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
   const textEcho=Promise.withResolvers<void>();
   const accepted:{id:string;text:string;chatID:string;timestamp:string;isSender:boolean}[]=[];
   let draft:{text:string;reply?:string}|null={text:"First",reply:"$1"};
-  let uploads=0;
+  const destinations:string[]=[];
   const operations:{message:string;key?:string;confirm?:boolean}[]=[];
-  const sends:{chat:string;transactionID:string;text:string;message?:string;attachment?:{fileName:string}}[]=[];
+  const sends:{chat:string;transactionID:string;text:string;message?:string;attachment?:{fileName:string;uploadID:string}}[]=[];
   await page.route("**/*",async route=>{
     const req=route.request(), path=new URL(req.url()).pathname;
     const asset=assets.get(path);
@@ -42,8 +45,9 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
     }
     if(path==="/attachment") return route.fulfill({body:"map",contentType:"text/plain"});
     if(path==="/upload") {
-      uploads++;
-      return route.fulfill({json:{uploadID:"mxc://messages.invalid/upload"}});
+      const target=decodeURIComponent(req.headers()["x-chat"]);
+      destinations.push(target);
+      return route.fulfill({json:{uploadID:"mxc://messages.invalid/upload"+target}});
     }
     if(path==="/delete" || path==="/react") {
       operations.push(req.postDataJSON());
@@ -123,7 +127,9 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
   assert.notEqual(sends[4].transactionID,sends[7].transactionID);
   assert.equal(sends[6].transactionID,sends[8].transactionID);
   assert.equal(sends[7].attachment?.fileName,"map.txt");
-  assert.equal(uploads,1);
+  assert.deepEqual(destinations,mobile?["1","2"]:["1"]);
+  assert.deepEqual(sends.slice(3).flatMap(s=>s.attachment?[s.attachment.uploadID]:[]),
+    ["1",mobile?"2":"1","1",mobile?"2":"1"].map(target=>"mxc://messages.invalid/upload"+target));
   const reaction=page.waitForResponse("https://messages.invalid/react");
   await page.locator('article[data-id="$1"] .bubble p').dblclick();
   await reaction;
@@ -316,5 +322,95 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   await touch("up",0);
   assert.equal(await photo.getAttribute("src"),tail);
   assert.equal(await input.inputValue(),"Next draft");
+  assert.deepEqual(errors,[]);
+});
+
+for(const mobile of [false,true]) test("mixed inbox routes same-name chats, uploads and search to their account on "+(mobile?"phone":"desktop"),async t=>{
+  const browser=await (mobile?webkit:chromium).launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(mobile?devices["iPhone 13"]:{viewport:{width:1150,height:780}});
+  page.setDefaultTimeout(5000);
+  const tap=mobile?"tap":"click";
+  const telegram={network:"Telegram",accountID:"telegram"};
+  const dm={...telegram,direct:true,title:"Alex",id:"!tg:messages.invalid",unreadCount:1};
+  const wa={...dm,id:"!wa:messages.invalid",network:"WhatsApp",accountID:"whatsapp"};
+  const tag={chatID:"team",id:"$tag",timestamp:new Date().toISOString(),text:"Are you in?",senderName:"Lee"};
+  const team={...telegram,title:"Team",id:"team",direct:false,taggedMessage:tag,preview:tag};
+  const channel={...team,id:"channel",title:"Channel",broadcast:true,isReadOnly:true};
+  const group={...telegram,id:"group",title:"Updates",direct:false};
+  const items=[wa,dm,team,channel,group];
+  const errors:string[]=[], uploads:string[]=[], queries:string[]=[], opens:string[]=[];
+  const sends:{chat:string;attachment:{uploadID:string}}[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    const asset=assets.get(path);
+    if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return route.fulfill({status:204});
+    if(path==="/accounts") return route.fulfill({json:[
+      {accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"disconnected"},
+      {accountID:"telegram",bridge:{type:"Telegram"},status:"connected"}
+    ]});
+    if(path==="/personal") return route.fulfill({json:{drafts:{},saved:[],pins:{}}});
+    if(path==="/chats") return route.fulfill({json:{items}});
+    if(path==="/privacy") return route.fulfill({json:{readReceipts:"all"}});
+    if(path==="/upload") {
+      uploads.push(decodeURIComponent(req.headers()["x-chat"]));
+      return route.fulfill({json:{uploadID:"mxc://messages.invalid/photo"}});
+    }
+    if(req.method()!=="POST") return route.abort();
+    const data=req.postDataJSON();
+    if(path==="/search" || path==="/browse") {
+      queries.push(data.account);
+      return route.fulfill({json:{items:[]}});
+    }
+    if(path==="/send") {
+      sends.push(data);
+      return route.fulfill({json:{messageID:"$sent"}});
+    }
+    if(path==="/messages" || path==="/context") {
+      opens.push(data.chat);
+      const items=[data.chat===team.id?tag:{...tag,id:"$1",chatID:data.chat,isSender:true,status:"accepted"}];
+      if(sends.length) items.push({...tag,id:"$sent",chatID:data.chat,isSender:true,status:"sent"});
+      return route.fulfill({json:{items}});
+    }
+    if(path==="/state" || path==="/presence" || path==="/readers") errors.push(path);
+    return route.abort();
+  });
+  mkdirSync("test/artifacts",{recursive:true});
+  await page.goto("https://messages.invalid/");
+  const rows=page.locator("#list .row");
+  await rows.nth(2).waitFor();
+  const ids=()=>rows.evaluateAll(nodes=>nodes.map(n=>n.dataset.chat));
+  assert.deepEqual(await ids(),[wa.id,dm.id,team.id]);
+  assert.equal(await rows.locator(".telegram").count(),2);
+  await page.locator("aside .connection")[tap]();
+  await page.locator("#networks > div").filter({hasText:"Telegram"}).getByText("Connected").waitFor();
+  await page.locator("#networks > div").filter({hasText:"WhatsApp"}).getByText("Offline").waitFor();
+  await page.getByRole("button",{name:"Close connection details"})[tap]();
+  await page.locator("#profile")[tap]();
+  const telegramAccount=page.locator("#accounts .account").filter({hasText:"Telegram"});
+  await telegramAccount.getByText("connected",{exact:true}).waitFor();
+  await page.screenshot({path:"test/artifacts/mixed-accounts-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  await telegramAccount[tap]();
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await ids(),[dm.id,team.id]);
+  assert.equal(await page.locator("#list .offline").count(),0);
+  await page.locator("aside input").fill("Alex");
+  await page.waitForFunction(()=>!!document.querySelector("#list .row") && !document.querySelector(".searching"));
+  await page.locator("#browse-all")[tap]();
+  await page.locator("dialog.browse").getByText("No matches").waitFor();
+  assert.deepEqual(queries,["telegram","telegram"]);
+  await page.locator("dialog.browse").getByRole("button",{name:"Close"})[tap]();
+  await page.locator("#clear-search")[tap]();
+  await rows.first()[tap]();
+  await page.locator('#identity .telegram').waitFor();
+  await page.locator('#history .delivery[aria-label="Waiting for Telegram"]').waitFor();
+  await page.locator("#file").setInputFiles("test/fixtures/contact2.png");
+  await page.locator("#send")[tap]();
+  await page.locator("#outbox article").first().waitFor({state:"detached"});
+  assert.deepEqual(uploads,[dm.id]);
+  assert.deepEqual(sends.map(s=>[s.chat,s.attachment.uploadID]),[[dm.id,"mxc://messages.invalid/photo"]]);
+  assert.ok(opens.length && opens.every(id=>id===dm.id));
   assert.deepEqual(errors,[]);
 });

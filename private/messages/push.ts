@@ -1,7 +1,7 @@
 import {randomBytes} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {generateRequestDetails,setVapidDetails,type PushSubscription,type RequestDetails} from "web-push";
-import {Invalid} from "./operations.ts";
+import {Invalid,type Network} from "./operations.ts";
 import {notificationPreview,priority,type Chat,type Message} from "./ui.ts";
 
 export type PushConfig={
@@ -50,9 +50,13 @@ export function pushService(config:PushConfig,origin:string) {
   `);
   const views=new Map<string,View>();
   const tests=new Map<string,NodeJS.Timeout>();
-  let lastSync=Number(db.prepare("SELECT synced FROM checkpoint WHERE id=1").get()?.synced ?? 0);
+  // The two adapters can be offline independently. A healthy poll on one
+  // must not advance the other account's recovery checkpoint.
+  const checkpoint={whatsapp:1,telegram:2};
+  const read=db.prepare("SELECT synced FROM checkpoint WHERE id=?");
+  const lastSync=new Map<number,number>([1,2].map(key=>[key,Number(read.get(key)?.synced ?? 0)]));
   let closed=false,running=false;
-  let rooms:Map<string,Chat>|undefined;
+  const indexes=new Map<Network,Map<string,Chat>>();
   const remove=db.prepare("DELETE FROM devices WHERE endpoint=?");
   const getDevice=db.prepare("SELECT subscription FROM devices WHERE endpoint=?");
 
@@ -121,9 +125,10 @@ export function pushService(config:PushConfig,origin:string) {
   // The same event can appear on reconnect and in multiple snapshots.
   // Store only the routing reference, never a preview, name or message body.
   function observe(chat:Chat,m:Message,initial:boolean) {
+    const since=lastSync.get(checkpoint[chat.accountID as Network]) ?? 0;
     const ts=Date.parse(m.timestamp), now=Date.now();
     if(!Number.isFinite(ts) || ts<now-freshness || ts>now+60_000 ||
-      initial && (!lastSync || ts<=lastSync) || m.isSender || m.senderDeleted) return;
+      initial && (!since || ts<=since) || m.isSender || m.senderDeleted) return;
     const queue=db.prepare(`INSERT OR IGNORE INTO alerts(token,endpoint,chat,message,created,due)
       VALUES(?,?,?,?,?,?)`);
     for(const {endpoint} of db.prepare("SELECT endpoint FROM devices WHERE registered<=?").all(ts+999)) {
@@ -131,13 +136,14 @@ export function pushService(config:PushConfig,origin:string) {
     }
   }
   async function flush() {
-    if(closed || running || !rooms) return;
+    if(closed || running || !indexes.size) return;
     running=true;
     try {
       const due=db.prepare("SELECT * FROM alerts WHERE due<=? ORDER BY due LIMIT 32").all(Date.now()) as Target[];
       for(const a of due) {
-        if(closed || !rooms) break;
-        const chat=rooms.get(a.chat), now=Date.now();
+        if(closed || !indexes.size) break;
+        const chat=indexes.get("whatsapp")?.get(a.chat) ?? indexes.get("telegram")?.get(a.chat), now=Date.now();
+        if(!chat && now-a.created<freshness) continue;
         const active=[...views.values()].some(v=>v.endpoint===a.endpoint && v.chat===a.chat && v.until>now);
         const current=chat?.direct?chat.preview:chat?.taggedMessage;
         if(!chat || active || !priority(chat) || !chat.unreadCount || (chat.mutedUntil??0)>now ||
@@ -163,13 +169,14 @@ export function pushService(config:PushConfig,origin:string) {
   }
   const timer=setInterval(tick,5000);
   timer.unref();
-  function synced(current:Map<string,Chat>) {
-    rooms=current;
+  function synced(current:Map<string,Chat>,network:Network) {
+    indexes.set(network,current);
+    const key=checkpoint[network];
     const now=Date.now();
-    if(now-lastSync>=15000) {
+    if(now-(lastSync.get(key) ?? 0)>=15000) {
       db.prepare("DELETE FROM alerts WHERE created<=?").run(now-lifetime);
-      db.prepare("INSERT OR REPLACE INTO checkpoint VALUES(1,?)").run(now);
-      lastSync=now;
+      db.prepare("INSERT OR REPLACE INTO checkpoint VALUES(?,?)").run(key,now);
+      lastSync.set(key,now);
     }
     tick();
   }
@@ -179,6 +186,6 @@ export function pushService(config:PushConfig,origin:string) {
     for(const t of tests.values()) clearTimeout(t);
     db.close();
   }
-  return {handle,observe,synced,disconnect(){rooms=undefined;},close};
+  return {handle,observe,synced,disconnect(network:Network){indexes.delete(network);},close};
 }
 export type PushService=ReturnType<typeof pushService>;
