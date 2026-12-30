@@ -45,6 +45,7 @@ export function identity(path?:string) {
       return rooms.get(room) || (!current || /^unknown user$/i.test(current.trim()) ? fallbacks.get(room) : current);
     },
     sender(id:string,displayName?:string) {
+      if(id?.startsWith("@telegram_")) return displayName || id.split(":")[0].slice(10);
       return senders.get(id) || displayName?.replace(/ \(WA\)$/,"") || id?.split(":")[0].replace(/^@whatsapp_/,"");
     }
   };

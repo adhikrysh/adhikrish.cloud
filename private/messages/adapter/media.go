@@ -93,17 +93,25 @@ func (i *intent) DownloadMedia(ctx context.Context, uri id.ContentURIString, fil
 	return data, err
 }
 func (i *intent) DownloadMediaToFile(ctx context.Context, uri id.ContentURIString, file *event.EncryptedFileInfo, writable bool, cb func(*os.File) error) error {
-	if file == nil && !writable {
-		f, _, err := i.openMedia(ctx, string(uri))
+	var source io.Reader
+	if file == nil {
+		f, mt, err := i.openMedia(ctx, string(uri))
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		return cb(f)
-	}
-	data, err := i.DownloadMedia(ctx, uri, file)
-	if err != nil {
-		return err
+		// mautrix-telegram truncates JPEG/PNG input during sticker conversion
+		// even when it requests a read-only handle. Keep originals immutable.
+		if !writable && !(i.TelegramSelf != "" && (mt == "image/jpeg" || mt == "image/png")) {
+			return cb(f)
+		}
+		source = f
+	} else {
+		data, err := i.DownloadMedia(ctx, uri, file)
+		if err != nil {
+			return err
+		}
+		source = bytes.NewReader(data)
 	}
 	f, err := os.CreateTemp("", "attachment-*")
 	if err != nil {
@@ -111,7 +119,7 @@ func (i *intent) DownloadMediaToFile(ctx context.Context, uri id.ContentURIStrin
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if _, err = f.Write(data); err != nil {
+	if _, err = io.Copy(f, source); err != nil {
 		return err
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {

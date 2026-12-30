@@ -8,6 +8,7 @@ on:
       - private/resume.ts
       - private/release.mts
       - private/infra/scripts/messages-contacts.ts
+      - private/infra/scripts/messages-telegram.ts
       - private/infra/scripts/messages-test.sh
       - design/**
       - .github/workflows/messages.yml

@@ -44,9 +44,9 @@ export async function showReaders(message:Message) {
   }
 }
 
-export function sendFailure(m:Message) {
-  show("Send failed",el("p",m.failure?.reason || "WhatsApp didn’t confirm this message."),
-    el("p",m.failure?.retryable ? "Check WhatsApp before trying again to avoid sending twice." : "Check this chat in WhatsApp before sending again."));
+export function sendFailure(m:Message,network:string) {
+  show("Send failed",el("p",m.failure?.reason || network+" didn’t confirm this message."),
+    el("p",m.failure?.retryable ? "Check "+network+" before trying again to avoid sending twice." : "Check this chat in "+network+" before sending again."));
 }
 
 function task(label:string, run:()=>Promise<void>) {
@@ -151,7 +151,7 @@ export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string
   let number="", prefill:ReturnType<typeof addContact>|undefined;
   const contact=button("Add to contacts",()=>{prefill=addContact(chat.title,number);});
   contact.setAttribute("aria-label","Add to contacts");
-  if(chat.direct) extras.unshift(contact);
+  if(chat.direct && chat.network==="WhatsApp") extras.unshift(contact);
   show(chat.title,...extras,button(readLabel,()=>{close();read();}),button(archiveLabel,()=>{close();archive();}),people);
   try {
     const details=await call<Chat>("chat",{chat:chat.id});
@@ -159,7 +159,7 @@ export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string
     people.replaceChildren();
     for(const user of participants) {
       const name=user.fullName || user.username || user.id;
-      const tel=contactNumber(user.id);
+      const tel=chat.network==="WhatsApp"?contactNumber(user.id):"";
       if(chat.direct && participants.length===1) {
         if(tel) {
           number=tel;
@@ -168,6 +168,7 @@ export async function chatActions(chat:Chat,readLabel:string,archiveLabel:string
         }
         if(name!==chat.title && name!==tel) people.append(el("p",name));
       } else {
+        if(chat.network!=="WhatsApp") {people.append(el("p",name));continue;}
         const row=button(name,()=>addContact(name,tel));
         row.append(el("small","Add to contacts"));
         people.append(row);
@@ -226,7 +227,7 @@ export function forward(messages:Message[]) {
 }
 
 // /send accepts a local upload reference, never a source message or a remote URL.
-async function copyAttachment(m:Message) {
+async function copyAttachment(m:Message,target:Chat) {
   const file=m.attachments![0];
   if(file.size && file.size>16*1024*1024) throw Error();
   const r=await fetch("/attachment",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -235,15 +236,16 @@ async function copyAttachment(m:Message) {
   const blob=await r.blob();
   if(!blob.size || blob.size>16*1024*1024) throw Error();
   const copy=new File([blob],file.fileName || file.type,{type:file.mimeType || blob.type});
-  const result=await upload(copy,()=>{},new AbortController().signal);
-  if(file.type==="file" || (result.type==="audio" && m.text)) result.type="file";
+  const result=await upload(target.id,copy,()=>{},new AbortController().signal);
+  if(file.type==="file" || (target.network==="WhatsApp" && result.type==="audio" && m.text)) result.type="file";
   return file.voice && !m.text && file.duration && /^audio\/ogg/.test(copy.type)
     ? {...result,voice:true,duration:file.duration,waveform:file.waveform ?? []} : result;
 }
 
 function confirmForward(messages:Message[],targets:Chat[]) {
   const rows=el("div","","forward-results");
-  const uploaded=new Map<Message,Awaited<ReturnType<typeof copyAttachment>>>();
+  // A local upload reference is only valid on its destination account.
+  const uploaded=new Map<string,Awaited<ReturnType<typeof copyAttachment>>>();
   const jobs=targets.flatMap(chat=>messages.map(m=>{
     const row=el("p"), status=el("small");
     row.append(el("strong",chat.title),networkLabel(chat,chat.network+" / "+chat.accountID),el("span",preview(m)),status);
@@ -260,10 +262,11 @@ function confirmForward(messages:Message[],targets:Chat[]) {
       if(job.done) continue;
       const {m,status,chat,transactionID}=job;
       status.textContent="Sending…";
+      const key=JSON.stringify([chat.accountID,m.chatID,m.id]);
       try {
-        if(m.attachments?.length && !uploaded.has(m)) uploaded.set(m,await copyAttachment(m));
+        if(m.attachments?.length && !uploaded.has(key)) uploaded.set(key,await copyAttachment(m,chat));
         if(!panel.open || !send.isConnected) return;
-        const result=await call<{messageID:string}>("send",{chat:chat.id,text:m.text ?? "",attachment:uploaded.get(m),transactionID});
+        const result=await call<{messageID:string}>("send",{chat:chat.id,text:m.text ?? "",attachment:uploaded.get(key),transactionID});
         if(!result.messageID) throw Error("Missing confirmation");
         job.done=true;
         status.textContent="Sent";
@@ -279,7 +282,7 @@ function confirmForward(messages:Message[],targets:Chat[]) {
           continue;
         }
         failed=true;
-        status.textContent=m.attachments?.length && !uploaded.has(m) ? "Media could not be copied. Maximum file size is 16 MiB." : "Unconfirmed. Check this chat before retrying.";
+        status.textContent=m.attachments?.length && !uploaded.has(key) ? "Media could not be copied. Maximum file size is 16 MiB." : "Unconfirmed. Check this chat before retrying.";
       }
     }
     if(!panel.open || !send.isConnected) return;
@@ -352,13 +355,14 @@ export function edit(m:Message) {
   };
   text.focus();
 }
-function confirmDelete(m:Message) {
+function confirmDelete(m:Message,network:string) {
   const quote=el("blockquote",preview(m));
   show("Delete this message?",quote,
-    el("p","This asks WhatsApp to delete your message for everyone. Other copies may remain."),
+    el("p","This asks "+network+" to delete your message for everyone. Other copies may remain."),
     button("Cancel",close),task("Delete for everyone",operation(m,"delete",{confirm:true})));
 }
-export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, noReply=false, group=false) {
+export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, chat:Chat) {
+  const noReply=!!chat.isReadOnly;
   const options:HTMLElement[]=[];
   if(!noReply) options.push(button("Reply",()=>{close();reply();}));
   if(m.text && !m.callType) options.push(copyButton(m.text,false));
@@ -368,7 +372,7 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
   });
   const glyphs=[...(!noReply?["reply"]:[]),...(m.text && !m.callType?["copy"]:[])];
   options.forEach((b,i)=>b.prepend(icon(glyphs[i] || "file")));
-  if(group && m.isSender && !m.callType) {
+  if(chat.network==="WhatsApp" && chat.direct===false && m.isSender && !m.callType) {
     const readers=button("Read by",()=>showReaders(m));
     readers.prepend(icon("read"));
     options.push(readers);
@@ -396,7 +400,7 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, no
       const b=button("Edit",()=>edit(m)); b.prepend(icon("edit")); options.push(b);
     }
     if(m.canDelete) {
-      const b=button("Delete",()=>confirmDelete(m)); b.className="destructive"; b.prepend(icon("delete")); options.push(b);
+      const b=button("Delete",()=>confirmDelete(m,chat.network)); b.className="destructive"; b.prepend(icon("delete")); options.push(b);
     }
   }
   if(!options.length) return;
@@ -501,13 +505,14 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
   if(hold) node.oncontextmenu=e=>{e.preventDefault();stop();if(!panel.open) hold();};
 }
 
-export async function upload(file:File, progress:(percent:number)=>void, signal:AbortSignal) {
+export async function upload(chat:string,file:File, progress:(percent:number)=>void, signal:AbortSignal) {
   const mimeType=file.type || "application/octet-stream";
   const uploadID=await new Promise<string>((resolve,reject)=>{
     // Fetch has no upload progress events. The upload endpoint is same-origin.
     const xhr=new XMLHttpRequest();
     xhr.open("POST","/upload");
     xhr.responseType="json";
+    xhr.setRequestHeader("x-chat",encodeURIComponent(chat));
     xhr.setRequestHeader("x-filename",encodeURIComponent(file.name));
     xhr.setRequestHeader("Content-Type",mimeType);
     xhr.upload.onprogress=e=>{ if (e.lengthComputable) progress(Math.round(100*e.loaded/e.total)); };

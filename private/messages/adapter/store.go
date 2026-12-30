@@ -35,6 +35,8 @@ var schema string
 type object = map[string]any
 type Store struct {
 	Signals       NetworkSignals
+	TelegramSelf  id.UserID
+	IsBroadcast   func(context.Context, id.RoomID) (bool, error)
 	DB            *sql.DB
 	Owner         id.UserID
 	GhostTemplate string
@@ -207,7 +209,7 @@ func (s *Store) SendMessageStatus(ctx context.Context, st *b.MessageStatus, info
 	})
 	if err != nil {
 		s.connected.Store(false)
-	} else if confirmed && s.Signals != nil && s.br != nil {
+	} else if confirmed && (s.Signals != nil || s.TelegramSelf != "") && s.br != nil {
 		go s.confirmedRead(context.WithoutCancel(ctx), info.RoomID, info.SourceEventID)
 	}
 }

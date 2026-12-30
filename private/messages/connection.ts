@@ -1,29 +1,57 @@
-import {get,type Message} from "./ui.ts";
+import {get,el,networkLabel,type Account,type Message} from "./ui.ts";
 
 // This tab only. No message bodies, chat names or stored measurements.
 const panel=get("#diagnostics"), buttons=document.querySelectorAll<HTMLButtonElement>(".connection");
 let first:number|undefined, opened:number|undefined, request:number|undefined, processing:number|undefined;
 let headers:number|undefined;
 let confirmed:number|undefined, lastSync:number|undefined, failed=0, unknown=0;
-let whatsapp="Checking", stream="Connecting", problem="", problemRoute="";
+let accounts:Account[]|undefined, selected="", current="";
+let stream="Connecting", problem="", problemRoute="";
 const recentSends=new Set<string>();
 // The event stream can beat the HTTP response that identifies our send.
 const earlyFailures=new Set<string>();
 let sending=0, inboxVersion=0;
 const ms=(n?:number)=>n===undefined?"—":n<1 && n>0?"<1 ms":Math.round(n)+" ms";
 
+export function scope(filter:string,chat?:string) {
+  selected=filter;
+  current=chat || "";
+  render();
+}
+export function networks(status:Account[]) {
+  accounts=status;
+  const list=get("#networks");
+  list.replaceChildren();
+  for(const a of accounts) {
+    const row=el("div"), name=a.bridge.type, online=a.status==="connected";
+    row.append(networkLabel({network:name},name),el("strong",name),
+      el("span",online?"Connected":"Offline",online?"good":"bad"));
+    list.append(row);
+  }
+  render();
+}
+
+function stateFor(account:string) {
+  if(!navigator.onLine) return "Offline";
+  if(problemRoute==="chats") return "Inbox unavailable";
+  if(stream!=="Live") return stream;
+  if(!accounts) return "Checking";
+  const scoped=account?accounts.filter(a=>a.accountID===account):accounts;
+  if(!scoped.length) return "Unknown";
+  const offline=scoped.filter(a=>a.status!=="connected");
+  if(!offline.length) return "Connected";
+  return offline.length===1?offline[0].bridge.type+" offline":"Offline";
+}
+
 function render() {
   // A single send or history error belongs to that operation, not the connection.
-  const state=!navigator.onLine?"Offline":whatsapp==="Disconnected"?"WhatsApp offline":
-    problemRoute==="chats"?"Inbox unavailable":stream!=="Live"?stream:whatsapp;
   for(const b of buttons) {
-    b.classList.toggle("fault",["Offline","WhatsApp offline","Inbox unavailable","Reconnecting"].includes(state));
+    const state=stateFor(b.closest("#thread")?current:selected);
+    b.classList.toggle("fault",state.endsWith(" offline") || ["Offline","Inbox unavailable","Reconnecting"].includes(state));
     b.textContent=state;
     b.title=state+" · Inbox latency "+ms(request);
   }
   if(!panel.matches(":popover-open")) return;
-  get("#network-state").textContent=whatsapp;
-  get("#network-state").className=whatsapp==="Connected"?"good":whatsapp==="Disconnected"?"bad":"";
   get("#connection-note").textContent=!navigator.onLine?"Device offline":problem || (stream==="Reconnecting"?"Reconnecting to live updates…":"");
   get("#latency-value").textContent=ms(request);
   const age=lastSync===undefined?undefined:Math.floor((performance.now()-lastSync)/1000);
@@ -61,14 +89,16 @@ export function listShown() { first??=performance.now();render(); }
 export function chatShown(start:number) {opened=performance.now()-start;render();}
 export function syncing() {stream="Syncing";render();}
 export function live(open:boolean) {stream=open?"Live":"Reconnecting";render();}
-export function observe(id:string,status:Message["status"]) {
+const sendKey=(chat:string,id:string)=>JSON.stringify([chat,id]);
+export function observe(chat:string,message:string,status:Message["status"]) {
   if(status!=="failed") return;
+  const id=sendKey(chat,message);
   if(recentSends.delete(id)) {failed++;render();}
   else if(sending && earlyFailures.size<100) earlyFailures.add(id);
 }
 
 export class Rejected extends Error {
-  constructor(){ super("The WhatsApp bridge reported a failure."); }
+  constructor(){ super("The messaging bridge reported a failure."); }
 }
 export class SendError extends Error {}
 
@@ -93,21 +123,20 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
       headers=received-start;
     }
     if(route===problemRoute) problem=problemRoute="";
-    if(route==="accounts") whatsapp=result[0]?.status==="connected"?"Connected":result[0]?.status==="disconnected"?"Disconnected":"Unknown";
     if(send && !result.messageID) throw Error("No acknowledgement");
     if(send) {
-      if(earlyFailures.delete(result.messageID)) throw new Rejected();
+      const id=sendKey((data as {chat:string}).chat,result.messageID);
+      if(earlyFailures.delete(id)) throw new Rejected();
       confirmed=performance.now()-start;
       if(recentSends.size>=100) recentSends.delete(recentSends.values().next().value!);
-      recentSends.add(result.messageID);
+      recentSends.add(id);
     }
-    if(route==="messages"||route==="context") for(const m of result.items) if(m.isSender) observe(m.id,m.status);
+    if(route==="messages"||route==="context") for(const m of result.items) if(m.isSender) observe(m.chatID,m.id,m.status);
     return result;
   } catch(error) {
     if(version!==undefined && version!==inboxVersion) throw error;
     if(error instanceof Rejected) {if(send) failed++;throw error;}
     if(send) unknown++;
-    if(route==="accounts") whatsapp="Unknown";
     if(route==="chats" || route==="accounts" || route==="messages" || send) {
       problemRoute=route;
       problem=!navigator.onLine?"Device offline.":response?.headers.get("Server-Timing")?.includes("node;")?

@@ -11,7 +11,7 @@ type Message = {
   text?:string; linkedMessageID?:string; attachments?:{fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];
 };
 type Chat = {
-  mutedUntil?:number; isPinned?:boolean; directed?:boolean; directedMessage?:Message; taggedMessage?:Message;
+  broadcast?:boolean; mutedUntil?:number; isPinned?:boolean; directed?:boolean; directedMessage?:Message; taggedMessage?:Message;
   avatar?:string; lastReadID?:string; canRedactOthers?:boolean; direct?:boolean; isReadOnly?:boolean; id:string; title:string; network:string; accountID:string; preview?:Message;
   lastActivity?:string; unreadCount?:number; isMarkedUnread?:boolean; isArchived?:boolean; participants?:{items:{fullName?:string;username?:string;id:string}[]};
 };
@@ -26,7 +26,7 @@ const today = () => date(new Date().toISOString());
 const unread = (c:Chat) => !!(c.unreadCount || c.isMarkedUnread);
 // Pinning affects order only. An ordinary reply isn't a personal tag.
 export function priority(chat:Chat) {
-  return !chat.isArchived && (chat.direct===true || !!chat.taggedMessage);
+  return !chat.isArchived && !chat.broadcast && (chat.direct===true || !!chat.taggedMessage);
 }
 export function automatedAlert(message:Message) {
   const text=message.text?.trim() ?? "";
@@ -49,7 +49,7 @@ export function notificationPreview(chat:Chat,message:Message) {
     return chars.length>max?chars.slice(0,max-1).join("")+"…":chars.join("");
   };
   const name=/^lid-/.test(message.senderName || "")?"":message.senderName;
-  const title=compact(chat.direct && chat.title==="WhatsApp" && name ? name : chat.title,80);
+  const title=compact(chat.direct && chat.title===chat.network && name ? name : chat.title,80);
   const sender=chat.direct?"":compact(name || "",60);
   const text=compact(preview(message),240);
   return {title:title || "Messages",body:sender?sender+": "+text:text};

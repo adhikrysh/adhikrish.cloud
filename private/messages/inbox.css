@@ -230,6 +230,8 @@ aside header form { flex:1; min-width:0; margin:0; border-radius:var(--chat-corn
 #accounts > small { display:block; padding:.5em 1em; color:var(--muted) }
 #accounts p { padding:12px; color:var(--muted); font-size:var(--fs-small) }
 .account { display:flex; align-items:center; gap:10px; padding:12px; width:100%; font-size:var(--fs-small); overflow-wrap:anywhere }
+#accounts button[aria-pressed] { border-radius:var(--action-radius); padding-inline:var(--graph-gap) }
+#accounts button[aria-pressed="true"] { background:var(--surface); color:var(--bright) }
 .account small:last-child { margin-left:auto }
 .avatar { position:relative; display:grid; place-items:center; flex:none; border-radius:50%;
   width:var(--chat-hit); height:var(--chat-hit); color:var(--bright); background:var(--line); font-size:var(--fs-small); font-weight:450 }
@@ -313,10 +315,11 @@ footer { position:relative }
   box-shadow:0 18px 50px var(--chat-overlay); font-variant-numeric:tabular-nums;
 }
 #diagnostics header { min-height:var(--chat-hit); gap:8px; padding:0 }
-#diagnostics header > svg { width:var(--fs-heading); height:var(--fs-heading) }
+#networks > div { display:flex; align-items:center; gap:var(--graph-space); padding-block:var(--graph-space) }
+#networks > div > span { margin-left:auto; font-size:var(--fs-tiny) }
 #diagnostics header strong { font-size:var(--fs-body); color:var(--bright) }
-#network-state, #sync-age, #connection-note, #typing { font-size:var(--fs-tiny) }
-#network-state:not(.good,.bad), #typing, #sync-age { color:var(--muted) }
+#sync-age, #connection-note, #typing { font-size:var(--fs-tiny) }
+#typing, #sync-age { color:var(--muted) }
 #connection-note:not(:empty) { padding-block:5px; color:var(--bad) }
 #diagnostics header button { margin-inline:auto -12px; width:var(--chat-hit); height:var(--chat-hit); border-radius:50% }
 .latency, #latency-split dl, #measurements { display:grid; grid-template-columns:1fr auto; gap:.55em }

@@ -41,14 +41,12 @@ func TestConnectorRestart(t *testing.T) {
 			if output, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build: %v %s", err, output)
 			}
-			if tc.name == "whatsapp" {
-				// No config exists at this point. Refuse a noninteractive caller
-				// before opening databases, asking for a QR, or touching the network.
-				link := exec.CommandContext(t.Context(), bin, "-link")
-				link.Dir = dir
-				if output, err := link.CombinedOutput(); err == nil || !strings.Contains(string(output), "private interactive terminal") {
-					t.Fatalf("unexpected noninteractive link result: %v %s", err, output)
-				}
+			// No config exists at this point. Refuse a noninteractive caller
+			// before opening databases, asking for a QR, or touching the network.
+			link := exec.CommandContext(t.Context(), bin, "-link")
+			link.Dir = dir
+			if output, err := link.CombinedOutput(); err == nil || !strings.Contains(string(output), "private interactive terminal") {
+				t.Fatalf("unexpected noninteractive link result: %v %s", err, output)
 			}
 			writeConfig(t, dir, tc.network)
 			for boot := 1; boot <= 2; boot++ {

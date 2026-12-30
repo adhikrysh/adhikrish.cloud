@@ -1,14 +1,14 @@
 # messages
 
 ```text
-WhatsApp
-  ↕ encrypted WhatsApp protocol through a local CONNECT proxy
-whatsmeow                      linked device, keys, encryption
-  ↕ Go calls
-mautrix-whatsapp               translates WhatsApp operations
-  ↕ Go calls
-bridgev2                       sender, chat and message ID mappings
-  ├─► bridge.db                upstream SQLite schema and session
+WhatsApp                       Telegram cloud chats
+  ↕ CONNECT proxy                ↕ MTProto
+whatsmeow                      gotd
+  ↕ Go                           ↕ Go
+mautrix-whatsapp               mautrix-telegram
+  └─────────── Go ───────────────┘
+bridgev2                       one process per network
+  ├─► bridge.db                separate sessions and ID mappings
   ↕ MatrixConnector + MatrixAPI (Go interfaces)
 our adapter
   ├─► store.db + media/        local timeline, search, files
@@ -24,7 +24,7 @@ browser                        static files from Cloudflare
 
 | browser | gateway behavior |
 |---|---|
-| `/chats`, `/events` | one shared incremental `/sync` feed, then server-sent updates |
+| `/chats`, `/events` | one `/sync` cursor per account, one browser event stream |
 | `/messages`, `/context`, `/search` | chronological pages, neighbors, SQLite full-text matches |
 | `/browse` | [filtered history](adapter/queries.go) by chat, sender, date, words and type |
 | `/personal` | [drafts, local pin overrides and saved message references](adapter/personal.go) |
@@ -40,7 +40,7 @@ browser                        static files from Cloudflare
 stays text. the inbox reuses unchanged rows in the current tab.
 
 [priority](ui.ts) includes every unarchived direct chat and groups with
-an unread personal tag. pins only sort. [the adapter](adapter/sync.go) checks
+an unread personal tag. exclude broadcast channels. pins only sort. [the adapter](adapter/sync.go) checks
 the latest edit and the owner's aliases. bridgev2 adds a reply's author to
 the mentions list, so replies also need an explicit mention link. tapping
 a priority group jumps to its newest unread tag without marking it read.
@@ -111,7 +111,7 @@ a tag’s priority. visible tabs skip priority banners when push is active.
 refresh the inbox on changes. reload the open timeline only for its own
 changes or catch-up. reconnect after three seconds.
 
-the header shows WhatsApp and live stream status. tap it for latency and request errors.
+the header shows account and live stream status. tap it for latency and request errors.
 filter loaded chat names immediately while server results arrive.
 [search](browse.ts) highlights message text only. it uses local dates, including the first midnight and excluding
 midnight after the last date. pass the returned cursor with the same filters
@@ -192,6 +192,8 @@ depend on browser support. sending always takes a separate action.
    the last incoming message at submission. skip unknown privacy or ambiguous
    targets. phone sync is best effort. other clients control their own reads.
    never replay an uncertain send automatically.
+   Telegram receives the exact incoming ID after confirmation. its connector
+   also clears the chat or topic’s mention and reaction badges.
 
 the adapter returns success only after storing the bridge confirmation.
 on timeout or lost response, manual retry reuses the transaction ID and
@@ -247,10 +249,19 @@ use synthetic providers. verify a real device separately.
   verify on iPhone that the composer stays just above the keyboard toolbar, older
   messages load without a jump and single photos show their full frame.
 
-- Compose runs one WhatsApp login. Never
-  start a second copy of its session. The link command
-  is only for an empty account. Telegram has a separate executable and
-  offline startup tests. The current gateway serves WhatsApp.
+- one login per connector. [the gateway](matrix.ts) routes by verified
+  room ID, including the upload’s `X-Chat` header. never run two copies
+  of one session. [Telegram](adapter/cmd/telegram/login.go) uses separate
+  SQLite files and media under `inbox/telegram` in the existing backup.
+- after a full release, use `configure-telegram` then `link-telegram`
+  with the same arguments below. the first reads `api_id` and `api_hash`
+  from `Messages Telegram` in the codex vault. the second needs a private
+  terminal for the QR and optional password. never log either. rerunning
+  after login reuses the session if gateway activation failed.
+- [Telegram settings](../infra/scripts/messages-telegram.ts) request 50
+  messages initially per chat and 500 on catch-up. scrollback searches
+  local history. secret chats stay on their original device. presence
+  and per-reader details are WhatsApp only.
 - from the repo root, run `bash private/infra/scripts/messages-release.sh stage <user@node> <relative-dir> <sha>`
   over Tailscale. use `stage-gateway` for gateway-only changes. it verifies
   unchanged adapter and contacts sources, prepares the private push mount and
@@ -258,9 +269,9 @@ use synthetic providers. verify a real device separately.
   gateway-only activation backs up before and after, recreating only Node.
   full [stage](../infra/scripts/messages-release.sh) tests a private database copy,
   builds the image and installs the gateway. activation briefly stops the
-  single login, verifies a local snapshot, then switches and probes. keep
+  active logins, verifies a local snapshot, then switches and probes. keep
   `.releases/<sha>/previous` private. activation failure reverts code.
-- verify connectivity, history, media and one login before merging to main
+- verify connectivity, history, media and one login per connector before merging to main
   for [browser deployment](../../.github/workflows/messages.yml). if needed,
   revert the browser commit and use `rollback` with the activated sha.
   it preserves newer data. use only for backward-compatible schema changes.

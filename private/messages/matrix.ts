@@ -2,7 +2,7 @@ import type {PushService} from "./push.ts";
 import {request as httpRequest} from "node:http";
 import {Readable} from "node:stream";
 import { priority, type Message, type Chat } from "./ui.ts";
-import { sync } from "./sync.ts";
+import { eventStream, sync } from "./sync.ts";
 
 const owner = "@owner:messages.invalid";
 const enc = encodeURIComponent;
@@ -12,7 +12,7 @@ const id = (value: unknown): value is string =>
   typeof value === "string" && !!value && value !== "." && value !== ".." && !/[\\/\x00-\x1f]/.test(value);
 
 import {identity} from "./identity.ts";
-import {Invalid, permissions, operate, decorate, statusType} from "./operations.ts";
+import {Invalid, networks, type Network, permissions, operate, decorate, statusType} from "./operations.ts";
 export {Invalid};
 
 type Event = {
@@ -54,7 +54,8 @@ function sendBody(input: Record<string, any>) {
 
 // The socket is mounted only into the authenticated gateway. Never forward
 // browser headers or follow redirects from adapter responses.
-export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];identitySocket?:string},push?:PushService) {
+type Config={adapterSocket:string;telegramSocket?:string;whatsappSelf?:string[];identitySocket?:string};
+function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStream>,push?:PushService) {
   function fetchAdapter(path:string, method="GET", body?:string|Uint8Array, signal?:AbortSignal, type="application/json", range?:string) {
     return new Promise<Response>((resolve,reject)=>{
       const req=httpRequest({socketPath:config.adapterSocket,path,method,signal,
@@ -158,10 +159,10 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
 
   function messages(events: Event[], room: string) {
     const related=events.flatMap(e=>Array.isArray(e.unsigned?.related)?e.unsigned.related:[]);
-    return decorate(events.map(event => convert(event, room)).filter((m):m is Message => !!m),[...events,...related],self,index.rooms.get(room)?.direct===true);
+    return decorate(events.map(event => convert(event, room)).filter((m):m is Message => !!m),[...events,...related],self,index.rooms.get(room)?.direct===true,network);
   }
 
-  const index = sync(request, convert, names, self, push);
+  const index = sync(request, convert, network, stream,names, self, push);
 
   async function upload(file:Buffer, name:string, type:string) {
     if (!id(name) || name.length>255) throw new Invalid();
@@ -216,7 +217,7 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
     const chat = index.rooms.get(input.chat);
     const cursor = typeof input.cursor==="string" ? input.cursor : "";
     const query = typeof input.query==="string" ? input.query.trim() : "";
-    if (input.account && input.account !== "whatsapp") throw new Invalid();
+    if (input.account && input.account !== network) throw new Invalid();
     if (route==="/privacy") {
       const {read_receipts}=await request("/privacy","GET",undefined,signal,5000);
       return {readReceipts:read_receipts==="all" || read_receipts==="none" ? read_receipts : undefined};
@@ -255,23 +256,6 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       return search(query,cursor,chat,{after,before,kind,senders,forward:direction==="forward"});
     }
     if (route==="/search" && !query) throw new Invalid();
-    if (route==="/chats") {
-      if(!cursor) await index.refreshNames(input.background===true && !query);
-      const offset=Number(cursor);
-      if (!Number.isSafeInteger(offset) || offset<0) throw new Invalid();
-      const activity=(c:Chat)=>!query && input.view==="priority" && !c.direct ?
-        c.taggedMessage?.timestamp || "" : c.lastActivity || "";
-      const rooms = [...index.rooms.values()].filter(c=>{
-        if (query) return c.title.toLowerCase().includes(query.toLowerCase());
-        if (input.view==="archive") return c.isArchived;
-        if (c.isArchived) return false;
-        if (input.view==="priority") return priority(c);
-        if (input.view==="unread") return c.isMarkedUnread || c.unreadCount;
-        return true;
-      }).sort((a,b)=>Number(!!b.isPinned)-Number(!!a.isPinned) ||
-        activity(b).localeCompare(activity(a)) || a.id.localeCompare(b.id));
-      return {serverReadMarkers:true,revision:index.revision(),activeChat:input.active ? index.rooms.get(input.active) : undefined,contactsAvailable:names.available,items:rooms.slice(offset,offset+100),hasMore:rooms.length>offset+100,oldestCursor:String(offset+100)};
-    }
     if (route==="/search" && !input.chat) return search(query,cursor);
     // No arbitrary Matrix room, bot management room or remote media access.
     if (!chat || !id(chat.id)) throw new Invalid();
@@ -313,7 +297,7 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       }
       case "/chat": {
         const {joined} = await request(room+"/joined_members");
-        const items = Object.keys(joined).filter(id => id.startsWith("@whatsapp_") && !self.has(id)).map(id => ({
+        const items = Object.keys(joined).filter(id => id.startsWith("@"+network+"_") && !self.has(id)).map(id => ({
           id, fullName:names.sender(id,joined[id].display_name)
         }));
         return {...chat,participants:{items}};
@@ -365,5 +349,124 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
     const health=await request("/health","GET",undefined,undefined,5000);
     return health.connected===true;
   }
-  return {handle,upload,connected,...index};
+  return {network,handle,upload,connected,names,...index};
+}
+
+// Each socket owns its own session, cursor and database. Room IDs include
+// the connector bot in their hash. Never fall back to another socket on error.
+export function matrix(config:Config,push?:PushService) {
+  const stream=eventStream(!!config.telegramSocket);
+  const wa=adapter(config,"whatsapp",stream,push);
+  const all=[wa];
+  if(config.telegramSocket) all.push(adapter({adapterSocket:config.telegramSocket},"telegram",stream,push));
+  const retries=new Map<Network,NodeJS.Timeout>();
+  let closed=false;
+  async function online(a:typeof wa) {
+    try {
+      await a.ready();
+      clearTimeout(retries.get(a.network));
+      retries.delete(a.network);
+      return true;
+    } catch {
+      if(!closed && !retries.has(a.network)) retries.set(a.network,setTimeout(()=>{
+        retries.delete(a.network);
+        void online(a);
+      },3000).unref());
+      return false;
+    }
+  }
+  async function available(account?:unknown) {
+    const selected=all.filter(a=>!account || a.network===account);
+    if(!selected.length) throw new Invalid();
+    const live=await Promise.all(selected.map(online));
+    const result=selected.filter((_,i)=>live[i]);
+    if(!result.length) throw Error("sync unavailable");
+    return result;
+  }
+  async function ready() { await available(); }
+  async function accounts() {
+    return Promise.all(all.map(async a=>({
+      accountID:a.network,bridge:{type:networks[a.network]},
+      status:await a.connected().catch(()=>false)?"connected":"disconnected"
+    })));
+  }
+  async function connected() {return (await accounts()).every(a=>a.status==="connected");}
+  async function ownerOf(chat:unknown,account?:unknown) {
+    if(!id(chat)) throw new Invalid();
+    await ready();
+    const matches=all.filter(a=>a.rooms.has(chat));
+    if(matches.length!==1 || (account && account!==matches[0].network)) throw new Invalid();
+    return matches[0];
+  }
+  async function upload(file:Buffer,name:string,type:string,chat?:string) {
+    const a=chat ? await ownerOf(chat) : wa;
+    return a.upload(file,name,type);
+  }
+  async function handle(route:string,input:Record<string,any>,signal?:AbortSignal,range?:string) {
+    if(route==="/privacy") return wa.handle(route,input,signal);
+    if(input.chat!==undefined) return (await ownerOf(input.chat,input.account)).handle(route,input,signal,range);
+    const selected=await available(input.account);
+    if(route==="/personal" && input.field===undefined) {
+      const states=await Promise.all(selected.map(a=>a.handle(route,input) as Promise<{
+        drafts:Record<string,unknown>;pins:Record<string,unknown>;saved:unknown[];
+      }>));
+      return {drafts:Object.assign({},...states.map(s=>s.drafts)),pins:Object.assign({},...states.map(s=>s.pins)),
+        saved:states.flatMap(s=>s.saved)};
+    }
+    const cursor=typeof input.cursor==="string"?input.cursor:"";
+    const query=typeof input.query==="string"?input.query.trim():"";
+    if (route==="/chats") {
+      if(!cursor) await Promise.all(selected.map(a=>a.refreshNames(input.background===true && !query)));
+      const offset=Number(cursor);
+      if (!Number.isSafeInteger(offset) || offset<0) throw new Invalid();
+      const activity=(c:Chat)=>!query && input.view==="priority" && !c.direct ?
+        c.taggedMessage?.timestamp || "" : c.lastActivity || "";
+      const rooms = selected.flatMap(a=>[...a.rooms.values()]).filter(c=>{
+        if (query) return c.title.toLowerCase().includes(query.toLowerCase());
+        if (input.view==="archive") return c.isArchived;
+        if (c.isArchived) return false;
+        if (input.view==="priority") return priority(c);
+        if (input.view==="unread") return c.isMarkedUnread || c.unreadCount;
+        return true;
+      }).sort((a,b)=>Number(!!b.isPinned)-Number(!!a.isPinned) ||
+        activity(b).localeCompare(activity(a)) || a.id.localeCompare(b.id));
+      return {serverReadMarkers:true,revision:stream.revision(),activeChat:input.active ? selected.find(a=>a.rooms.has(input.active))?.rooms.get(input.active) : undefined,contactsAvailable:wa.names.available,items:rooms.slice(offset,offset+100),hasMore:rooms.length>offset+100,oldestCursor:String(offset+100)};
+    }
+    if(route!=="/search" && route!=="/browse") throw new Invalid();
+    if(all.length===1 || input.account) return selected[0].handle(route,input,signal);
+    // Merge two chronologically ordered pages. Each store resumes after
+    // its own last emitted event, including when timestamps are tied.
+    const positions:unknown=cursor?JSON.parse(cursor):["",""];
+    if(!Array.isArray(positions) || positions.length!==2 ||
+       positions.some(p=>p!==null && (typeof p!=="string" || p.length>512))) throw new Invalid();
+    const pages=await Promise.all(all.map(async(a,i)=>{
+      if(positions[i]===null || !selected.includes(a)) return;
+      return a.handle(route,{...input,cursor:positions[i]},signal) as Promise<{
+        items:Message[];chats?:Record<string,Chat>;hasMore:boolean;oldestCursor?:string
+      }>;
+    }));
+    const merged=pages.flatMap((p,i)=>p?.items.map(m=>({m,i})) ?? []);
+    merged.sort((a,b)=>(input.direction==="forward"?1:-1)*a.m.timestamp.localeCompare(b.m.timestamp));
+    const items:Message[]=[],chats:Record<string,Chat>={};
+    const counts=[0,0];
+    for(const {m,i} of merged.slice(0,40)) {
+      items.push(m);
+      chats[m.chatID]=pages[i]!.chats![m.chatID];
+      positions[i]=m.id;
+      counts[i]++;
+    }
+    pages.forEach((page,i)=>{
+      if(!page || page.items.length===counts[i]) positions[i]=page?.oldestCursor || null;
+    });
+    const hasMore=positions.some(p=>p!==null);
+    return {items,chats,hasMore,oldestCursor:hasMore?JSON.stringify(positions):undefined};
+  }
+  function close() {
+    closed=true;
+    for(const retry of retries.values()) clearTimeout(retry);
+    for(const a of all) a.close();
+    stream.close();
+  }
+  return {ready,accounts,connected,upload,handle,events:stream.events,close,
+    get rooms(){return new Map(all.flatMap(a=>[...a.rooms]));}};
 }

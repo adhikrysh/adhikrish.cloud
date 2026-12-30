@@ -536,7 +536,7 @@ export function composer() {
   pause.textContent=recording?.paused?"Resume":"Pause";
   pause.setAttribute("aria-label",pause.textContent+" recording");
   send.hidden=!mic.hidden || !!recording;
-  const audio=asAudio(d.files?.[0]?.file);
+  const audio=ui.active()?.network!=="Telegram" && asAudio(d.files?.[0]?.file);
   const captionBlocked=audio && !!d.text.trim();
   send.disabled=busy || empty || captionBlocked;
   get<HTMLButtonElement>("#attach").disabled=busy;
@@ -602,7 +602,7 @@ async function drain(chat:string,q:Draft[]) {
         d.receipt="Uploading…";
         repaint();
         const {file,...metadata}=item;
-        const uploaded=await upload(file,percent=>{
+        const uploaded=await upload(chat,file,percent=>{
           d.receipt=percent===100?"Finishing upload…":"Uploading "+percent+"%";
           if(active()) {
             const status=outbox.querySelector(".sending-status");
