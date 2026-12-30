@@ -14,7 +14,7 @@ type Room = {
   snapshot?: boolean;
   ephemeral?: {events: Event[]};
   state?: {events: Event[]}; timeline?: {events: Event[]}; account_data?: {events: Event[]};
-  unread_notifications?: {notification_count?: number; directed?: boolean; directed_message?: Event};
+  unread_notifications?: {notification_count?: number; directed?: boolean; directed_message?: Event; tagged_message?:Event};
 };
 type Batch = {
   next_batch: string;
@@ -60,6 +60,7 @@ export function sync(
     const title=roomNames.get(chat);
     chat.title = (chat.direct && names.title(chat.id,title)) || title || "WhatsApp";
     chat.isPinned = pins.get(chat) ?? names.pinned(chat.id) ?? favourites.has(chat);
+    if(chat.taggedMessage?.senderID) chat.taggedMessage.senderName=names.sender(chat.taggedMessage.senderID);
     if(chat.directedMessage?.senderID) chat.directedMessage.senderName=names.sender(chat.directedMessage.senderID);
     const sender=previewSender.get(chat);
     if (sender && chat.preview) chat.preview.senderName=names.sender(sender);
@@ -86,7 +87,7 @@ export function sync(
       for (const client of clients) if (!client.writableEnded) client.write(frame);
     }
     const chat: Chat = previous ?? {id, title:"WhatsApp", network:"WhatsApp", accountID:"whatsapp"};
-    const unread = chat.unreadCount, directed = chat.directed;
+    const unread = chat.unreadCount, directed = chat.directed, previousTag=chat.taggedMessage?.id;
     if (room.snapshot) {
       delete chat.preview;
       delete chat.lastActivity;
@@ -150,6 +151,8 @@ export function sync(
     }
     if (room.unread_notifications) {
       const hit=room.unread_notifications.directed_message;
+      const tag=room.unread_notifications.tagged_message;
+      chat.taggedMessage=tag ? convert(tag,id) ?? undefined : undefined;
       chat.directed = room.unread_notifications.directed === true;
       chat.directedMessage = chat.directed && hit ? convert(hit,id) ?? undefined : undefined;
     }
@@ -164,7 +167,11 @@ export function sync(
     const latest=chat.preview;
     if(since && clients.size && latest && !latest.isSender && !chat.isArchived && chat.unreadCount &&
         (!prior || (latest.id!==prior.id && latest.timestamp>=prior.timestamp))) {
-      const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:priority(chat)})+"\n\n";
+      // A tag and later chatter can share a batch. Alert once for the tag,
+      // never for another message while the same tag is still unread.
+      const tag=chat.taggedMessage;
+      const important=priority(chat) && (chat.direct===true || !!tag && tag.id!==previousTag && (!prior || tag.timestamp>=prior.timestamp));
+      const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:important})+"\n\n";
       for(const client of clients) if(!client.writableEnded) client.write(frame);
     }
     return !!events.length || !!room.account_data?.events?.length || unread !== chat.unreadCount || directed !== chat.directed;

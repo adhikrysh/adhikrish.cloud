@@ -108,7 +108,9 @@ function filters() {
   search.placeholder=selected?"search "+label(selected):"search";
 }
 
+const priorityTag=(c:Chat)=>view==="priority" && !query && !c.direct ? c.taggedMessage : undefined;
 function showPreview(node:HTMLElement,c:Chat,hit?:Message) {
+  hit??=priorityTag(c);
   const d=!hit && !query ? drafts.get(c.id) : undefined;
   const m=hit || c.preview;
   node.hidden=false;
@@ -151,7 +153,8 @@ function showChatMenu(c:Chat,x:number,y:number) {
   chatMenu.querySelector("button")?.focus({preventScroll:true});
 }
 function row(c:Chat,hit?:Message) {
-  const b = button("",()=>hit?jump(c,hit):openChat(c));
+  const destination=hit ?? priorityTag(c);
+  const b = button("",()=>destination?jump(c,destination):openChat(c));
   if(!hit) {
     b.addEventListener("click",e=>{
       if(e.detail===2 && !phone.matches) {
@@ -174,7 +177,7 @@ function row(c:Chat,hit?:Message) {
     pin.classList.add("muted");
     line.append(pin);
   }
-  const m = hit || c.preview, t = m?.timestamp || c.lastActivity;
+  const m = destination || c.preview, t = m?.timestamp || c.lastActivity;
   if (t) line.append(el("time",date(t)===today()?clock(t):new Date(t).toLocaleDateString([],{month:"short",day:"numeric"})));
   caption.append(line);
   const snippet=el("p");
@@ -259,27 +262,31 @@ const stamp=(c:Chat)=>c.preview?.timestamp || c.lastActivity || "";
 const recentWindow=7*24*60*60*1000;
 function showOverview(items:Chat[]) {
   const box=el("div","","overview");
-  const sorted=items.filter(unread).sort((a,b)=>(Date.parse(stamp(b))||0)-(Date.parse(stamp(a))||0));
-  const directedTime=(c:Chat)=>Date.parse(c.directedMessage?.timestamp ?? "") || 0;
-  const directed=sorted.filter(c=>!c.direct && c.directed).sort((a,b)=>directedTime(b)-directedTime(a));
+  const important=view==="priority";
+  const chosen=(c:Chat)=>important?c.taggedMessage:c.directedMessage;
+  const sorted=items.filter(c=>unread(c) && (!important || priority(c))).sort((a,b)=>(Date.parse(stamp(b))||0)-(Date.parse(stamp(a))||0));
+  const directedTime=(c:Chat)=>Date.parse(chosen(c)?.timestamp ?? "") || 0;
+  const directed=sorted.filter(c=>!c.direct && chosen(c)).sort((a,b)=>directedTime(b)-directedTime(a));
   const heading=el("h2",sorted.length ? sorted.length+" unread chat"+(sorted.length===1?"":"s") : "No unread chats");
-  if(directed.length) heading.append(el("span",", "+directed.length+" with mentions or replies"));
+  if(directed.length) heading.append(el("span",", "+directed.length+(important?" with mentions":" with mentions or replies")));
   box.append(heading);
   const now=Date.now();
   const recent=sorted.filter(c=>{
-    if(!c.direct || !c.preview || c.preview.isSender || automatedAlert(c.preview)) return false;
+    if(!c.direct || !c.preview || c.preview.isSender) return false;
+    if(important) return true;
+    if(automatedAlert(c.preview)) return false;
     const age=now-Date.parse(c.preview.timestamp);
     return age>=0 && age<=recentWindow;
   });
   if(sorted.length && !directed.length && !recent.length) {
-    box.append(el("p","No mentions, replies or recent direct messages.","note"));
+    box.append(el("p",important?"No new mentions or direct messages.":"No mentions, replies or recent direct messages.","note"));
   }
-  for(const [title,items] of [["Mentions & replies",directed],["Recent direct messages",recent]] as const) {
+  for(const [title,items] of [[important?"Mentions":"Mentions & replies",directed],[important?"Direct messages":"Recent direct messages",recent]] as const) {
     const group=items.slice(0,3);
     if(!group.length) continue;
     box.append(el("h3",title,"pill"));
     for(const c of group) {
-      const hit=c.direct ? undefined : c.directedMessage;
+      const hit=c.direct ? undefined : chosen(c);
       const item=button("",()=>hit?jump(c,hit):openChat(c)), caption=el("span","","caption");
       const m=c.direct ? c.preview : hit, t=m?.timestamp;
       caption.append(el("strong",c.title));
@@ -377,7 +384,7 @@ async function loadList(mode:"reset"|"refresh"|"more",background:boolean) {
       else node.remove();
     }
     if (query && chats.size) list.append(el("p","Chats","note"));
-    const context=JSON.stringify([today(),...accounts.values()]);
+    const context=JSON.stringify([view,today(),...accounts.values()]);
     let cursorRow=list.firstElementChild;
     chats.forEach(c=>{
       const old=existing.get(c.id);

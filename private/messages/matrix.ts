@@ -258,6 +258,8 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
       if(!cursor) await index.refreshNames(input.background===true && !query);
       const offset=Number(cursor);
       if (!Number.isSafeInteger(offset) || offset<0) throw new Invalid();
+      const activity=(c:Chat)=>!query && input.view==="priority" && !c.direct ?
+        c.taggedMessage?.timestamp || "" : c.lastActivity || "";
       const rooms = [...index.rooms.values()].filter(c=>{
         if (query) return c.title.toLowerCase().includes(query.toLowerCase());
         if (input.view==="archive") return c.isArchived;
@@ -266,7 +268,7 @@ export function matrix(config: {adapterSocket:string;whatsappSelf?:string[];iden
         if (input.view==="unread") return c.isMarkedUnread || c.unreadCount;
         return true;
       }).sort((a,b)=>Number(!!b.isPinned)-Number(!!a.isPinned) ||
-        (b.lastActivity||"").localeCompare(a.lastActivity||"") || a.id.localeCompare(b.id));
+        activity(b).localeCompare(activity(a)) || a.id.localeCompare(b.id));
       return {serverReadMarkers:true,revision:index.revision(),activeChat:input.active ? index.rooms.get(input.active) : undefined,contactsAvailable:names.available,items:rooms.slice(offset,offset+100),hasMore:rooms.length>offset+100,oldestCursor:String(offset+100)};
     }
     if (route==="/search" && !input.chat) return search(query,cursor);

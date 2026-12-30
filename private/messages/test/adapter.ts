@@ -35,6 +35,7 @@ try {
     const group=backend.rooms.get(chat)!;
     assert.equal(group.preview?.id,"$newer");
     assert.equal(group.directedMessage?.id,"$groupMention");
+    assert.equal(group.taggedMessage?.id,"$groupMention");
     const context=await backend.handle("/context",{chat,message:group.directedMessage.id}) as any;
     assert.ok(context.items.some((m:any)=>m.id===group.directedMessage?.id));
     await verify("priority",true);
@@ -45,6 +46,9 @@ try {
     await verify("priority",true);
     await backend.handle("/state",{chat,field:"unread",value:false,message:"$newer"});
     await verify("priority",false);
+    await backend.handle("/personal",{chat,field:"pin",value:true});
+    await verify("priority",false);
+    await backend.handle("/personal",{chat,field:"pin",value:false});
     console.log("buried group mention survived archive and restore until marked read");
   } else await checkHistory();
 } finally {backend.close();}

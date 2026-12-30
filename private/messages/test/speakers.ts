@@ -46,6 +46,7 @@ for(const mobile of [false,true]) test("group speakers and reply context on "+(m
     return route.abort();
   });
   await page.goto("https://messages.invalid/");
+  await page.locator('[data-view="all"]').click();
   const click=mobile?"tap":"click";
   await page.locator("#list .row").first()[click]();
   const row=(i:number)=>page.locator('article[data-id="$'+i+'"]');
