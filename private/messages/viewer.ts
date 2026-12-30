@@ -14,18 +14,39 @@ export function source(m:Message) {
   return "/media?"+new URLSearchParams({chat:m.chatID,message:m.id});
 }
 
-// Seek from this event, including other events in the same millisecond.
-// Only the adjacent page in either direction is needed, even deep in history.
-export async function adjacent(m:Message,step:number,kind:"media"|"voice") {
+// Start only one metadata page while a voice note is playing. Defer cursor
+// pagination and all audio bytes until playback advances.
+export function queueVoice(m:Message) {
+  const loaded=()=>{
+    const items=timeline();
+    const i=items.findIndex(item=>item.chatID===m.chatID && item.id===m.id);
+    if(i>=0) for(let j=i+1;j<items.length;j++) {
+      const item=items[j];
+      if(item.chatID===m.chatID && item.attachments?.[0].voice) return item;
+    }
+  };
+  const page=loaded()?undefined:nearby(m,1,"voice").catch(()=>undefined);
+  return async()=>loaded() ?? (await adjacent(m,1,"voice",await page))?.item;
+}
+
+function nearby(m:Message,step:number,kind:"media"|"voice",cursor?:string) {
   const stamp=Date.parse(m.timestamp);
   const bounds=step>0?{after:stamp,direction:"forward"}:{before:stamp+1};
+  return call<Page<Message>>("browse",{chat:m.chatID,kind,...bounds,cursor});
+}
+
+// Seek from this event, including other events in the same millisecond.
+// Only the adjacent page in either direction is needed, even deep in history.
+async function adjacent(m:Message,step:number,kind:"media"|"voice",first?:Page<Message>) {
+  const stamp=Date.parse(m.timestamp);
   let cursor:string|undefined, found=false;
   do {
-    const page:Page<Message>=await call("browse",{chat:m.chatID,kind,...bounds,cursor});
+    const page=first ?? await nearby(m,step,kind,cursor);
+    first=undefined;
     for(const item of page.items) {
       if(item.chatID!==m.chatID) continue;
       if(item.id===m.id) {found=true;continue;}
-      if(found || (Date.parse(item.timestamp)-stamp)*step>0) return item;
+      if(found || (Date.parse(item.timestamp)-stamp)*step>0) return {item,page};
     }
     if(!page.hasMore || cursor===page.oldestCursor) break;
     cursor=page.oldestCursor;
@@ -110,6 +131,9 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
     });
   }
   const neighbors=new Map<number,Message>();
+  // Retain only the last browse page in each direction while this viewer is
+  // open. Page order breaks timestamp ties. Only immediate photos get bytes.
+  const nearbyPages=new Map<number,Message[]>();
   let scale=1,x=0,y=0,tapTimer=0,idleTimer=0;
   const points=new Map<number,Point>();
   const previews=new Map<number,HTMLImageElement>();
@@ -309,8 +333,14 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
           if(f && ["image","video"].includes(f.type) && f.mimeType!=="image/svg+xml") {update(items[i]);break;}
         }
       }
-      if(!neighbors.has(step)) void adjacent(m,step,"media").then(item=>{
-        if(token===revision && item) update(item);
+      if(neighbors.has(step)) continue;
+      const page=nearbyPages.get(step);
+      const at=page?.findIndex(item=>item.id===m.id) ?? -1;
+      if(page && at>=0 && page[at+1]) {update(page[at+1]);continue;}
+      void adjacent(m,step,"media").then(result=>{
+        if(token!==revision || !result) return;
+        nearbyPages.set(step,result.page.items.filter(item=>item.chatID===chat));
+        update(result.item);
       }).catch(()=>{
         if(token===revision && !note.childNodes.length)
           note.append(button("Retry loading nearby media",()=>render(m)));

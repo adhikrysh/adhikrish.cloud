@@ -193,13 +193,13 @@ export function sync(
     if (since) params.set("since", since);
     const batch: Batch = await request("/sync?" + params, "GET", undefined, stop.signal);
     if (!batch.next_batch || stop.signal.aborted) throw Error("invalid sync");
-    let changed = !healthy;
+    const changed:string[]=[];
     if (!since) rooms.clear();
     for (const id of Object.keys(batch.rooms?.leave ?? {})) {
-      if (rooms.delete(id)) changed = true;
+      if (rooms.delete(id)) changed.push(id);
     }
     for (const [id, room] of Object.entries(batch.rooms?.join ?? {})) {
-      if (update(id, room)) changed = true;
+      if (update(id, room)) changed.push(id);
     }
     // Read receipts update status only. Avoid reloading inbox and history.
     if(clients.size && batch.read_updates?.length) {
@@ -212,10 +212,11 @@ export function sync(
       }
     }
     try {push?.synced(rooms);} catch { /* delivery is independent of inbox availability */ }
+    if(!healthy || !since) refresh();
+    else if(changed.length) refresh(changed);
     since = batch.next_batch;
     healthy = true;
     delay = 1000;
-    if (changed) refresh();
   }
 
   function schedule(wait: number) {
@@ -243,18 +244,29 @@ export function sync(
     if (!healthy) throw Error("sync unavailable");
   }
 
-  function refresh() {
+  // The first change after idle goes straight through. Coalesce bursts,
+  // carrying every changed chat so unrelated timelines can stay untouched.
+  const dirty=new Set<string>();
+  let full=false,lastNotice=-Infinity;
+  function refresh(ids?:string[]) {
     revision=crypto.randomUUID();
-    if (wake || !clients.size) return;
-    wake = setTimeout(() => {
-      wake = undefined;
-      for (const client of clients) if (!client.writableEnded) client.write("data: refresh\n\n");
-    }, 250);
+    if(!clients.size) return;
+    if(!ids) full=true;
+    else for(const id of ids) dirty.add(id);
+    if(wake) return;
+    wake=setTimeout(()=>{
+      wake=undefined;
+      lastNotice=performance.now();
+      const frame="data: "+(full?"refresh":JSON.stringify([...dirty]))+"\n\n";
+      dirty.clear();
+      full=false;
+      for(const client of clients) if(!client.writableEnded) client.write(frame);
+    },Math.max(0,250-(performance.now()-lastNotice)));
   }
 
   function events(res: ServerResponse, expires: number) {
     res.writeHead(200, {"Content-Type":"text/event-stream", "X-Accel-Buffering":"no"});
-    res.write("retry: 30000\n\n");
+    res.write("retry: 3000\n\n");
     res.write("event: ready\ndata: "+revision+"\n\n");
     clients.add(res);
     const heartbeat = setInterval(() => res.write(": ping\n\n"), 20000);
@@ -278,7 +290,7 @@ export function sync(
   function pin(chat:Chat,value:boolean) {
     pins.set(chat,value);
     applyNames(chat);
-    refresh();
+    refresh([chat.id]);
   }
 
   return {pin,revision:()=>revision, rooms, ready, events, refresh, refreshNames, close};

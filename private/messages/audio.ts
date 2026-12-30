@@ -1,5 +1,5 @@
 import {button,el,icon,type Message} from "./ui.ts";
-import {adjacent,showOriginal,source,displayAuthor} from "./viewer.ts";
+import {queueVoice,showOriginal,source,displayAuthor} from "./viewer.ts";
 
 export const duration=(seconds:number)=>Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
 export function playbackIcon(playing:boolean) {
@@ -14,6 +14,7 @@ export function playbackIcon(playing:boolean) {
 const audio=el("audio"), mini=el("div","","mini-player");
 const controls=new WeakMap<Element,()=>void>();
 let activeRow:HTMLElement|undefined;
+let queued:ReturnType<typeof queueVoice>|undefined;
 let active:Message|undefined, rate=1, revision=0, speaker="";
 const playMini=button("",toggle), title=button("",()=>{if(active)showOriginal(active);});
 const elapsedMini=el("small"), timelineMini=el("div","","mini-track"), seekMini=el("input");
@@ -43,10 +44,14 @@ new MutationObserver(placePlayer).observe(history.closest("section")!,{attribute
 document.addEventListener("sessionexpired",stop);
 document.addEventListener("messagechange",e=>{
   const {route,chat,message}=(e as CustomEvent).detail;
-  if(route==="delete" && active?.chatID===chat && active?.id===message) stop();
+  if(route==="delete" && active?.chatID===chat) {
+    queued=undefined;
+    if(active?.id===message) stop();
+  }
 });
 function stop() {
   revision++;
+  queued=undefined;
   active=undefined;
   audio.pause();
   audio.removeAttribute("src");
@@ -65,6 +70,7 @@ function toggle() {
 }
 function load(m:Message) {
   revision++;
+  queued=undefined;
   active=m;
   speaker=displayAuthor(m);
   audio.src=source(m);
@@ -109,10 +115,13 @@ audio.onplay=()=>{
   refresh();
 };
 audio.onpause=audio.ontimeupdate=audio.ondurationchange=refresh;
+audio.onplaying=()=>{
+  if(active?.attachments?.[0].voice) queued??=queueVoice(active);
+};
 audio.onended=async()=>{
   const token=revision;
   if(!active?.attachments?.[0].voice) return stop();
-  const next=await adjacent(active,1,"voice").catch(()=>undefined);
+  const next=await (queued ?? queueVoice(active))().catch(()=>undefined);
   if(revision!==token || !audio.ended) return;
   if(!next) return stop();
   load(next);

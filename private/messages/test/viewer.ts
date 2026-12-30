@@ -17,6 +17,8 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     attachments:[{type,fileName:"frame"+i,width:800,height:450,voice:type==="audio",duration:9000}]
   }));
   let clips=false, unavailable=true;
+  const voiceLookups:number[]=[],requestedMedia=new Set<string>();
+  let olderAlbum=false, photoLookups=0;
   const videos=["note","square"].map((shape,i)=>({...items[4],id:shape,isSender:true,
     attachments:[{type:"video",fileName:shape+".mp4",width:192,height:192,duration:5000}]}));
   const earlierVoice={...items[5],id:"$7",timestamp:"2026-07-04T10:45:00Z"};
@@ -29,6 +31,7 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     if(path==="/events") return route.fulfill({status:204});
     if(path==="/media") {
       const name=url.searchParams.get("message");
+      if(name) requestedMedia.add(name);
       if(name==="$0" && unavailable) return route.fulfill({status:503});
       const i=Number(url.searchParams.get("message")?.slice(1));
       const bytes=readFileSync("test/fixtures/"+(name==="square" || name==="note"?name+".mp4":i<4?"lake.jpg":i===4?"dusk.mp4":"note.ogg"));
@@ -46,6 +49,17 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     if(path==="/messages") return route.fulfill({json:{items:clips?videos:[earlierVoice,...items.slice(1,6)]}});
     if(path==="/browse") {
       const {after,before,kind}=req.postDataJSON();
+      if(kind==="voice") {
+        voiceLookups.push(after);
+        await new Promise(done=>setTimeout(done,450));
+      }
+      if(olderAlbum && kind==="media" && before) {
+        photoLookups++;
+        await new Promise(done=>setTimeout(done,350));
+        const older=[0,1,2,3].map(i=>({...items[0],id:"$-"+(i+1),text:"Past photo "+i,
+          timestamp:"2026-07-04T10:10:00Z"}));
+        return route.fulfill({json:{items:[items[1],...older]}});
+      }
       const found=items.filter(m=>m.attachments[0].voice===(kind==="voice") &&
         Date.parse(m.timestamp)>=(after??0) && Date.parse(m.timestamp)<(before??Infinity));
       return route.fulfill({json:{items:before?found.reverse():found}});
@@ -203,8 +217,35 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     }
   });
   await viewer.waitFor({state:"detached"});
-  await page.locator('[data-id="$5"]').getByRole("button",{name:"Play audio",exact:true}).click();
+  // Swiping beyond loaded history should use the already returned page,
+  // including the server's order for photos with identical timestamps.
+  olderAlbum=true;
+  await album.locator(".photo").first().click();
+  await action("Previous media");
+  await viewer.getByText("Past photo 0").waitFor();
+  assert(!requestedMedia.has("$-4"),"only the immediate neighbor should preload");
+  await action("Previous media");
+  await viewer.getByText("Past photo 1").waitFor();
+  await action("Previous media");
+  await viewer.getByText("Past photo 2").waitFor();
+  assert.equal(photoLookups,1);
+  await action("Close");
+  await viewer.waitFor({state:"detached"});
+  // A visible next note needs neither a browse call nor a speculative download.
+  await page.locator('[data-id="$7"]').getByRole("button",{name:"Play audio",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("audio")!.currentTime>0);
+  assert.equal(voiceLookups.length,0);
+  assert(!requestedMedia.has("$5"));
+  const lookup=page.waitForResponse(res=>new URL(res.url()).pathname==="/browse" && res.request().postDataJSON().kind==="voice");
+  await page.locator("audio").evaluate((a:HTMLAudioElement)=>{a.currentTime=a.duration-.15;});
+  await page.waitForFunction(()=>{
+    const a=document.querySelector("audio")!;
+    return new URL(a.src).searchParams.get("message")==="$5" && a.currentTime>0 && !a.paused;
+  });
+  // The next note is off-screen. Its slow metadata lookup overlaps playback.
+  await (await lookup).finished();
+  assert.deepEqual(voiceLookups,[Date.parse(items[5].timestamp)]);
+  assert(!requestedMedia.has("$6"));
   const writes=await page.locator('[data-id="$7"] .voice').evaluate(node=>{
     const observer=new MutationObserver(()=>{});
     observer.observe(node,{subtree:true,attributes:true,childList:true,characterData:true});
@@ -220,6 +261,7 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
     const a=document.querySelector("audio")!;
     return new URL(a.src).searchParams.get("message")==="$6" && a.currentTime>0 && !a.paused;
   });
+  assert.equal(voiceLookups.filter(t=>t===Date.parse(items[5].timestamp)).length,1);
   await page.getByRole("button",{name:"Stop playback"}).click();
   clips=true;
   await page.reload();
