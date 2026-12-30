@@ -1,3 +1,4 @@
+import {pushSettings,setupPush,viewing} from "./notifications.ts";
 import * as connection from "./connection.ts";
 import { type Message, type Chat, type Account, type Page,
   get, linkedText, clock, date, today, unread, priority, automatedAlert, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
@@ -22,7 +23,7 @@ function label(a:Account) {
   const title=name(a);
   return [...accounts.values()].some(v=>v.accountID!==a.accountID && name(v)===title) ? title+" / "+a.accountID : title;
 }
-let view = "priority", account = "", query = "", active:Chat|undefined, target:Message|undefined;
+let view = "priority", account = "", query = "", active:Chat|undefined, target:Pick<Message,"id">|undefined;
 let listVersion = 0, threadVersion = 0;
 
 function source(c:Chat) {
@@ -102,7 +103,7 @@ function filters() {
   }
   if(!accounts.size) menu.append(el("p",checking?"Checking accounts…":"Couldn’t load accounts. Try refreshing."));
   if(contactsAvailable!==undefined) menu.append(el("small",contactsAvailable?"Contacts available":"Contacts unavailable"));
-  menu.append(button("Saved messages",()=>{menu.hidePopover();browse(jump,undefined,"saved");}),alertSetting());
+  menu.append(button("Saved messages",()=>{menu.hidePopover();browse(jump,undefined,"saved");}),alertSetting(),pushSettings);
   const selected=accounts.get(account);
   get("#profile").classList.toggle("filtered",!!selected);
   search.placeholder=selected?"search "+label(selected):"search";
@@ -758,7 +759,7 @@ function clearReturn() {
   origins.length=0;
   returnButton.hidden=true;
 }
-function jump(c:Chat,hit:Message) {
+function jump(c:Chat,hit:Pick<Message,"id">) {
   closeFind();
   const position=anchor();
   if(active && position) {
@@ -993,7 +994,7 @@ window.addEventListener("popstate",()=>{
   if(history.state?.messages===session && route) openChat(route,undefined,true,false,true);
   else openChat(undefined,undefined,false,false,true);
 });
-function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistory=false,returning?:Snapshot) {
+function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false,fromHistory=false,returning?:Snapshot) {
   clearSelection();
   banner.hidden=true;
   if(!hit && !returning) clearReturn();
@@ -1016,6 +1017,7 @@ function openChat(c?:Chat,hit?:Message,explicit=true,latestOnly=false,fromHistor
   paging=false;
   older=newer=undefined;
   active=c;
+  viewing(c?.id ?? null);
   following=false;
   target=hit;
   unreadAfter=!hit && !latestOnly && c?.unreadCount ? c.lastReadID : undefined;
@@ -1091,7 +1093,7 @@ matchBar.append(showMatches,olderMatch,newerMatch);
 find.after(matchBar);
 const found:Message[]=[];
 let matchIndex=-1, pageCursor:string|undefined, searching=false, chooseAfterLoad=false, contextVersion=0;
-type SearchPage=Snapshot & {target?:Message};
+type SearchPage=Snapshot & {target?:Pick<Message,"id">};
 let original:SearchPage|undefined, refreshOriginal=false;
 const contexts:SearchPage[]=[];
 function matchControls() {
@@ -1347,6 +1349,19 @@ document.addEventListener("messagechange",e=>{
 let expired=false;
 let catchup:{inbox:boolean;chat?:string}|undefined;
 reset();
+setupPush(async({chat,message})=>{
+  const version=threadVersion;
+  const c=chats.get(chat) || await call<Chat>("chat",{chat});
+  if(expired || version!==threadVersion) return;
+  get("#accounts").hidePopover();
+  jump(c,{id:message});
+},message=>{
+  clearTimeout(alertTimer);
+  banner.hidden=false;
+  banner.textContent=message;
+  banner.onclick=()=>banner.hidden=true;
+  alertTimer=window.setTimeout(()=>banner.hidden=true,6000);
+});
 void loadPersonal().then(saved=>{if(!expired) restoreDrafts(saved);}).catch(()=>{
   if(!expired) list.prepend(el("p","Couldn’t load drafts","note"));
 });

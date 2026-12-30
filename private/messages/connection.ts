@@ -76,7 +76,7 @@ export async function requestJSON<T>(route:string,data:object={}):Promise<T> {
   if(send){sending++;render();}
   let response:Response|undefined;
   try {
-    response=await fetch("/"+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",keepalive:route==="personal" && "field" in data && data.field==="draft"});
+    response=await fetch("/"+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",keepalive:(route==="personal" && "field" in data && data.field==="draft") || (route==="push/view" && "chat" in data && data.chat===null)});
     const received=performance.now();
     if(response.status===401 || response.status===403) document.dispatchEvent(new Event("authexpired"));
     if(response.status===409 && (await response.json()).errcode==="SEND_FAILED") throw new Rejected();

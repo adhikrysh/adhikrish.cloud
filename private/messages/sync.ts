@@ -1,3 +1,4 @@
+import type {PushService} from "./push.ts";
 import {bridgeStatus} from "./operations.ts";
 import type { ServerResponse } from "node:http";
 import { identity } from "./identity.ts";
@@ -40,7 +41,8 @@ export function sync(
   request: (path:string, method?:string, body?:unknown, signal?:AbortSignal) => Promise<any>,
   convert: (event:any, roomID:string) => Message | undefined | null,
   names = identity(),
-  self = new Set<string>()
+  self = new Set<string>(),
+  push?:PushService
 ) {
   const rooms = new Map<string, Chat>();
   const roomNames = new WeakMap<Chat,string>();
@@ -90,6 +92,8 @@ export function sync(
     const unread = chat.unreadCount, directed = chat.directed, previousTag=chat.taggedMessage?.id;
     if (room.snapshot) {
       delete chat.preview;
+      delete chat.mutedUntil;
+      delete chat.isArchived;
       delete chat.lastActivity;
       delete chat.avatar;
       avatarEvents.delete(chat);
@@ -146,6 +150,7 @@ export function sync(
         else favourites.delete(chat);
         chat.isArchived = !!e.content.tags?.["com.adhikrish.archive"];
       }
+      if (e.type === "m.mute") chat.mutedUntil=Number(e.content.until);
       if (e.type === "m.fully_read") chat.lastReadID = e.content.event_id;
       if (e.type === "m.marked_unread") chat.isMarkedUnread = !!e.content.unread;
     }
@@ -165,14 +170,20 @@ export function sync(
     // A snapshot also arrives for changes to typing, pins and read markers.
     // Only announce a new incoming preview, never the initial sync or a removal.
     const latest=chat.preview;
-    if(since && clients.size && latest && !latest.isSender && !chat.isArchived && chat.unreadCount &&
-        (!prior || (latest.id!==prior.id && latest.timestamp>=prior.timestamp))) {
-      // A tag and later chatter can share a batch. Alert once for the tag,
-      // never for another message while the same tag is still unread.
+    if(latest && !latest.isSender && !latest.senderDeleted && !chat.isArchived && chat.unreadCount &&
+        (chat.mutedUntil??0)<=Date.now() && (!prior || (latest.id!==prior.id && latest.timestamp>=prior.timestamp))) {
+      // One sync may include a tag and later chatter. Only notify once,
+      // with the tag as the destination, even with no connected browsers.
       const tag=chat.taggedMessage;
-      const important=priority(chat) && (chat.direct===true || !!tag && tag.id!==previousTag && (!prior || tag.timestamp>=prior.timestamp));
-      const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:important})+"\n\n";
-      for(const client of clients) if(!client.writableEnded) client.write(frame);
+      const target=chat.direct ? latest : tag && tag.id!==previousTag && (!prior || tag.timestamp>=prior.timestamp) ? tag : undefined;
+      const important=!!target && priority(chat);
+      if(important && push) {
+        try {push.observe(chat,target,!since);} catch { /* keep chat sync independent of push storage */ }
+      }
+      if(since && clients.size) {
+        const frame="event: incoming\ndata: "+JSON.stringify({chat:id,priority:important})+"\n\n";
+        for(const client of clients) if(!client.writableEnded) client.write(frame);
+      }
     }
     return !!events.length || !!room.account_data?.events?.length || unread !== chat.unreadCount || directed !== chat.directed;
   }
@@ -200,6 +211,7 @@ export function sync(
         for(const client of clients) if(!client.writableEnded) client.write(frame);
       }
     }
+    try {push?.synced(rooms);} catch { /* delivery is independent of inbox availability */ }
     since = batch.next_batch;
     healthy = true;
     delay = 1000;
@@ -211,6 +223,7 @@ export function sync(
     timer = setTimeout(() => {
       poll().then(() => schedule(100), error => {
         if (error?.errcode === "M_UNKNOWN_POS") since = undefined;
+        push?.disconnect();
         healthy = false;
         for (const client of clients) client.end();
         schedule(delay);
