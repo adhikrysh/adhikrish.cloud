@@ -1,3 +1,4 @@
+import {execFileSync} from "node:child_process";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createServer,type ServerResponse} from "node:http";
@@ -427,4 +428,41 @@ for(const engine of [webkit,chromium]) test(engine.name()+" starts the latest st
   assert.equal(downloads,1);
   assert.equal(await page.locator(".sticker").count(),1);
   await page.screenshot({path:"test/artifacts/"+engine.name()+"-sticker-open.png",scale:"css"});
+});
+
+for(const driver of [webkit,chromium]) test(driver.name()+" waits for a blurred draft before updating",async t=>{
+  execFileSync(process.execPath,["build.ts"],{env:{...process.env,GITHUB_RUN_ID:"101"}});
+  const browser=await driver.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(devices["iPhone 13"]);
+  page.setDefaultTimeout(8000);
+  let loads=0;
+  await page.route("**/*",r=>{
+    const {origin,pathname:path}=new URL(r.request().url());
+    if(origin!=="https://messages.invalid") return r.abort();
+    if(path==="/") loads++;
+    if(path==="/" || path.endsWith(".js")) return r.fulfill({path:"site"+(path==="/"?"/index.html":path),headers:{"Content-Security-Policy":csp}});
+    if(path==="/version.txt") return r.fulfill({body:"102"});
+    if(path==="/events") return r.fulfill({status:204});
+    if(path==="/accounts") return r.fulfill({json:[{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/chats") return r.fulfill({json:{items:[{accountID:"whatsapp",network:"WhatsApp",id:"ridge",title:"Ridge",direct:true,unreadCount:1}]}});
+    if(path==="/personal") return r.fulfill({json:{drafts:{},pins:{},saved:[]}});
+    return r.fulfill({json:{items:[]}});
+  });
+  await page.goto("https://messages.invalid/");
+  await page.locator("#list .row").first().click();
+  const field=page.locator("#compose textarea");
+  await field.fill("unfinished");
+  await field.blur();
+  const checked=page.waitForResponse("**/version.txt");
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  await checked;
+  await page.waitForTimeout(2100);
+  assert.equal(loads,1);
+  assert.equal(await field.inputValue(),"unfinished");
+  const updated=page.waitForEvent("load");
+  await field.fill("");
+  await field.blur();
+  await updated;
+  assert.equal(loads,2);
 });

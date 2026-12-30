@@ -225,6 +225,10 @@ use synthetic providers. verify a real device separately.
 
 ## operate
 
+- on resume the [browser](../resume.ts) checks `/version.txt` for a newer
+  workflow run. drafts, uploads, recording and pending sends defer reload.
+  the check stores no content. a fresh launch loads the current build.
+
 - update the adapter and gateway before the browser. the first start creates
   the history index. check [gateway tests](test/adapter.ts) for restart,
   redaction and room isolation. [browser modules](modules.ts) determine both

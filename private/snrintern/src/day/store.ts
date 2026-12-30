@@ -36,6 +36,11 @@ export class Store {
   snapshot = () => this.state;
   /** The task an id means now: a stand-in id keeps working after its task is saved. */
   find = (id: number) => this.state.items.find((t) => t.id === this.real(id));
+  private revision = 0;
+  get updateBlocked() {
+    return this.busy || !!this.state.problem || !!document.querySelector(".sheet, input.card, form.words") ||
+      Array.from(document.querySelectorAll<HTMLInputElement>("form.add input, input[type=search]")).some(input => input.value);
+  }
   get busy() { return this.ops.length > 0; }
   private real = (id: number) => this.ids.get(id) ?? id;
 
@@ -53,6 +58,7 @@ export class Store {
     return answer.row;
   }
   private push(op: Op) {
+    this.revision++;
     this.ops.push(op);
     this.draw("");
     if (!this.saving) void this.drain();
@@ -108,11 +114,15 @@ export class Store {
   /** Reads the page again, unless something is still being saved: an agent may have changed the day since. */
   async refresh() {
     if (this.busy) return;
+    const revision = this.revision;
     const r = await fetch(location.href, { redirect: "manual" }).catch(() => null);
     if (!r?.ok || this.busy) return;
     const fresh = read(new DOMParser().parseFromString(await r.text(), "text/html"));
-    if (!fresh || this.busy) return;
-    if (fresh.date !== this.model.date || fresh.today !== this.model.today) return location.reload(); // left open past midnight
+    if (!fresh || revision !== this.revision || this.busy) return;
+    if (fresh.date !== this.model.date || fresh.today !== this.model.today) {
+      if (!this.updateBlocked) location.reload(); // left open past midnight
+      return;
+    }
     this.model = fresh;
     this.saved = fresh.items;
     this.draw();
@@ -137,10 +147,12 @@ export function useStore(store: Store): State {
     const look = () => { if (document.visibilityState === "visible") { void store.refresh(); void store.meet(); } }, every = setInterval(look, 60_000);
     void store.meet();
     const leave = (e: BeforeUnloadEvent) => { if (store.busy) e.preventDefault(); }; // a save is on its way: the browser asks first
+    const guard = (e: Event) => { if (store.updateBlocked) e.preventDefault(); };
+    document.addEventListener("beforeappupdate", guard);
     document.addEventListener("visibilitychange", look);
     addEventListener("focus", look);
     addEventListener("beforeunload", leave);
-    return () => { clearInterval(every); document.removeEventListener("visibilitychange", look); removeEventListener("focus", look); removeEventListener("beforeunload", leave); };
+    return () => { clearInterval(every); document.removeEventListener("beforeappupdate", guard); document.removeEventListener("visibilitychange", look); removeEventListener("focus", look); removeEventListener("beforeunload", leave); };
   }, [store]);
   return state;
 }

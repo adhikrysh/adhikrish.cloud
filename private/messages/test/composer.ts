@@ -100,6 +100,8 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   assert.equal(await page.locator("body").getAttribute("data-jumped"),"$quoted");
   await action("Cancel reply");
   await page.locator("#file").setInputFiles(["one","two"].map(name=>({name,mimeType:"text/plain",buffer:Buffer.from(name)})));
+  const blocksUpdate=()=>page.evaluate(()=>!document.dispatchEvent(new Event("beforeappupdate",{cancelable:true})));
+  assert.ok(await blocksUpdate(),"unsent files");
   await page.locator("textarea").fill("first caption");
   await page.evaluate(()=>{
     const data=(name:string)=>{const dt=new DataTransfer();dt.items.add(new File([name],name,{type:"text/plain"}));return dt;};
@@ -112,6 +114,7 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   await send();
   await blocked.promise;
   assert.equal(await page.locator("#outbox article").count(),4);
+  assert.ok(await blocksUpdate(),"upload in progress");
   await action("Cancel upload");
   release.resolve();
   await page.getByText(/Upload cancelled/).waitFor();
@@ -163,6 +166,7 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   await page.mouse.move(lock.x,lock.y-90,{steps:5});
   await page.mouse.up();
   await page.getByText("Recording 0:01",{exact:true}).waitFor();
+  assert.ok(await blocksUpdate(),"voice recording");
   await action("Pause recording");
   await page.getByText("Paused 0:01",{exact:true}).waitFor();
   await page.screenshot({path:artifact+"-paused.png"});

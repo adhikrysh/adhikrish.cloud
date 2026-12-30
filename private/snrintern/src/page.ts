@@ -51,7 +51,7 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
     .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png">');
 }
 /** Let iOS keep the page below the opaque status bar, even while scrolling. */
-const HEAD = `<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+const HEAD = `${import.meta.env.RESUME_SCRIPT}<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="senior intern">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">

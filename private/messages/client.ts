@@ -1564,6 +1564,10 @@ window.addEventListener("pageshow",keyboardChanged);
 window.addEventListener("resize",keyboardChanged);
 phone.addEventListener("change",scheduleViewport);
 scheduleViewport();
+document.addEventListener("beforeappupdate",event=>{
+  if(expired || search.value || find.value ||
+    [...document.querySelectorAll<HTMLMediaElement>("audio,video")].some(player=>!player.paused)) event.preventDefault();
+});
 const events=new EventSource("/events");
 events.addEventListener("incoming",e=>{
   const data=JSON.parse(e.data);

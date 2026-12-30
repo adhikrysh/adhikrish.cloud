@@ -687,6 +687,12 @@ export function setupComposer(callbacks:Callbacks) {
   // A native picker can finish after navigation. Preserve the originating
   // draft, and never add files to a different chat or an already-sent draft.
   let owner:{chat:string;draft:Draft}|undefined;
+  document.addEventListener("beforeappupdate",event=>{
+    if(owner || recording || queues.size || draft.value ||
+      [...drafts.values()].some(d=>d.files?.length || d.failed || d.attempt) ||
+      [...writes].some(([id,w])=>w.busy || w.dirty || w.failed || drafts.get(id)?.text || drafts.get(id)?.reply))
+      event.preventDefault();
+  });
   // Keep the keyboard and selection in place until a source is chosen.
   clip.onmousedown=e=>e.preventDefault();
   let start:PointerEvent|undefined, heldClip=false;

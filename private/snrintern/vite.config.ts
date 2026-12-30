@@ -1,3 +1,4 @@
+import { releaseFiles } from "../release.mts";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -52,6 +53,7 @@ export default defineConfig(async ({ command }) => {
   await Promise.all((Object.keys(BUNDLES) as Bundle[]).map(bundle)); // vite lists the files it can serve as it starts, so these must be there by then
   return {
     publicDir: files,
+    define: { "import.meta.env.RESUME_SCRIPT": JSON.stringify(releaseFiles(files)) },
     plugins: [bundles(), cloudflare(process.env.SNRINTERN_STATE ? { persistState: { path: process.env.SNRINTERN_STATE } } : {})],
     server: { fs: { allow: [repoRoot] } },
   };

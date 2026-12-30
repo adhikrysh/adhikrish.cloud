@@ -243,6 +243,24 @@ async function open(browser: import("playwright").Browser, context: object) {
   const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const line = (name: string) => page.locator(".wk.now").locator(`.goal[data-goal="${slug(name)}"]`), tasksOf = async (name: string) => line(name).locator(".gt li").allInnerTexts();
   await page.goto(`${origin}/daily/week`);
+  // A home screen update must wait even after the keyboard is dismissed.
+  const addDraft = page.locator("form.add input").first();
+  const version = Number(await page.locator("script[data-version]").getAttribute("data-version"));
+  await page.route("**/version.txt", route => route.fulfill({ body: String(version + 1) }));
+  await addDraft.fill("unfinished");
+  await addDraft.blur();
+  const checked = page.waitForResponse("**/version.txt", { timeout: 5000 });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await checked;
+  await page.waitForTimeout(2000);
+  assert.equal(await addDraft.inputValue(), "unfinished");
+  const updated = page.waitForEvent("load", { timeout: 8000 });
+  await addDraft.fill("");
+  await addDraft.blur();
+  await updated;
+  await page.unroute("**/version.txt");
+  await addDraft.waitFor();
+
   await line("ship the billing page").waitFor();
   assert.equal(await page.locator(".wk").count(), 4);
   assert.ok(await page.locator(".wk").first().evaluate((n) => n.classList.contains("now")), "this week isn't first");

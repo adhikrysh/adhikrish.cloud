@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - private/messages/**
+      - private/resume.ts
+      - private/release.mts
       - private/infra/scripts/messages-contacts.ts
       - private/infra/scripts/messages-test.sh
       - design/**

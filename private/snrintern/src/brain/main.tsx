@@ -35,7 +35,7 @@ function Reader({note}:{note:Note}) {
     window.addEventListener("keydown",escape);
     return ()=>{window.removeEventListener("beforeunload",guard);window.removeEventListener("keydown",escape)};
   },[edit,draft,saving,note]);
-  if(edit) return <form className="column editor" onSubmit={async e=>{
+  if(edit) return <form data-block-update="" className="column editor" onSubmit={async e=>{
     e.preventDefault(); save(true);
     try {
       const {title,topic,body,revision,archived}=draft;
