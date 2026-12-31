@@ -118,13 +118,6 @@ nav.addEventListener("dragstart", (e) => e.preventDefault());
 }</script>`;
 
 const CSS = `
-  /* Installed iPhone apps can blur below the reported inset (WebKit 301994). */
-  :root { --app-top: env(safe-area-inset-top); }
-  @supports (-webkit-touch-callout: none) {
-    @media (display-mode: standalone) and (orientation: portrait) and (max-width: 720px) {
-      :root { --app-top: calc(env(safe-area-inset-top) + 36px); }
-    }
-  }
   /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
   :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --block: #262624; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
   body { padding: 0 var(--edge) 64px; }
