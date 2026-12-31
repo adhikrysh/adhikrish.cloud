@@ -24,7 +24,7 @@
   .links a { position: relative; display: inline-flex; align-items: center; min-height: 32px; flex-shrink: 0; white-space: nowrap; }
   /* The invisible target keeps short labels easy to click without adding visible gaps. */
   .links a::before { content: ''; position: absolute; top: 0; left: 50%; width: max(100%, 32px); height: 100%; transform: translateX(-50%); }
-  @media (max-width: 720px) { body { padding: 40px 28px; min-height: 100svh; } }
+  @media (max-width: 720px) { body { padding: max(40px, var(--installed-top, 0px)) 28px 40px; min-height: 100svh; } }
   @media (max-width: 360px) { body { padding-inline: 20px; } }
 </style>
 </head>

@@ -23,7 +23,7 @@
   .text p { margin: 0 0 1.9em 0; }
   .text p:last-child { margin-bottom: 0; }
   .links { margin-top: 1.9em; }
-  @media (max-width: 720px) { body { padding: 40px 28px; } }
+  @media (max-width: 720px) { body { padding: max(40px, var(--installed-top, 0px)) 28px 40px; } }
   @media (max-width: 360px) { body { padding-inline: 20px; } }
 </style>
 </head>

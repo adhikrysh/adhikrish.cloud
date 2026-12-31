@@ -102,8 +102,15 @@
   .pill.outline { color: var(--text); }
   .pill.good { color: var(--good); }
   .pill.bad { color: var(--bad); }
+  /* Installed iPhone apps can blur below the reported inset (WebKit 301994). */
+  :root { --app-top: env(safe-area-inset-top); }
+  @supports (-webkit-touch-callout: none) {
+    @media (display-mode: standalone) and (orientation: portrait) and (max-width: 720px) {
+      :root { --installed-top: calc(env(safe-area-inset-top) + 36px); --app-top: var(--installed-top); }
+    }
+  }
   @media (max-width: 720px) {
-    body { padding-top: 32px; }
+    body { padding-top: max(32px, var(--installed-top, 0px) + 8px); }
     main, article { margin-top: 48px; }
   }
   @media (max-width: 360px) {
@@ -117,7 +124,7 @@
   .text p { margin: 0 0 1.9em 0; }
   .text p:last-child { margin-bottom: 0; }
   .links { margin-top: 1.9em; }
-  @media (max-width: 720px) { body { padding: 40px 28px; } }
+  @media (max-width: 720px) { body { padding: max(40px, var(--installed-top, 0px)) 28px 40px; } }
   @media (max-width: 360px) { body { padding-inline: 20px; } }
 </style>
 </head>
