@@ -6,6 +6,7 @@ type Message = {
   editedTimestamp?:string; canEdit?:boolean; canDelete?:boolean;
   reactions?:{key:string; count:number; mine?:string}[];
   senderDeleted?:boolean; readCount?:number;
+  transactionID?:string;
   status?:"accepted"|"sent"|"failed"|"delivered";
   failure?:{reason:string;retryable:boolean};
   text?:string; linkedMessageID?:string; attachments?:{fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];

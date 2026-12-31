@@ -325,3 +325,18 @@ for(const engine of [webkit,chromium]) test(engine.name()+" opens at the first u
   const margin=await divider.evaluate(n=>parseFloat(getComputedStyle(n).scrollMarginTop));
   assert.ok(Math.abs(offset-margin)<2,"the first unread should sit at the top of the viewport");
 });
+
+test("installed portrait iPhone keeps the inbox controls below the status bar blur",async t=>{
+  const browser=await webkit.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage({...devices["iPhone 13"],viewport:{width:393,height:852}});
+  await page.route("**/*",route=>route.abort());
+  // Desktop WebKit lacks the iOS shell. Simulate its inset and feature queries.
+  const html=String(assets.get("/")![0]).replaceAll("env(safe-area-inset-top)","59px")
+    .replaceAll("(-webkit-touch-callout: none)","(display: grid)");
+  for(const installed of [false,true]){
+    await page.setContent(installed?html.replaceAll("(display-mode: standalone)","(min-width: 1px)"):html);
+    const top=await page.locator("aside form[role=search]").evaluate(el=>el.getBoundingClientRect().top);
+    assert.ok(installed?top>=97:top<75,`search top ${top} in ${installed?"app":"browser"}`);
+  }
+});

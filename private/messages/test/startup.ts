@@ -5,6 +5,8 @@ import {createServer,type ServerResponse} from "node:http";
 import {mkdirSync,writeFileSync} from "node:fs";
 import {chromium,webkit,devices} from "playwright";
 import {assets,csp} from "../page.ts";
+import {fixture} from "./socket.ts";
+import {matrix} from "../matrix.ts";
 
 for(const mobile of [false,true]) test("cold start, update and reconnect on "+(mobile?"phone":"desktop"),async t=>{
   const browser=await (mobile?webkit:chromium).launch();
@@ -316,6 +318,11 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   const draft=page.locator("#compose textarea");
   assert.ok(await draft.isVisible(),"composer must open before history loads");
   await draft.fill("Still here");
+  // Confirmation can beat the first page. Use an ordered event as a
+  // barrier so the fixture never relies on network or rendering speed.
+  events!.write('event: sendstatus\ndata: {"chat":"lake","message":"last","status":"sent"}\n\n');
+  events!.write('event: typing\ndata: {"chat":"lake","typing":true}\n\n');
+  await page.locator("#typing").waitFor();
   delayed.resolve();
   const image=await page.locator(".photo img").elementHandle();
   await image.evaluate(n=>(n as HTMLImageElement).decode());
@@ -324,7 +331,9 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   assert.equal(await page.locator("#history [inert]").count(),0);
   const identity=await page.locator("#identity button").elementHandle();
   const day=await page.locator("#history .day").elementHandle();
-  photo.status="delivered";
+  assert.equal(await page.locator('[data-id="last"] .delivery.sent').count(),1,"early confirmation lost");
+  // Both reconnect and the following room update replay an older snapshot.
+  photo.status="accepted";
   events!.write('event: sendstatus\ndata: {"chat":"lake","message":"last","status":"delivered"}\n\n');
   await page.getByLabel("Delivered",{exact:true}).waitFor();
   const refresh=page.waitForResponse("**/messages");
@@ -340,6 +349,7 @@ for(const mobile of [false,true]) test("slow history and live delivery on "+(mob
   events!.write("data: refresh\n\n");
   await draft.waitFor({state:"hidden"});
   assert.equal(await page.locator("#history .quick").count(),0);
+  assert.equal(await page.locator('[data-id="last"] .delivery.delivered').count(),1,"stale snapshot reset delivery");
 });
 
 test("a slow first page cannot leak its preview into a tag or unread jump",async t=>{
@@ -472,4 +482,25 @@ for(const driver of [webkit,chromium]) test(driver.name()+" waits for a blurred 
   await field.blur();
   await updated;
   assert.equal(loads,2);
+});
+
+test("history exposes local transaction IDs only for the owner",async t=>{
+  const chat="!test:messages.invalid",bot="@whatsappbot:messages.invalid";
+  const {adapterSocket}=await fixture(t,{},(req,res)=>{
+    const reply=(body:object)=>res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(body));
+    if(req.url?.startsWith("/sync?")) {
+      if(req.url.includes("since=")) return;
+      const bridge={type:"m.bridge",sender:bot,content:{bridgebot:bot,protocol:{id:"whatsapp"}}};
+      return reply({next_batch:"1",rooms:{join:{[chat]:{state:{events:[bridge]}}}}});
+    }
+    if(req.url?.includes("/messages?")) return reply({chunk:["whatsapp_42","whatsapp_12","owner"].map((sender,i)=>({
+      type:"m.room.message",room_id:chat,event_id:"$"+i,sender:"@"+sender+":messages.invalid",
+      origin_server_ts:3000-i,content:{msgtype:"m.text",body:"same text"},unsigned:{transaction_id:"local-attempt"}
+    }))});
+    res.writeHead(404).end();
+  });
+  const backend=matrix({adapterSocket,whatsappSelf:["@whatsapp_12:messages.invalid"]});
+  t.after(()=>backend.close());
+  const page=await backend.handle("/messages",{chat}) as {items:{transactionID?:string}[]};
+  assert.deepEqual(page.items.map(m=>m.transactionID),["local-attempt",undefined,undefined]);
 });

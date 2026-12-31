@@ -94,7 +94,7 @@ for(const mobile of [false,true]) test("reply drafts, ordered retries and partia
   await action("Retry");
   const outbox=page.locator("#outbox");
   await outbox.getByLabel("Waiting for message sync").nth(1).waitFor();
-  assert.deepEqual(await outbox.locator(".pending-info p").allTextContents(),["First edit","Second"]);
+  assert.deepEqual(await outbox.locator(".pending-text").allTextContents(),["First edit","Second"]);
   assert.equal(await input.inputValue(),"Third");
   assert.equal(await outbox.getByRole("button",{name:"Retry"}).count(),0);
   await page.screenshot({path:"test/artifacts/text-handoff"+suffix+".png"});
@@ -413,4 +413,81 @@ for(const mobile of [false,true]) test("mixed inbox routes same-name chats, uplo
   assert.deepEqual(sends.map(s=>[s.chat,s.attachment.uploadID]),[[dm.id,"mxc://messages.invalid/photo"]]);
   assert.ok(opens.length && opens.every(id=>id===dm.id));
   assert.deepEqual(errors,[]);
+});
+
+for(const engine of [webkit,chromium]) for(const length of [1,40]) test(engine.name()+" one stable bubble through send and sync after "+length+" rows",async t=>{
+  const browser=await engine.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage(devices["iPhone 13"]);
+  page.setDefaultTimeout(5000);
+  const chat={id:"river",accountID:"whatsapp",direct:true,title:"Mira",network:"WhatsApp"};
+  const text="Friday works";
+  const earlier=Array.from({length},(_,i)=>({chatID:chat.id,id:"$before"+i,text:"Earlier "+i,timestamp:new Date(Date.now()-50000+i).toISOString()}));
+  const echoes:{id:string;chatID:string;transactionID:string;text:string;isSender:boolean;status:string;timestamp:string}[]=[];
+  const gates=[Promise.withResolvers<void>(),Promise.withResolvers<void>()];
+  await page.route("**/*",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    const asset=assets.get(path);
+    if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
+    if(path==="/events") return route.fulfill({status:204});
+    if(path==="/accounts") return route.fulfill({json:[{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/chats") return route.fulfill({json:{items:[chat],activeChat:chat}});
+    if(path==="/personal") return route.fulfill({json:{drafts:{},saved:[],pins:{}}});
+    if(path==="/send") {
+      const {transactionID,chat:chatID,text}=req.postDataJSON();
+      const i=echoes.length, id="$sent"+i;
+      echoes.push({id,chatID,transactionID,text,isSender:true,status:"accepted",timestamp:new Date().toISOString()});
+      await gates[i].promise;
+      echoes[i].status="sent";
+      return route.fulfill({json:{messageID:id}});
+    }
+    if(path==="/messages") return route.fulfill({json:{items:[...earlier,...echoes]}});
+    return route.fulfill({json:{}});
+  });
+  await page.goto("https://messages.invalid/");
+  await page.locator("#list .row").first().tap();
+  await page.locator('[data-id="$before0"]').waitFor();
+  const samples:number[][][][]=[];
+  // Two genuine sends have identical text. The first response wins the
+  // race with sync, then catch-up echoes the second before its response.
+  for(const i of [0,1]) {
+    await page.locator("#compose textarea").fill(text);
+    await page.evaluate(({text,i})=>{
+      const frames:number[][][]=[];
+      let raf=0;
+      function sample(){
+        const bubbles=[...document.querySelectorAll("#thread article .bubble")].filter(n=>n.textContent?.includes(text));
+        if(frames.length || bubbles.length>i) frames.push(bubbles.map(b=>{
+          const r=b.getBoundingClientRect();
+          return [r.x,r.y,r.width,r.height];
+        }));
+        raf=requestAnimationFrame(sample);
+      }
+      Object.assign(window,{framesSeen:frames,stopSampling:()=>{cancelAnimationFrame(raf);return frames;}});
+      sample();
+    },{text,i});
+    const send=page.waitForRequest("**/send");
+    await page.getByRole("button",{name:"Send",exact:true}).tap();
+    await send;
+    await page.waitForFunction(()=>(window as any).framesSeen.length>=3);
+    const row=page.locator('#history [data-id="$sent'+i+'"]');
+    if(i===1) {
+      await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+      await row.waitFor();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    }
+    gates[i].resolve();
+    await row.locator(".delivery.sent").waitFor();
+    await page.locator("#outbox article").waitFor({state:"detached"});
+    samples.push(await page.evaluate(()=>new Promise<number[][][]>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve((window as any).stopSampling()))))));
+  }
+  mkdirSync("test/artifacts",{recursive:true});
+  writeFileSync("test/artifacts/frames-"+engine.name()+"-"+length+".json",JSON.stringify(samples));
+  t.diagnostic(JSON.stringify(samples.map(frames=>[...new Set(frames.map(frame=>JSON.stringify(frame)))])));
+  assert.deepEqual(echoes.map(e=>e.text),[text,text]);
+  assert.equal(new Set(echoes.map(e=>e.transactionID)).size,2);
+  for(const [i,frames] of samples.entries()) {
+    assert.ok(frames.every(f=>f.length===i+1),"missing or duplicate bubble during handoff");
+    assert.ok(frames.every(f=>f[i].every((v,k)=>Math.abs(v-frames[0][i][k])<=2)),"sent bubble moved or resized");
+  }
 });

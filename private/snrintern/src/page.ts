@@ -118,6 +118,13 @@ nav.addEventListener("dragstart", (e) => e.preventDefault());
 }</script>`;
 
 const CSS = `
+  /* Installed iPhone apps can blur below the reported inset (WebKit 301994). */
+  :root { --app-top: env(safe-area-inset-top); }
+  @supports (-webkit-touch-callout: none) {
+    @media (display-mode: standalone) and (orientation: portrait) and (max-width: 720px) {
+      :root { --app-top: calc(env(safe-area-inset-top) + 36px); }
+    }
+  }
   /* senior intern is blacker than the other sites, so what you move around in or pick up stands out from the page without a border */
   :root { --bg: #000; --surface: #0c0c0b; --raised: #161614; --line: #1e1e1c; --block: #262624; --edge: clamp(20px, 3.4vw, 56px); --fs-figure: 34px; }
   body { padding: 0 var(--edge) 64px; }
@@ -137,7 +144,7 @@ const CSS = `
   }
   /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
      its links go without underlines */
-  nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: calc(16px + env(safe-area-inset-top)) 0 12px; }
+  nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: calc(16px + var(--app-top)) 0 12px; }
   nav[aria-label="site"] > div { display: flex; flex-wrap: wrap; gap: 0 22px; align-items: baseline; }
   nav[aria-label="site"] a { padding-block: 8px; font-size: var(--fs-tiny); text-decoration: none; } nav a.on { color: var(--bright); }
   nav .elsewhere a { color: var(--faint); } nav a:hover, nav .elsewhere a:hover, nav .elsewhere a.on { color: var(--bright); }
@@ -221,7 +228,7 @@ const CSS = `
   .timeline line { stroke: var(--line); } .timeline rect { fill: var(--raised); } .timeline circle { fill: var(--bright); } .timeline dl { margin-top: 12px; }
   .route polyline { stroke: var(--text); stroke-width: 2; }
   /* a phone gets the same page with its sides under each other, and the search across it */
-  @media (max-width: 720px) { .top { gap: 12px; margin-bottom: 24px; } .life { padding: 0; } nav[aria-label="site"] { flex-wrap: nowrap; gap: 0 24px; padding: calc(12px + env(safe-area-inset-top)) 0 8px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } nav[aria-label="site"]::-webkit-scrollbar { display: none; } nav[aria-label="site"] > div { flex-wrap: nowrap; flex: none; column-gap: 18px; } nav .elsewhere { padding-right: 24px; } nav[aria-label="site"] a { padding-block: 8px; white-space: nowrap; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
+  @media (max-width: 720px) { .top { gap: 12px; margin-bottom: 24px; } .life { padding: 0; } nav[aria-label="site"] { flex-wrap: nowrap; gap: 0 24px; padding: calc(12px + var(--app-top)) 0 8px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } nav[aria-label="site"]::-webkit-scrollbar { display: none; } nav[aria-label="site"] > div { flex-wrap: nowrap; flex: none; column-gap: 18px; } nav .elsewhere { padding-right: 24px; } nav[aria-label="site"] a { padding-block: 8px; white-space: nowrap; } .life { font-size: min(var(--fs-heading), 5vw); line-height: 1.3; } }
   /* an iphone zooms the whole page into any field smaller than 16px, and it has no key to press */
   @media (pointer: coarse) { .search input { font-size: var(--fs-body); } .search kbd { display: none; } }
   @media (prefers-reduced-motion: reduce) { .search input, details.group summary::before { transition: none; } }

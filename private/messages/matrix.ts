@@ -110,6 +110,7 @@ function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStr
 
   function convert(event: Event, room: string): Message | undefined {
     const originalSticker=event.type==="m.sticker";
+    const txn=event.sender===owner ? event.unsigned?.transaction_id : undefined;
     if(!event.event_id || !event.content) return;
     if(originalSticker ? !localMedia.test(event.content.url) :
       event.type!=="m.room.message" || typeof event.content.msgtype!=="string") return;
@@ -145,7 +146,8 @@ function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStr
       readCount:self.has(event.sender) && Number.isSafeInteger(event.read_count) && event.read_count!>0 ? event.read_count : undefined,
       ...permissions(event,index?.rooms.get(room),self),
       // Only local sends wait for a bridge status. History can also use the owner ID.
-      status:event.sender===owner && event.unsigned?.transaction_id ? "accepted" : self.has(event.sender) ? "sent" : undefined,
+      transactionID:typeof txn==="string" && txn ? txn : undefined,
+      status:txn ? "accepted" : self.has(event.sender) ? "sent" : undefined,
       timestamp: new Date(event.origin_server_ts).toISOString(),
       editedTimestamp: !recovery && edit?.origin_server_ts ? new Date(edit.origin_server_ts).toISOString() : undefined,
       callType: callType==="voice" || callType==="video" || callType==="unknown" ? callType : undefined,

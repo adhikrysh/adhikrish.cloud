@@ -71,9 +71,11 @@
 .draft-inspection img { display:block; height:100%; width:100%; object-fit:contain }
 .draft-inspection .viewer-bar { justify-content:flex-end }
 
-#outbox { overscroll-behavior:contain }
-#outbox article { margin-bottom:.25em }
-#outbox .bubble { display:flex; align-items:center; gap:.55em; border-radius:var(--chat-corner) }
+#outbox { overscroll-behavior:contain; padding-bottom:calc(var(--history-gap) + var(--compose-gap)) }
+@media (max-width:720px), (pointer:coarse) and (max-height:500px) {
+  #outbox article:last-child { margin-bottom:0 }
+}
+#outbox .bubble:has(.pending-info) { display:flex; align-items:center; gap:.55em; border-radius:var(--chat-corner) }
 #outbox .bubble:has(> :is(img,video)) { padding:.18em .6em .18em .18em }
 #outbox :is(img,video) {
   width:clamp(var(--chat-hit),calc(var(--visible-height,100dvh) / 6),5em);
@@ -81,7 +83,7 @@
 }
 #outbox .pending-info { min-width:0; overflow-wrap:anywhere }
 #outbox .pending-info:has(.delivery) { display:flex; gap:var(--graph-space); align-items:end }
-#outbox .delivery { flex:none; margin-bottom:.2em; font-size:var(--fs-tiny) }
+#outbox .pending-info .delivery { flex:none; margin-bottom:.2em; font-size:var(--fs-tiny) }
 #outbox progress { width:100%; min-width:6em; display:block; height:.4em; margin-top:.25em; accent-color:var(--bg) }
 #outbox button { min-height:var(--chat-hit); min-width:var(--chat-hit) }
 #history .visual.still .local-echo { position:absolute; inset:0; opacity:1; pointer-events:none }
