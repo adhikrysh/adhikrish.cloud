@@ -1,10 +1,11 @@
 import {Rejected, SendError} from "./connection.ts";
-import { type Message, type Chat, get, button, el, icon } from "./ui.ts";
+import { type Message, type Chat, clock, get, button, el, icon } from "./ui.ts";
 import { call, edit, upload } from "./actions.ts";
 
 type Item = {file:File; voice?:boolean; duration?:number; waveform?:number[]};
 type Draft = {
   files?:Item[]; text:string; reply?:Message; failed?:boolean; receipt?:string;
+  queuedAt?:string;
   uploading?:AbortController;
   attempt?:{transactionID:string; attachment?:Awaited<ReturnType<typeof upload>>};
 };
@@ -433,7 +434,19 @@ function handoff(row:HTMLElement,local:HTMLImageElement) {
   remote.addEventListener("load",done,{once:true});
   remote.addEventListener("error",done,{once:true});
 }
+// The socket can expose our local transaction before /send returns.
+// Transfer just its presentation. Only the request can advance the queue.
+function echoFor(transaction?:string) {
+  return transaction ? log.querySelector<HTMLElement>('article.mine[data-transaction="'+CSS.escape(transaction)+'"]') : null;
+}
 export function acknowledgeMessages(history:HTMLElement) {
+  for(const pending of outbox.querySelectorAll<HTMLElement>("article[data-transaction]")) {
+    const echo=echoFor(pending.dataset.transaction);
+    if(!echo) continue;
+    const photo=pending.querySelector("img");
+    if(photo) handoff(echo,photo);
+    pending.remove();
+  }
   for(const [id,entry] of delivered) {
     const row=history.querySelector<HTMLElement>('article[data-id="'+CSS.escape(id)+'"]');
     if(!row) continue;
@@ -481,17 +494,32 @@ function pendingBubbles(chat:string) {
     const items=d.files?.length ? d.files : [undefined];
     items.forEach((item,i)=>{
       const row=el("article","","mine"), bubble=el("div","","bubble");
+      const head=!i && d===queue[0];
+      if(head && !d.failed && d.attempt) {
+        row.dataset.transaction=d.attempt.transactionID;
+        if(echoFor(d.attempt.transactionID)) return;
+      }
       const info=el("div","","pending-info");
       if(item && visual(item)) {
         const media=localMedia(item);
         if(media instanceof HTMLVideoElement) media.controls=false;
         bubble.append(media);
       } else if(item) info.append(el("p",item.file.name));
-      if(!i && d.text) info.append(el("p",d.text));
-      const head=!i && d===queue[0];
+
       const status=el("small",head?d.receipt || "Sending…":"Queued");
       if(head && !d.failed && !d.uploading) waiting(status,"Sending");
       if(head) status.classList.add("sending-status");
+      if(!item && !d.failed && d.queuedAt) {
+        const body=el("p","","captioned"),time=el("time",clock(d.queuedAt));
+        time.dateTime=d.queuedAt;
+        time.append(status);
+        body.append(el("span",d.text,"pending-text"),time);
+        bubble.append(body);
+        row.append(bubble);
+        outbox.append(row);
+        return;
+      }
+      if(!i && d.text) info.append(el("p",d.text,"pending-text"));
       info.append(status);
       if(head && d.uploading) {
         const progress=el("progress");
@@ -572,6 +600,7 @@ export function composer() {
 function enqueue(chat:string,d:Draft) {
   const q=queues.get(chat) ?? [];
   queues.set(chat,q);
+  d.queuedAt=new Date().toISOString();
   q.push(d);
   renderedQueue=undefined;
   drafts.set(chat,{text:""});

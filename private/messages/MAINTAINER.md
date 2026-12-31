@@ -95,7 +95,9 @@ edits and status reports. explicit failure and delivery reports take priority.
 backups. draft text and reply IDs survive a restart. unsent files and the
 [send queue](composer.ts) live in the tab. deleting a message removes its
 bookmark and any draft reference. local pin choices override imported pins.
-keep the outgoing bubble until the same message ID appears in history.
+match the outgoing bubble to its owner transaction ID when history arrives
+first, or the confirmed message ID when the send returns first. a stale
+page must not turn delivery checks back into a clock.
 after ten seconds the user can dismiss the placeholder without resending.
 show the inbox text or load its sticker or small photo alongside history.
 rapid reopens share a pending page until the chat, target or sync changes.

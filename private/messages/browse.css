@@ -47,7 +47,7 @@ aside input:placeholder-shown + #clear-search { display:none }
   #find { padding-inline-end:0 }
   #find input { font-size:var(--fs-body) }
 }
-#accounts { max-height:calc(100dvh - var(--chat-bar) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow:auto }
+#accounts { max-height:calc(100dvh - var(--chat-bar) - var(--app-top) - env(safe-area-inset-bottom)); overflow:auto }
 #push-prompt:not([hidden]) { display:flex; justify-content:space-between; padding-inline:var(--graph-gap); font-size:var(--fs-small) }
 #push-prompt button { color:var(--bright); min-height:var(--chat-hit) }
 #push-prompt button:last-child { color:var(--muted) }

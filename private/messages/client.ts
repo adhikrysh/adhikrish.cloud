@@ -650,6 +650,7 @@ function quote(m?:Message) {
 function article(m:Message, byID:Map<string,Message>) {
   const item=el("article","",m.isSender?"mine":""), bubble=el("div","","bubble");
   item.dataset.id=m.id;
+  if(m.isSender && m.transactionID) item.dataset.transaction=m.transactionID;
   if (target?.id===m.id) item.classList.add("match");
   if(!active?.direct && !m.isSender && (m.senderID || m.senderName)) {
     const label=author(m), name=el("strong",label,"speaker-name");
@@ -719,6 +720,28 @@ function article(m:Message, byID:Map<string,Message>) {
 }
 // Insert before retained nodes rather than detaching a playing <video> on every sync.
 const rendered=new WeakMap<Element,string>();
+// The status stream and history requests race. A confirmation can arrive
+// before the row exists, and a stale page can arrive after delivery.
+type Confirmation=Pick<Message,"status"|"failure">;
+const confirmations=new Map<string,Confirmation>();
+const rank={accepted:0,sent:1,failed:2,delivered:3};
+document.addEventListener("sessionexpired",()=>confirmations.clear());
+function confirmedStatus(chat:string,id:string,update:Confirmation) {
+  const key=JSON.stringify([chat,id]);
+  const prior=confirmations.get(key);
+  if(prior?.status && (!update.status || rank[prior.status]>=rank[update.status])) return prior;
+  if(update.status && update.status!=="accepted") {
+    confirmations.set(key,{status:update.status,failure:update.failure});
+    if(confirmations.size>2000) confirmations.delete(confirmations.keys().next().value!);
+  }
+  return update;
+}
+function mergeStatus(m:Message) {
+  if(!m.isSender) return;
+  const update=confirmedStatus(m.chatID,m.id,m);
+  if(update!==m) Object.assign(m,update);
+}
+
 function renderHistory() {
   unpackAlbums(log);
   speakerLabel=speakerLabels(messages);
@@ -1009,6 +1032,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     const byID=new Map(keep.map(m=>[m.id,m]));
     for (const m of p.items) if (m.chatID===active.id) {
       mergeReads(m);
+      mergeStatus(m);
       byID.set(m.id,m);
     }
     // A Matrix page can contain only edits, redactions or events we already
@@ -1147,6 +1171,7 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
   if(cached && (!unreadAfter || cached.position ||
       cached.items.some((m,i)=>m.id===unreadAfter && i+1<cached.items.length))) {
     messages=cached.items;
+    messages.forEach(mergeStatus);
     older=cached.older;
     newer=cached.newer;
     renderHistory();
@@ -1246,6 +1271,7 @@ function swapContext(snapshot:SearchPage) {
   paging=queuedScroll=queuedRefresh=queuedForward=false;
   loadedCursors.clear();
   messages=snapshot.items;
+  messages.forEach(mergeStatus);
   older=snapshot.older;
   newer=snapshot.newer;
   target=snapshot.target;
@@ -1680,12 +1706,13 @@ events.addEventListener("typing",e=>{
 events.addEventListener("reads",e=>readUpdates(JSON.parse(e.data),active,messages,log));
 events.addEventListener("sendstatus",e=>{
   const {chat,message,status,failure}=JSON.parse(e.data);
-  connection.observe(chat,message,status);
+  const update=confirmedStatus(chat,message,{status,failure});
+  connection.observe(chat,message,update.status);
   recent.delete(chat);
   if(active?.id!==chat) return;
   const item=messages.find(m=>m.id===message && m.isSender);
   if(!item || item.status==="delivered") return;
-  Object.assign(item,{status,failure});
+  Object.assign(item,update);
   const row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(message)+'"]');
   if(row) delivery(row,item,active);
 });

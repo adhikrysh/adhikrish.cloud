@@ -123,7 +123,7 @@ dialog.lightbox[open] {
 .stage.enlarged img:active { cursor:grabbing }
 .viewer-bar {
   position:absolute; inset:0 0 auto; display:flex; align-items:center;
-  padding:calc(.55em + env(safe-area-inset-top)) calc(.8em + env(safe-area-inset-right)) 2em calc(1em + env(safe-area-inset-left));
+  padding:calc(.55em + var(--app-top)) calc(.8em + env(safe-area-inset-right)) 2em calc(1em + env(safe-area-inset-left));
   background:linear-gradient(var(--chat-overlay),transparent); pointer-events:none
 }
 .lightbox button { color:inherit; width:var(--chat-hit); height:var(--chat-hit); border-radius:50%; pointer-events:auto }
