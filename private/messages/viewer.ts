@@ -66,6 +66,44 @@ const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const center=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const clamp=(n:number,max:number)=>Math.max(-max,Math.min(max,n));
 
+// Telegram Web A, GPL-3.0, adapted from mediaViewer/helpers/ghostAnimation.ts.
+// Fit both ends from the same decoded image so album crops never stretch.
+function getFittedRect({ width, height }: {width:number;height:number}, rect: DOMRect, objectFit: string) {
+  if (objectFit !== 'cover' && objectFit !== 'contain') return rect;
+
+  const scale = objectFit === 'cover'
+    ? Math.max(rect.width / width, rect.height / height)
+    : Math.min(rect.width / width, rect.height / height);
+  const fittedWidth = width * scale;
+  const fittedHeight = height * scale;
+
+  return {
+    left: rect.left + (rect.width - fittedWidth) / 2,
+    top: rect.top + (rect.height - fittedHeight) / 2,
+    width: fittedWidth,
+    height: fittedHeight,
+  };
+}
+
+function thumbnailFrame(image:HTMLImageElement) {
+  const scope=document.querySelector("dialog.browse[open] .tiles") || document.querySelector("#history");
+  const tile=scope?.querySelector<HTMLImageElement>('img[src="'+CSS.escape(image.getAttribute("src")!)+'"]');
+  if(!tile?.naturalWidth) return;
+  const box=tile.getBoundingClientRect();
+  const bounds=tile.closest(".matches,#history")?.getBoundingClientRect();
+  if(!bounds || !box.width || !box.height || box.top<bounds.top || box.bottom>bounds.bottom) return;
+  const size={width:image.naturalWidth,height:image.naturalHeight};
+  const from=getFittedRect(size,box,getComputedStyle(tile).objectFit);
+  const rect=image.getBoundingClientRect();
+  const to=getFittedRect(size,rect,"contain");
+  const dx=from.left+from.width/2-(to.left+to.width/2);
+  const dy=from.top+from.height/2-(to.top+to.height/2);
+  const scale=from.width/to.width;
+  const insetY=Math.max(0,(rect.height-box.height/scale)/2);
+  const insetX=Math.max(0,(rect.width-box.width/scale)/2);
+  return {transform:`translate3d(${dx}px,${dy}px,0) scale(${scale})`,clipPath:`inset(${insetY}px ${insetX}px)`};
+}
+
 export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElement|null) {
   if(initial.chatID!==chat || !initial.attachments?.[index]) return;
   const dialog=el("dialog","","lightbox"),stage=el("div","","stage");
@@ -140,6 +178,32 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
   const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
   let axis:"x"|"y"|undefined, offset=0, velocity=0, lastTime=0;
   let settling:Animation|undefined, previewStep=0;
+  let flight:Animation|undefined, fade:Animation|undefined;
+  function interrupt() {
+    flight?.cancel();
+    fade?.cancel();
+    flight=fade=undefined;
+  }
+  function transition(closing:boolean) {
+    if(reducedMotion.matches || !(media instanceof HTMLImageElement) || !media.naturalWidth ||
+      scale!==1 || axis || points.size || !dialog.open) return false;
+    const frame=thumbnailFrame(media);
+    const options:KeyframeAnimationOptions={duration:200,easing:"ease-out",direction:closing?"reverse":"normal"};
+    if(frame) flight=media.animate([frame,{transform:"translate3d(0,0,0) scale(1)",clipPath:"inset(0px 0px)"}],options);
+    fade=dialog.animate([{opacity:0},{opacity:1}],options);
+    if(closing) {
+      dialog.inert=true;
+      fade.onfinish=fade.oncancel=close;
+    }
+    return true;
+  }
+  function dismiss() {
+    if(dialog.inert) return;
+    interrupt();
+    if(!transition(true)) close();
+  }
+  dialog.oncancel=e=>{e.preventDefault();dismiss();};
+  dialog.addEventListener("pointerdown",()=>{if(!dialog.inert) interrupt();},true);
   const peek=el("div","","viewer-peek");
   peek.setAttribute("aria-hidden","true");
   let start:Point|undefined, previousTap:Point|undefined, moved=false;
@@ -165,6 +229,7 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
     next.hidden=scale>1 || !neighbors.has(1);
   }
   function resize(value:number,from:Point,to=from) {
+    interrupt();
     const size=Math.min(6,Math.max(1,value));
     x=to.x-(from.x-x)*size/scale;
     y=to.y-(from.y-y)*size/scale;
@@ -232,6 +297,7 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
     if(m && scale===1 && !axis) {index=0;render(m,-step);dialog.focus({preventScroll:true});}
   }
   function release() {
+    interrupt();
     if(media) media.onerror=media.onload=null;
     if(media instanceof HTMLVideoElement) {
       media.onpause=media.onplay=null;
@@ -285,10 +351,12 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
       img.alt=name;
       img.draggable=false;
       img.fetchPriority="high";
+      const openedAt=performance.now();
       img.onload=()=>{
         if(token!==revision) return;
         strip.removeAttribute("aria-busy");
         transform();
+        if(token===1 && performance.now()-openedAt<200) transition(false);
       };
       media=img;
     }
@@ -449,7 +517,7 @@ export function openViewer(chat:string,initial:Message,index=0,album?:HTMLElemen
     clearTimeout(idleTimer);
     dialog.remove();
   };
-  bar.append(origin,zoom,send,save,button("Close",close,"close"));
+  bar.append(origin,zoom,send,save,button("Close",dismiss,"close"));
   dialog.append(stage,bar,prev,next,caption,note,rail);
   document.body.append(dialog);
   dialog.showModal();

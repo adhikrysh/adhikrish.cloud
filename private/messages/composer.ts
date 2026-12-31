@@ -1,17 +1,21 @@
+import {adjustMarks,droppedFiles,formattedText,symbolMenu} from "./symbols.ts";
 import {Rejected, SendError} from "./connection.ts";
 import { type Message, type Chat, clock, get, button, el, icon } from "./ui.ts";
 import { call, edit, upload } from "./actions.ts";
 
-type Item = {file:File; voice?:boolean; duration?:number; waveform?:number[]};
+type Item = {file:File;type?:"gif"|"sticker"; voice?:boolean; duration?:number; waveform?:number[]};
 type Draft = {
+  marks?:Message["marks"];
   files?:Item[]; text:string; reply?:Message; failed?:boolean; receipt?:string;
   queuedAt?:string;
   uploading?:AbortController;
   attempt?:{transactionID:string; attachment?:Awaited<ReturnType<typeof upload>>};
 };
-type Callbacks = {jumpReply?:(m:Message)=>void;latestEditable?:()=>Message|undefined; active:()=>Chat|undefined; quote:(m:Message)=>HTMLElement; accepted:(chat:string)=>void};
+type Callbacks = {recent?:()=>Message[];jumpReply?:(m:Message)=>void;latestEditable?:()=>Message|undefined; active:()=>Chat|undefined; quote:(m:Message)=>HTMLElement; accepted:(chat:string)=>void};
 export const drafts=new Map<string,Draft>();
 export const compose=get<HTMLFormElement>("#compose"), draft=get<HTMLTextAreaElement>("#compose textarea");
+let symbols:ReturnType<typeof symbolMenu>|undefined;
+const formatPreview=el("div","","format-preview");
 const log=get("#history"), receipt=get("#receipt"), attached=get("#attached"), outbox=el("div");
 const send=get<HTMLButtonElement>("#send"), picker=get<HTMLInputElement>("#file");
 export const phone=matchMedia("(max-width:720px), (pointer:coarse) and (max-height:500px)");
@@ -75,6 +79,7 @@ export function restoreDrafts(saved:Record<string,SavedDraft>={}) {
   for(const [chat,value] of Object.entries(saved)) {
     if(writes.has(chat)) continue;
     const d=drafts.get(chat) ?? {text:""};
+    if(d.text!==value.text) delete d.marks;
     d.text=value.text;
     if(value.reply) {
       d.reply={id:value.reply,chatID:chat,text:"Earlier message",timestamp:""};
@@ -194,6 +199,7 @@ function showChoices(open:boolean) {
   clip.setAttribute("aria-expanded",String(open));
 }
 export function clearPreview() {
+  symbols?.close();
   showChoices(false);
   recording?.finish(false);
   cancelDrag?.();
@@ -553,6 +559,13 @@ export function composer() {
   if(!d) return;
   const atEnd=log.scrollHeight-log.clientHeight-log.scrollTop<12;
   const busy=!!recording;
+  if(symbols) {
+    symbols.toggle.hidden=busy;
+    if(busy) symbols.close();
+  }
+  formatPreview.hidden=busy || !d.marks?.length;
+  formatPreview.replaceChildren();
+  if(!formatPreview.hidden) formattedText(formatPreview,d);
   draft.disabled=draft.hidden=get("#attach").hidden=busy;
   draft.required=!d.files?.length;
   const empty=!d.text.trim() && !d.files?.length;
@@ -565,7 +578,8 @@ export function composer() {
   pause.setAttribute("aria-label",pause.textContent+" recording");
   send.hidden=!mic.hidden || !!recording;
   const audio=ui.active()?.network!=="Telegram" && asAudio(d.files?.[0]?.file);
-  const captionBlocked=audio && !!d.text.trim();
+  const sticker=d.files?.[0]?.type==="sticker";
+  const captionBlocked=(audio || sticker) && !!d.text.trim();
   send.disabled=busy || empty || captionBlocked;
   get<HTMLButtonElement>("#attach").disabled=busy;
   const changedFiles=previews!==d.files;
@@ -574,7 +588,8 @@ export function composer() {
   if(renderedQueue!==queues.get(ui.active()!.id)) pendingBubbles(ui.active()!.id);
   else if(changedFiles) releaseUnused();
   draftWarning(writes.get(ui.active()!.id)?.failed);
-  receipt.textContent=busy && !held?"":captionBlocked?"WhatsApp drops audio captions. Remove the text or move another file first.":d.receipt || "";
+  const noCaption=sticker?"Stickers cannot include a caption.":"WhatsApp drops audio captions.";
+  receipt.textContent=busy && !held?"":captionBlocked?noCaption+" Remove the text or move another file first.":d.receipt || "";
   const box=get("#quote");
   box.hidden=!d.reply;
   if(d.reply) {
@@ -601,6 +616,7 @@ function enqueue(chat:string,d:Draft) {
   const q=queues.get(chat) ?? [];
   queues.set(chat,q);
   d.queuedAt=new Date().toISOString();
+  symbols?.close();
   q.push(d);
   renderedQueue=undefined;
   drafts.set(chat,{text:""});
@@ -647,13 +663,14 @@ async function drain(chat:string,q:Draft[]) {
       }
       d.receipt="Sending…";
       repaint();
-      const result=await call<{messageID:string}>("send",{chat,text:d.text,message:d.reply?.id,...attempt});
+      const result=await call<{messageID:string}>("send",{chat,text:d.text,marks:d.marks,message:d.reply?.id,...attempt});
       if(!result.messageID) throw Error("unexpected send response");
       if(active()) rememberSent(result.messageID);
       accepted=true;
       delete d.attempt;
       d.files=d.files?.slice(1);
       d.text="";
+      delete d.marks;
       delete d.reply;
       if(queues.get(chat)!==q) return;
     } while(d.files?.length);
@@ -686,14 +703,18 @@ async function drain(chat:string,q:Draft[]) {
   }
 }
 
-function attach(files:File[],chat=ui.active()?.id,d=current()) {
+function attach(files:File[],chat=ui.active()?.id,d=current(),type?:Item["type"]) {
   if(!chat || !d || drafts.get(chat)!==d || !files.length) return;
   const visible=chat===ui.active()?.id;
   if(visible && (recording || ui.active()?.isReadOnly || compose.hidden)) return;
   if(files.some(f=>!f.size || f.size>limit)) d.receipt="Choose nonempty files up to 16 MiB each";
   else {
     if(!d.files?.length) delete d.attempt;
-    d.files=[...d.files ?? [],...files.map(file=>({file}))];
+    const added=files.map((file):Item=>{
+      const kind=type ?? (file.type==="image/gif"?"gif":undefined);
+      return kind?{file,type:kind}:{file};
+    });
+    d.files=[...d.files ?? [],...added];
     delete d.receipt;
   }
   if(!visible) {
@@ -712,6 +733,18 @@ export function setupComposer(callbacks:Callbacks) {
   receipt.before(outbox,warning);
   send.before(hint,mic,discard,pause,stop);
   recordingGestures();
+  function mark(style:NonNullable<Message["marks"]>[number]["style"]|"Clear") {
+    const d=current(),from=draft.selectionStart,to=draft.selectionEnd;
+    if(!d || from===to || recording) return;
+    const marks=(d.marks ?? []).filter(m=>m.to<=from || m.from>=to);
+    if(style!=="Clear") marks.push({from,to,style});
+    d.marks=marks.sort((a,b)=>a.from-b.from);
+    delete d.attempt;
+    composer();
+  }
+  clip.before(formatPreview);
+  symbols=symbolMenu(draft,()=>ui.recent?.() ?? [],(file,type)=>attach([file],ui.active()?.id,current(),type),mark);
+
   picker.multiple=true;
   // A native picker can finish after navigation. Preserve the originating
   // draft, and never add files to a different chat or an already-sent draft.
@@ -793,17 +826,23 @@ export function setupComposer(callbacks:Callbacks) {
     picker.value="";
     owner=undefined;
   };
+  function receive(data:DataTransfer) {
+    const chat=ui.active()?.id,d=current();
+    if(!chat || !d) return;
+    void droppedFiles(data).then(files=>attach(files,chat,d));
+  }
   draft.onpaste=e=>{
-    if(e.clipboardData?.files.length) {e.preventDefault();attach(Array.from(e.clipboardData.files));}
+    if(e.clipboardData?.files.length) {e.preventDefault();receive(e.clipboardData);}
   };
   const thread=get("#thread");
   thread.ondragover=e=>{if(e.dataTransfer?.types.includes("Files")) e.preventDefault();};
   thread.ondrop=e=>{
-    if(e.dataTransfer?.files.length) {e.preventDefault();attach(Array.from(e.dataTransfer.files));}
+    if(e.dataTransfer?.files.length) {e.preventDefault();receive(e.dataTransfer);}
   };
   draft.oninput=()=>{
     const d=current();
     if(!d) return;
+    if(d.marks) d.marks=adjustMarks(d.marks,d.text,draft.value);
     d.text=draft.value;
     saveDraft(ui.active()!.id);
     delete d.attempt;
@@ -811,6 +850,11 @@ export function setupComposer(callbacks:Callbacks) {
     composer();
   };
   draft.onkeydown=e=>{
+    if(!e.isComposing && (e.metaKey || e.ctrlKey) && !e.altKey && draft.selectionStart!==draft.selectionEnd) {
+      const key=e.key.toLowerCase();
+      const style=key==="b"?"Bold":key==="i"?"Italic":undefined;
+      if(style) { e.preventDefault();mark(style);return; }
+    }
     if(e.key==="ArrowUp" && !e.isComposing && !e.shiftKey && !draft.value && !current()?.files?.length && !current()?.reply) {
       const last=ui.latestEditable?.();
       if(last?.canEdit) { e.preventDefault(); edit(last); }

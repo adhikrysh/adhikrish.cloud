@@ -20,19 +20,61 @@ type Event = {
   read_count?:number; type: string; content: Record<string, any>; unsigned?: Record<string, any>;
 };
 
+const styles={Bold:"strong",Italic:"em",Strike:"del",Code:"code"};
+const escapeText=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll("\n","<br>");
+
+// Assemble markup only from known tags and the fallback text. No HTML from clients.
+function formattedBody(text:string,marks:NonNullable<Message["marks"]>) {
+  if(!Array.isArray(marks)) throw new Invalid();
+  let cursor=0,html="";
+  for(const m of marks) {
+    if(!m || typeof m.style!=="string" || !Object.hasOwn(styles,m.style) ||
+      !Number.isInteger(m.from) || !Number.isInteger(m.to) || m.from<cursor || m.to<=m.from || m.to>text.length) throw new Invalid();
+    const tag=styles[m.style];
+    html+=escapeText(text.slice(cursor,m.from))+"<"+tag+">"+escapeText(text.slice(m.from,m.to))+"</"+tag+">";
+    cursor=m.to;
+  }
+  return html+escapeText(text.slice(cursor));
+}
+
+// Accept only exact runs from the supported subset. Never render remote HTML.
+function readMarks(text:string,html:unknown):Message["marks"] {
+  if(typeof html!=="string" || !text) return;
+  const tags=new Map<string,keyof typeof styles>([["b","Bold"],["strong","Bold"],["i","Italic"],["em","Italic"],
+    ["del","Strike"],["s","Strike"],["code","Code"]]);
+  const marks:NonNullable<Message["marks"]>=[];
+  const decode=(s:string)=>s.replaceAll("&lt;","<").replaceAll("&gt;",">")
+    .replaceAll("&#39;","'").replaceAll("&quot;",'"').replaceAll("&amp;","&");
+  const body=html.replace(/<br\s*\/?>/g,"\n");
+  let plain="",offset=0;
+  for(const match of body.matchAll(/<(b|strong|i|em|del|s|code)>([^<]+)<\/\1>/g)) {
+    const part=body.slice(offset,match.index);
+    if(part.includes("<")) return;
+    plain+=decode(part);
+    const from=plain.length;
+    plain+=decode(match[2]);
+    marks.push({style:tags.get(match[1])!,from,to:plain.length});
+    offset=match.index+match[0].length;
+  }
+  const tail=body.slice(offset);
+  if(marks.length && !tail.includes("<") && plain+decode(tail)===text) return marks;
+}
+
 function sendBody(input: Record<string, any>) {
   const {text, attachment:file, message} = input;
   if (typeof text !== "string" || (!text.trim() && !file)) throw new Invalid();
   const content: Record<string, unknown> = {msgtype:"m.text", body:text};
   if (file) {
     if (!localMedia.test(file.uploadID) || !id(file.fileName) ||
-        !["file","image","gif","audio","video"].includes(file.type) ||
+        !["file","image","gif","audio","video","sticker"].includes(file.type) ||
         typeof file.mimeType !== "string" || !Number.isSafeInteger(file.size) ||
         file.size < 1 || file.size > 16*1024*1024) throw new Invalid();
+    if(file.type==="sticker" && (text.trim() || !["image/png","image/jpeg","image/webp"].includes(file.mimeType))) throw new Invalid();
+    if(file.type==="gif" && !["image/gif","video/mp4"].includes(file.mimeType)) throw new Invalid();
     Object.assign(content, {
-      msgtype: file.type === "gif" ? "m.image" : "m." + file.type,
+      msgtype: file.type==="gif" ? (file.mimeType==="video/mp4"?"m.video":"m.image") : "m."+file.type,
       url:file.uploadID, filename:file.fileName, body:text || file.fileName,
-      info:{mimetype:file.mimeType, size:file.size}
+      info:{mimetype:file.mimeType, size:file.size,"fi.mau.gif":file.type==="gif" || undefined}
     });
   }
   if (file?.voice) {
@@ -44,6 +86,10 @@ function sendBody(input: Record<string, any>) {
     content["org.matrix.msc3245.voice"]={};
     content["org.matrix.msc1767.audio"]={duration:file.duration,waveform:file.waveform};
     Object.assign(content.info as object,{duration:file.duration});
+  }
+  if(input.marks?.length) {
+    content.format="org.matrix.custom.html";
+    content.formatted_body=formattedBody(text,input.marks);
   }
   if (message !== undefined) {
     if (!id(message) || !message.startsWith("$")) throw new Invalid();
@@ -152,7 +198,8 @@ function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStr
       editedTimestamp: !recovery && edit?.origin_server_ts ? new Date(edit.origin_server_ts).toISOString() : undefined,
       callType: callType==="voice" || callType==="video" || callType==="unknown" ? callType : undefined,
       text: attachment && text === fileName ? "" : text, linkedMessageID,
-      attachments: attachment ? [{type:sticker?"sticker":content.msgtype.slice(2), fileName, mimeType:info.mimetype,
+      marks:content.format==="org.matrix.custom.html"?readMarks(text,content.formatted_body):undefined,
+      attachments: attachment ? [{gif:info["fi.mau.gif"]===true || undefined,type:sticker?"sticker":content.msgtype.slice(2), fileName, mimeType:info.mimetype,
         size:number(info.size),width:number(info.w),height:number(info.h),duration:number(audio?.duration ?? info.duration),
         voice:!!content["org.matrix.msc3245.voice"],
         waveform:Array.isArray(waveform) && waveform.every(n=>number(n)!==undefined) ? waveform : undefined}] : undefined
@@ -220,12 +267,32 @@ function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStr
     const cursor = typeof input.cursor==="string" ? input.cursor : "";
     const query = typeof input.query==="string" ? input.query.trim() : "";
     if (input.account && input.account !== network) throw new Invalid();
+    if (route==="/resolve" || route==="/start") {
+      if (input.account!==network || input.chat!==undefined) throw new Invalid();
+      if (route==="/resolve") {
+        if(typeof input.identifier!=="string" || input.identifier.length>64) throw new Invalid();
+        const identifier=input.identifier.trim();
+        if(!/^\+[1-9]\d{5,14}$/.test(identifier) &&
+           !(network==="telegram" && /^@[a-z][a-z0-9_]{3,30}[a-z0-9]$/i.test(identifier))) throw new Invalid();
+        return request(route,"POST",{identifier},signal);
+      }
+      if(!id(input.token) || input.token.length>64) throw new Invalid();
+      const {room,expired}=await request(route,"POST",{token:input.token},signal);
+      if(expired) return {expired:true};
+      if(!id(room)) throw new Invalid();
+      // Room creation can finish just before the next /sync snapshot.
+      for(let i=0;i<50 && !index.rooms.has(room);i++) await new Promise(done=>setTimeout(done,100));
+      const created=index.rooms.get(room);
+      if(!created?.direct) throw Error("DM unavailable");
+      return {chat:created};
+    }
     if (route==="/privacy") {
       const {read_receipts}=await request("/privacy","GET",undefined,signal,5000);
       return {readReceipts:read_receipts==="all" || read_receipts==="none" ? read_receipts : undefined};
     }
     if (route==="/personal") {
       const {field,message,value}=input;
+      const messageField=field==="saved" || field==="messagePin";
       if (field===undefined) {
         const state=await request("/personal");
         const visible=(entries:Record<string,unknown>)=>Object.fromEntries(
@@ -240,9 +307,9 @@ function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStr
           if (typeof value?.text!=="string" || (value.reply!==undefined && !id(value.reply))) throw new Invalid();
           data={text:value.text,reply:value.reply};
         }
-      } else if ((field!=="pin" && field!=="saved") || typeof value!=="boolean" ||
-          (field==="saved" && !id(message))) throw new Invalid();
-      const result=await request("/personal","POST",{chat:chat.id,field,message:field==="saved"?message:undefined,value:data});
+      } else if ((field!=="pin" && !messageField) || typeof value!=="boolean" ||
+          (messageField && !id(message))) throw new Invalid();
+      const result=await request("/personal","POST",{chat:chat.id,field,message:messageField?message:undefined,value:data});
       if (field==="pin") index.pin(chat,value);
       return result;
     }
@@ -323,7 +390,8 @@ function adapter(config:Config,network:Network,stream:ReturnType<typeof eventStr
       }
       case "/send": {
         if (chat.isReadOnly || !id(input.transactionID) || input.transactionID.length>128) throw new Invalid();
-        const result = await request(room+"/send/m.room.message/"+enc(input.transactionID),"PUT",sendBody(input));
+        const kind=input.attachment?.type==="sticker"?"m.sticker":"m.room.message";
+        const result = await request(room+"/send/"+kind+"/"+enc(input.transactionID),"PUT",sendBody(input));
         if (!result.event_id) throw Error();
         return {messageID:result.event_id};
       }
@@ -408,6 +476,7 @@ export function matrix(config:Config,push?:PushService) {
     if(route==="/privacy") return wa.handle(route,input,signal);
     if(input.chat!==undefined) return (await ownerOf(input.chat,input.account)).handle(route,input,signal,range);
     const selected=await available(input.account);
+    if(route==="/resolve" || route==="/start") return selected[0].handle(route,input,signal);
     if(route==="/personal" && input.field===undefined) {
       const states=await Promise.all(selected.map(a=>a.handle(route,input) as Promise<{
         drafts:Record<string,unknown>;pins:Record<string,unknown>;saved:unknown[];

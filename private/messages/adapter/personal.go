@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"maunium.net/go/mautrix/id"
 )
@@ -37,7 +38,7 @@ func (s *Store) personal(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-	case "pin", "saved":
+	case "pin", "saved", "messagePin":
 		if clear || json.Unmarshal(input.Value, &enabled) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -46,6 +47,7 @@ func (s *Store) personal(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	messagePins := []string{}
 	err := s.write(r.Context(), func(tx *sql.Tx) error {
 		var ok int
 		room := input.Chat
@@ -53,16 +55,42 @@ func (s *Store) personal(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		target := d.Reply
-		if input.Field == "saved" && enabled {
+		requiresTarget := enabled && (input.Field == "saved" || input.Field == "messagePin")
+		if requiresTarget {
 			target = input.Message
 		}
-		if target != "" || (input.Field == "saved" && enabled) {
-			if err := tx.QueryRow("SELECT 1 FROM events e WHERE e.room=? AND e.id=? AND "+visibleMessage, room, target).Scan(&ok); err != nil {
+		if target != "" || requiresTarget {
+			query := "SELECT 1 FROM events e WHERE e.room=? AND e.id=? AND " + visibleMessage
+			if input.Field == "messagePin" {
+				query += " AND json_extract(e.raw,'$.unsigned.sender_deleted') IS NOT 1"
+			}
+			if err := tx.QueryRow(query, room, target).Scan(&ok); err != nil {
 				return err
 			}
 		}
 		var err error
 		switch input.Field {
+		case "messagePin":
+			// Store only ordered IDs in the owner's local room data. Serialize
+			// individual pin changes with redactions and writes from other devices.
+			const kind = "com.adhikrish.message_pins"
+			var raw string
+			if err := tx.QueryRow("SELECT json_extract(raw,'$.ids') FROM account WHERE room=? AND kind=?", room, kind).Scan(&raw); err == nil {
+				if err = json.Unmarshal([]byte(raw), &messagePins); err != nil {
+					return err
+				}
+			} else if err != sql.ErrNoRows {
+				return err
+			}
+			idx := slices.Index(messagePins, input.Message)
+			if enabled && idx < 0 {
+				messagePins = append([]string{input.Message}, messagePins...)
+			} else if !enabled && idx >= 0 {
+				messagePins = slices.Delete(messagePins, idx, idx+1)
+			} else {
+				return nil
+			}
+			return putAccount(tx, room, kind, object{"ids": messagePins})
 		case "pin":
 			return putAccount(tx, room, "com.adhikrish.pin", object{"pinned": enabled})
 		case "draft":
@@ -80,6 +108,10 @@ func (s *Store) personal(w http.ResponseWriter, r *http.Request) {
 		}
 		return err
 	})
+	if input.Field == "messagePin" {
+		respond(w, object{"messagePins": messagePins}, err)
+		return
+	}
 	respond(w, object{"ok": true}, err)
 }
 

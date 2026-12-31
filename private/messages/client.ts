@@ -1,7 +1,8 @@
+import {newChat} from "./newchat.ts";
 import {pushActive,pushSettings,setupPush,viewing} from "./notifications.ts";
 import * as connection from "./connection.ts";
 import { type Message, type Chat, type Account, type Page,
-  get, linkedText, clock, date, today, unread, priority, automatedAlert, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
+  get, clock, date, today, unread, priority, automatedAlert, preview, el, icon, button, highlighted, networkLabel, avatar } from "./ui.ts";
 
 import {call, bindMessage, clearSelection, gesture, chatActions, messageActions, appendReactions} from "./actions.ts";
 
@@ -12,6 +13,7 @@ import {browse,loadPersonal} from "./browse.ts";
 import {placeSpeakers,resetSpeakers,senderDetails,speakerLabels,tint} from "./speakers.ts";
 import {source as mediaSource,setupViewer} from "./viewer.ts";
 import {arrangeAlbums,unpackAlbums} from "./albums.ts";
+import {formattedText} from "./symbols.ts";
 import {phone,acknowledgeMessages,restoreDrafts,saveDraft,clearComposer,setupComposer, drafts, draft, compose, composer, clearPreview} from "./composer.ts";
 
 const list = get("#list"), thread = get("#thread"), log = get("#history"), receipt = get("#receipt");
@@ -25,6 +27,7 @@ function label(a:Account) {
 }
 let view = "priority", account = "", query = "", active:Chat|undefined, target:Pick<Message,"id">|undefined;
 let listVersion = 0, threadVersion = 0;
+get("#new-chat").onclick=()=>newChat(accounts,account,openChat);
 
 function source(c:Chat) {
   const a=accounts.get(c.accountID);
@@ -520,7 +523,59 @@ function showTyping() {
   const text=get("#typing");
   if(text) text.hidden=!typingChat || typingChat!==active?.id;
 }
+// Adapted from Web A 5ccf8da8, PinnedMessageNavigation.tsx (GPL-3.0,
+// modified 2026-12-30). Paint just the visible segments of its 36px rail.
+function pinTrack(count:number,index:number) {
+  const rail=el("span","","pin-track"), track=el("span");
+  const barHeight=count===1?36:count===2?17:count===3?11:7.5;
+  const trackHeight=count<=3?36:barHeight*count+2*(count-1);
+  const reverse=count-index-1;
+  const y=count<=4 || reverse<=1 ? 0 : reverse>=count-2 ? trackHeight-36 :
+    (barHeight+4)/2+(reverse-2)*(barHeight+2);
+  const start=Math.floor(y/(barHeight+2));
+  track.style.transform="translateY("+((barHeight+2)*start-y)+"px)";
+  for(let i=start;i<Math.min(count,start+5);i++) {
+    const mark=el("i","",i===reverse?"current":"");
+    mark.style.height=(count===3 && i===1?12:barHeight)+"px";
+    track.append(mark);
+  }
+  rail.append(track);
+  return rail;
+}
+
+const pinBar=button("",()=>{
+  const ids=active?.messagePins;
+  if(!active || !ids?.length) return;
+  const id=ids[pinIndex];
+  pinIndex=(pinIndex+1)%ids.length;
+  jump(active,{id});
+  showPins();
+});
+pinBar.id="message-pins";
+pinBar.hidden=true;
+get("#thread > header").after(pinBar);
+let pinIndex=0, pinChat="", newestPin="";
+function showPins() {
+  const ids=active?.messagePins;
+  if(!active || !ids?.length) {
+    pinBar.hidden=true;
+    pinBar.replaceChildren();
+    pinChat=newestPin="";
+    return;
+  }
+  if(active.id!==pinChat || newestPin!==ids[0] || pinIndex>=ids.length) pinIndex=0;
+  newestPin=ids[0];
+  pinChat=active.id;
+  const item=messages.find(m=>m.id===ids[pinIndex]);
+  const title=ids.length===1?"Pinned message":"Pinned message "+(pinIndex+1)+" of "+ids.length;
+  const caption=el("span","","caption");
+  caption.append(el("strong",title),el("small",item?preview(item).slice(0,160):"Jump to message"));
+  pinBar.replaceChildren(pinTrack(ids.length,pinIndex),caption,icon("pin"));
+  pinBar.hidden=false;
+}
+
 function header() {
+  showPins();
   const c = active;
   if (!c) return;
   // The adapter advances the read marker on network confirmation,
@@ -532,7 +587,7 @@ function header() {
     composer();
     if(messages.length) {
       const top=log.scrollTop, position=remaining()>24 ? anchor() : undefined;
-      renderHistory();
+      renderHistory(position?.id);
       restore(position,position?top:log.scrollHeight);
     }
   }
@@ -676,7 +731,7 @@ function article(m:Message, byID:Map<string,Message>) {
   if (m.callType) {
     body.className="call";
     body.append(icon(m.callType==="video"?"videoCall":"voiceCall"),el("span",preview(m)));
-  } else if (m.text) { body.className="captioned"; linkedText(body,m.text,target?.id===m.id ? query : ""); }
+  } else if (m.text) { body.className="captioned"; formattedText(body,m,target?.id===m.id ? query : ""); }
   const time=el("time",(m.senderDeleted?"deleted ":m.editedTimestamp?"edited ":"")+clock(m.timestamp));
   time.dateTime=m.timestamp;
   body.append(time);
@@ -699,7 +754,11 @@ function article(m:Message, byID:Map<string,Message>) {
     bindMessage(item,m,true);
     return item;
   }
-  const menu=()=>messageActions(m,bubble,reply,c);
+  const menu=()=>messageActions(m,bubble,reply,active!,ids=>{
+    if(active?.id!==m.chatID) return;
+    active.messagePins=ids;
+    showPins();
+  });
   delivery(item,m,c);
   item.tabIndex=0;
   item.setAttribute("aria-haspopup","dialog");
@@ -742,28 +801,49 @@ function mergeStatus(m:Message) {
   if(update!==m) Object.assign(m,update);
 }
 
-function renderHistory() {
+// Adapted from Telegram Web A 5ccf8da8, src/hooks/useInfiniteScroll.ts
+// getViewportSlice (GPL-3.0, modified 2026-12-30). Keep the full list and
+// its opaque server cursors together. Only the mounted range slides.
+let localBefore=false, localAfter=false;
+function getViewportSlice(source:Message[],offsetId?:string) {
+  const radius=80;
+  const index=offsetId ? source.findIndex(m=>m.id===offsetId) : -1;
+  const center=index<0 ? source.length : index;
+  let from=Math.max(0,Math.min(center-radius,source.length-2*radius));
+  let to=Math.min(source.length,from+2*radius);
+  // Include the neighboring tiles at an album boundary.
+  const photo=(i:number)=>source[i]?.attachments?.[0]?.type==="image";
+  for(let n=0;n<9 && from>0 && photo(from) && photo(from-1);n++) from--;
+  for(let n=0;n<9 && to<source.length && photo(to-1) && photo(to);n++) to++;
+  localBefore=from>0;
+  localAfter=to<source.length;
+  return source.slice(from,to);
+}
+
+function renderHistory(focus?:string) {
+  const visible=getViewportSlice(messages,focus);
   unpackAlbums(log);
   speakerLabel=speakerLabels(messages);
   const byID=new Map(messages.map(m=>[m.id,m]));
+  const mounted=new Set(visible.map(m=>m.id));
   const existing=new Map([...log.querySelectorAll("article")].map(item=>[item.dataset.id,item]));
   log.querySelectorAll(":scope > :not(article)").forEach(node=>node.remove());
-  for(const [id,item] of existing) if(!byID.has(id!)) item.remove();
+  for(const [id,item] of existing) if(!mounted.has(id!)) item.remove();
   // A reaction or edit can replace the highlighted row during a live refresh.
   const currentHit=matchBar.hidden ? undefined : found[matchIndex]?.id;
-  const dates=messages.map(m=>date(m.timestamp));
+  const dates=visible.map(m=>date(m.timestamp));
   let day="", cursor=log.firstElementChild;
   function together(i:number) {
-    const a=messages[i], b=messages[i+1];
+    const a=visible[i], b=visible[i+1];
     return !!a && !!b && !a.callType && !b.callType && a.id!==unreadAfter && a.isSender===b.isSender && (a.isSender || active?.direct || !!a.senderID && a.senderID===b.senderID) &&
       Date.parse(b.timestamp)-Date.parse(a.timestamp)<600000 && dates[i]===dates[i+1];
   }
-  for (const [i,m] of messages.entries()) {
+  for (const [i,m] of visible.entries()) {
     if (dates[i]!==day) {
       day=dates[i];
       log.insertBefore(el("p",day===today()?"today":day,"day pill"),cursor);
     }
-    if(i && messages[i-1].id===unreadAfter) log.insertBefore(el("p","Unread messages","day pill unread-divider"),cursor);
+    if(i && visible[i-1].id===unreadAfter) log.insertBefore(el("p","Unread messages","day pill unread-divider"),cursor);
     const old=existing.get(m.id);
     const parent=m.linkedMessageID && (byID.get(m.linkedMessageID) ?? m.replyPreview);
     const {status,failure,readCount,...content}=m;
@@ -779,12 +859,13 @@ function renderHistory() {
     if(old===cursor) cursor=old.nextElementSibling;
     old?.remove();
   }
-  if(older) {
+  if(older && !localBefore) {
     const more=button("Load earlier messages",()=>historyPage("older"));
     more.className="history-edge";
     log.prepend(more);
   } else if(!messages.length) log.append(el("p","No messages yet","note"));
-  arrangeAlbums(log,messages);
+  showPins();
+  arrangeAlbums(log,visible);
   acknowledgeMessages(log);
   if(active && !active.direct) placeSpeakers(log,byID,speakerLabel,showSender);
 }
@@ -812,7 +893,7 @@ function resizePhoto(root:HTMLElement,ratio:number) {
   if(follow) log.scrollTop=log.scrollHeight;
   else if(position) restore(position,top);
 }
-function remaining() {return log.scrollHeight-log.clientHeight-log.scrollTop;}
+function remaining() {return localAfter ? Infinity : log.scrollHeight-log.clientHeight-log.scrollTop;}
 const latest=button("Jump to latest",jumpLatest,"down");
 latest.id="latest";
 latest.hidden=true;
@@ -821,11 +902,13 @@ function updateLatest() {
   const hide=!active || (!target && !newer && remaining()<log.clientHeight/2);
   if(latest.hidden!==hide) latest.hidden=hide;
 }
+function scrollToEnd() {
+  if(localAfter) renderHistory();
+  log.scrollTop=log.scrollHeight;
+}
 function jumpLatest() {
   if(target || newer) openChat(active,undefined,true,true);
-  else {
-    log.scrollTop=log.scrollHeight;
-  }
+  else scrollToEnd();
 }
 // Keep the event order and the matching pagination cursors together. Never
 // persist message bodies or resurrect a truncated page with the wrong cursor.
@@ -852,6 +935,7 @@ function jump(c:Chat,hit:Pick<Message,"id">) {
     origins.push({chat:active,snapshot:{items:messages,older,newer,position}});
     returnButton.hidden=false;
   }
+  if(active?.id===c.id && (localBefore||localAfter) && messages.some(m=>m.id===hit.id)) renderHistory(hit.id);
   const row=active?.id===c.id && log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
   if(!row) return openChat(c,hit);
   row.scrollIntoView({block:"center"});
@@ -869,7 +953,6 @@ setupViewer(async m=>{
 function remember() {
   if(!active || target || !messages.length) return;
   recent.delete(active.id);
-  if(messages.length>250) return;
   recent.set(active.id,{items:messages,older,newer,position:remaining()>12||newer ? anchor():undefined});
   if(recent.size>8) recent.delete(recent.keys().next().value!);
 }
@@ -907,7 +990,17 @@ new ResizeObserver(()=>{
 log.addEventListener("scroll",()=>{
   const top=log.scrollTop;
   following=remaining()<24;
-  if (older && top<lastTop && top<=historyLead() && !log.querySelector(".history-edge.history-retry")) {
+  // Shift onto an overlapping page before asking the gateway for more.
+  if((localBefore && top<lastTop && top<=historyLead()) ||
+     (localAfter && top>lastTop && log.scrollHeight-log.clientHeight-top<=historyLead())) {
+    const position=anchor();
+    if(position) {
+      renderHistory(position.id);
+      restore(position,top);
+      return;
+    }
+  }
+  if (!localBefore && older && top<lastTop && top<=historyLead() && !log.querySelector(".history-edge.history-retry")) {
     if (paging) queuedScroll=true;
     else void historyPage("older");
   }
@@ -1015,7 +1108,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
       }
       p={...p,items};
     }
-    const top=log.scrollTop,height=log.scrollHeight,bottom=height-top-log.clientHeight<48;
+    const top=log.scrollTop,height=log.scrollHeight,bottom=!localAfter && height-top-log.clientHeight<48;
     const position=mode==="older" || mode==="forward" || !bottom ? anchor():undefined;
     if(cursor) loadedCursors.add(mode+cursor);
     const replace=mode==="refresh" && (overlap<0 || !p.hasMore);
@@ -1053,7 +1146,8 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
       finishRecovery();
     }
     if(mode==="refresh" && compose.hidden===!!active.isReadOnly && !receipt.querySelector("button") &&
-        !log.querySelector(".history-retry") && JSON.stringify(messages)===JSON.stringify(updated)) {
+        !log.querySelector(".history-retry") && messages.length===updated.length &&
+        updated.every((m,i)=>m===messages[i] || JSON.stringify(m)===JSON.stringify(messages[i]))) {
       acknowledgeMessages(log);
       return;
     }
@@ -1066,7 +1160,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     }
     compose.hidden=!!active.isReadOnly;
     composer();
-    renderHistory();
+    renderHistory(mode==="first" ? target?.id || unreadAfter : position?.id);
     if(mode==="first") connection.chatShown(openedAt);
     const start=mode==="first" && log.querySelector(target?".match":".unread-divider");
     if(start) start.scrollIntoView({block:target?"center":"start"});
@@ -1094,7 +1188,7 @@ async function historyPage(mode:"first"|"older"|"forward"|"refresh") {
     clearTimeout(loading);
     if (version===threadVersion) {
       paging=false;
-      const resume=queuedScroll && older && log.scrollTop<=historyLead();
+      const resume=!localBefore && queuedScroll && older && log.scrollTop<=historyLead();
       const forward=queuedForward && newer && remaining()<=historyLead();
       queuedScroll=queuedForward=false;
       if(forward) void historyPage("forward");
@@ -1135,6 +1229,7 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
   log.querySelectorAll("video").forEach(node=>(node as HTMLMediaElement).pause());
   resetSpeakers();
   log.replaceChildren();
+  localBefore=localAfter=false;
   clearPreview();
   clearTimeout(localTimer);
   ++threadVersion;
@@ -1146,8 +1241,17 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
   following=false;
   target=hit;
   unreadAfter=!hit && !latestOnly && c?.unreadCount ? c.lastReadID : undefined;
+  const entering=thread.hidden && !!c;
   thread.hidden=!c;
   document.body.classList.toggle("open",!!c);
+  // Web A Main.scss layer motion, composited without delaying a chat request.
+  if((entering || !c) && explicit && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const pane=c?thread:get("aside");
+    if(phone.matches || c) pane.animate([
+      {transform:"translate3d("+(phone.matches?(c?"100%":"-25%"):"12px")+",0,0)",opacity:phone.matches?1:.65},
+      {transform:"translate3d(0,0,0)",opacity:1}
+    ],{duration:phone.matches?280:150,easing:"cubic-bezier(.22,1,.36,1)"});
+  }
   selectRow();
   if (!c) {
     watchPresence();
@@ -1174,7 +1278,7 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
     messages.forEach(mergeStatus);
     older=cached.older;
     newer=cached.newer;
-    renderHistory();
+    renderHistory(cached.position?.id || unreadAfter);
     connection.chatShown(openedAt);
     restore(cached.position,log.scrollHeight);
     if(!cached.position) log.querySelector(".unread-divider")?.scrollIntoView({block:"start"});
@@ -1183,7 +1287,7 @@ function openChat(c?:Chat,hit?:Pick<Message,"id">,explicit=true,latestOnly=false
   } else void historyPage("first");
 }
 get("#back").onclick=back;
-setupComposer({active:()=>active,quote,jumpReply:m=>{
+setupComposer({active:()=>active,recent:()=>messages,quote,jumpReply:m=>{
   if(active?.id===m.chatID) jump(active,m);
 },latestEditable:()=>messages.findLast(m=>m.isSender && m.canEdit && !!m.text),accepted:chat=>{
   recent.delete(chat);
@@ -1191,7 +1295,7 @@ setupComposer({active:()=>active,quote,jumpReply:m=>{
     closeFind();
     if(target || newer) jumpLatest();
     else {
-      log.scrollTop=log.scrollHeight;
+      scrollToEnd();
       void historyPage("refresh");
     }
   }
@@ -1247,7 +1351,7 @@ function markMatch(row:HTMLElement,selected:boolean) {
   if(!body || !m?.text) return;
   const time=body.querySelector("time")!;
   body.replaceChildren();
-  linkedText(body,m.text,selected?find.value.trim():target?.id===m.id?query:"");
+  formattedText(body,m,selected?find.value.trim():target?.id===m.id?query:"");
   body.append(time);
 }
 function unmarkMatch() {
@@ -1265,7 +1369,7 @@ function listMatches() {
     selected.focus({preventScroll:true});
   }
 }
-function swapContext(snapshot:SearchPage) {
+function swapContext(snapshot:SearchPage,focus?:string) {
   // Invalidate pagination for the previous range, including late responses.
   ++threadVersion;
   paging=queuedScroll=queuedRefresh=queuedForward=false;
@@ -1275,7 +1379,7 @@ function swapContext(snapshot:SearchPage) {
   older=snapshot.older;
   newer=snapshot.newer;
   target=snapshot.target;
-  renderHistory();
+  renderHistory(focus);
 }
 async function revealMatch(index:number) {
   const hit=found[index];
@@ -1311,7 +1415,7 @@ async function revealMatch(index:number) {
     }
     if(range===original) original=undefined;
     else original??={items:messages,older,newer,target};
-    swapContext(range);
+    swapContext(range,hit.id);
     row=log.querySelector<HTMLElement>('article[data-id="'+CSS.escape(hit.id)+'"]');
     matchControls();
   }
@@ -1342,7 +1446,7 @@ function resetMatches() {
   pageCursor=undefined;
   contexts.length=0;
   if(original) {
-    swapContext(original);
+    swapContext(original,beforeSearch?.id);
     original=undefined;
     restore(beforeSearch,log.scrollHeight);
     if(!messages.length) void historyPage("first");
@@ -1475,7 +1579,8 @@ document.addEventListener("messagechange",e=>{
   contexts.length=0;
   if(original) refreshOriginal=true;
   const {route,chat,message}=(e as CustomEvent).detail;
-  if(route==="delete" && active?.id===chat) {
+  if(route==="delete" && active && active.id===chat) {
+    active.messagePins=active.messagePins?.filter(id=>id!==message);
     // A deleted message may also be in the saved timeline or a pending
     // results page. Restore the timeline first, then rerun the active query.
     if(!findForm.hidden) {
@@ -1486,7 +1591,7 @@ document.addEventListener("messagechange",e=>{
     const position=anchor(), top=log.scrollTop;
     messages=messages.filter(m=>m.id!==message);
     if(target?.id===message) target=undefined;
-    renderHistory();
+    renderHistory(position?.id);
     restore(position,top);
   }
   if(active) void historyPage("refresh");
@@ -1763,6 +1868,7 @@ document.addEventListener("authexpired",()=>{
   chats.clear();
   accounts.clear();
   active=route=target=undefined;
+  showPins();
   messages=[];
   draft.value=search.value=find.value="";
   for(const node of document.querySelectorAll("#identity,#accounts,#quote,#list,#history,#results,dialog")) node.replaceChildren();

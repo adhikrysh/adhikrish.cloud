@@ -361,7 +361,7 @@ function confirmDelete(m:Message,network:string) {
     el("p","This asks "+network+" to delete your message for everyone. Other copies may remain."),
     button("Cancel",close),task("Delete for everyone",operation(m,"delete",{confirm:true})));
 }
-export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, chat:Chat) {
+export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, chat:Chat, updatePins:(ids:string[])=>void) {
   const noReply=!!chat.isReadOnly;
   const options:HTMLElement[]=[];
   if(!noReply) options.push(button("Reply",()=>{close();reply();}));
@@ -386,7 +386,20 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, ch
     const save=savedAction(m), select=button("Select",()=>{close();selectMessage(m);});
     save.prepend(icon("archive"));
     select.prepend(icon("read"));
-    options.push(save,select);
+    const pinned=chat.messagePins?.includes(m.id);
+    const pin=button(pinned?"Unpin for me":"Pin for me",async()=>{
+      pin.disabled=true;
+      try {
+        const result=await call<{messagePins:string[]}>("personal",{chat:m.chatID,message:m.id,field:"messagePin",value:!pinned});
+        updatePins(result.messagePins);
+        if(pin.isConnected) close();
+      } catch {
+        pin.textContent="Couldn’t update pin. Retry";
+        pin.disabled=false;
+      }
+    });
+    pin.prepend(icon(pinned?"unpin":"pin"));
+    options.push(pin,save,select);
   }
   if(!noReply && !m.callType) {
     const bar=el("div","","emoji");
@@ -409,15 +422,29 @@ export function messageActions(m:Message, anchor:HTMLElement, reply:()=>void, ch
   placeMenu(anchor,!!m.isSender);
 }
 
+// Web A 5ccf8da8 hooks/useMenuPosition.ts and ui/Menu.scss, GPL-3.0.
+// Anchor the native dialog inside the visible area above the keyboard.
 function placeMenu(anchor:HTMLElement,right:boolean) {
   panel.classList.add("context");
-  if(matchMedia("(min-width:721px) and (pointer:fine)").matches) {
+  const viewport=window.visualViewport;
+  const reposition=()=>{
+    if(!panel.open || !panel.classList.contains("context")) return;
     const box=anchor.getBoundingClientRect();
+    const x=viewport?.offsetLeft ?? 0, y=viewport?.offsetTop ?? 0;
+    const width=viewport?.width ?? innerWidth, height=viewport?.height ?? innerHeight;
     const left=right?box.right-panel.offsetWidth:box.left;
-    const top=box.bottom+6+panel.offsetHeight<innerHeight?box.bottom+6:box.top-panel.offsetHeight-6;
-    panel.style.left=Math.max(8,Math.min(left,innerWidth-panel.offsetWidth-8))+"px";
-    panel.style.top=Math.max(8,Math.min(top,innerHeight-panel.offsetHeight-8))+"px";
-  }
+    const below=box.bottom+6+panel.offsetHeight<=y+height-12;
+    const top=below?box.bottom+6:box.top-panel.offsetHeight-6;
+    panel.style.left=Math.max(x+8,Math.min(left,x+width-panel.offsetWidth-8))+"px";
+    panel.style.top=Math.max(y+12,Math.min(top,y+height-panel.offsetHeight-12))+"px";
+    panel.style.transformOrigin=(right?"right":"left")+(below?" top":" bottom");
+  };
+  reposition();
+  viewport?.addEventListener("resize",reposition);
+  panel.addEventListener("close",()=>viewport?.removeEventListener("resize",reposition),{once:true});
+  if(!matchMedia("(prefers-reduced-motion: reduce)").matches)
+    panel.animate([{opacity:0,transform:"scale(.85)"},{opacity:1,transform:"scale(1)"}],
+      {duration:150,easing:"cubic-bezier(.2,0,.2,1)"});
 }
 
 // A horizontal swipe never intercepts the start of a vertical scroll.
@@ -425,8 +452,10 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
   let start:PointerEvent|undefined, timer=0, suppress=false;
   let hint:HTMLElement|undefined, settle:Animation|undefined;
   const row=node.classList.contains("row");
+  // As in Web A useOuterHandlers, move one reply icon width and act on release.
+  const threshold=row?64:40;
   const stop=()=>{
-    if(row && hint && node.isConnected && !node.inert && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    if(hint && node.isConnected && !node.inert && !matchMedia("(prefers-reduced-motion: reduce)").matches)
       settle=node.animate([{translate:node.style.translate},{translate:"0px"}],{duration:160,easing:"ease-out"});
     clearTimeout(timer);
     start=undefined;
@@ -452,7 +481,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
       if(!node.isConnected || panel.open) return;
       suppress=true;
       hold();
-    },500);
+    },400);
   });
   node.addEventListener("pointermove",e=>{
     if(!start || e.pointerId!==start.pointerId || e.pointerType!==start.pointerType) return;
@@ -468,7 +497,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
       suppress=true;
     }
     const distance=Math.abs(dx);
-    const offset=distance<=64 ? distance : 64+24*(1-Math.exp((64-distance)/50));
+    const offset=row ? (distance<=64 ? distance : 64+24*(1-Math.exp((64-distance)/50))) : Math.min(distance,threshold);
     if(row) {
       if(hint.getAttribute("aria-label")!==action) {
         hint.setAttribute("aria-label",action);
@@ -485,7 +514,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
       hint.style.left=dx>0?"var(--speaker-gap)":"auto";
       hint.style.right=dx>0?"auto":"var(--speaker-gap)";
     }
-    hint.classList.toggle("ready",distance>=64);
+    hint.classList.toggle("ready",distance>=threshold);
     node.style.translate=Math.sign(dx)*offset+"px";
   });
   node.addEventListener("pointercancel",e=>{if(e.pointerId===start?.pointerId) {firstTap=undefined;stop();}});
@@ -494,7 +523,7 @@ export function gesture(node:HTMLElement, swipe:(right:boolean)=>void, label:(ri
     const dx=e.clientX-start.clientX;
     if(!hint && e.pointerType==="touch") tapReaction(node,start,e);
     else firstTap=undefined;
-    const commit=hint && node.isConnected && Math.abs(dx)>=64 && Math.abs(e.clientY-start.clientY)<=24 && label(dx>0);
+    const commit=hint && node.isConnected && Math.abs(dx)>=threshold && Math.abs(e.clientY-start.clientY)<=24 && label(dx>0);
     if(commit && row && dx>0) node.inert=true;
     stop();
     if(commit) swipe(dx>0);

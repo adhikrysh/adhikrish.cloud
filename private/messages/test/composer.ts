@@ -51,7 +51,10 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
       document.querySelector("#thread").hidden=compose.hidden=false;
       document.body.classList.add("open");
       drafts.set(chat.id,{text:"",reply:{id:"$quoted",chatID:chat.id,text:"Trip notes",timestamp:"2026-01-01"}});
-      setupComposer({active:()=>chat,accepted:async()=>{
+      setupComposer({active:()=>chat,recent:()=>[
+        {id:"$sticker",chatID:chat.id,attachments:[{type:"sticker",mimeType:"image/png"}]},
+        {id:"$gif",chatID:chat.id,attachments:[{type:"image",mimeType:"image/gif"}]}
+      ],accepted:async()=>{
         const log=document.querySelector("#history");
         const ids=await (await fetch("/messages")).json();
         for(const id of ids) {
@@ -67,6 +70,7 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
       composer();
     `});
     if(req.url().startsWith(origin+"/") && assets.has(path)) return route.continue();
+    if(path==="/media") return route.fulfill({contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")});
     if(path==="/personal") return route.fulfill({json:{}});
     if(path==="/upload") {
       uploads.push(req.headers()["x-filename"]);
@@ -215,6 +219,32 @@ for(const driver of [chromium,webkit]) test(driver.name()+" ordered drafts, canc
   await page.locator('body[data-permission="stopped"]').waitFor({state:"attached"});
   assert.equal(await page.locator("#attached audio").count(),0);
   assert.equal(sends.length,6);
+  await page.setViewportSize({width:320,height:640});
+  const openSymbols=()=>action("Emoji, stickers and formatting");
+  const input=page.locator("#compose textarea");
+  await input.fill("Hi");
+  await input.evaluate(n=>(n as HTMLTextAreaElement).setSelectionRange(0,2));
+  await openSymbols();
+  await action("Bold");
+  assert.equal(await page.locator(".format-preview .style-Bold").textContent(),"Hi");
+  await input.evaluate(n=>(n as HTMLTextAreaElement).setSelectionRange(2,2));
+  await openSymbols();
+  await page.screenshot({path:artifact+"-symbols.png"});
+  assert.ok(await page.locator("#symbols").evaluate(n=>n.scrollWidth<=n.clientWidth && n.getBoundingClientRect().right<=320));
+  await action("😀");
+  await send();
+  await accepted();
+  assert.equal(sends.at(-1)?.text,"Hi😀");
+  assert.deepEqual((sends.at(-1) as any).marks,[{from:0,to:2,style:"Bold"}]);
+  for(const [tab,name,type] of [["Stickers","sticker","sticker"],["GIFs","GIF","gif"]]) {
+    await openSymbols();
+    await action(tab);
+    await action("Attach "+name+" 1");
+    await page.locator("#attached img").waitFor();
+    await send();
+    await accepted();
+    assert.equal((sends.at(-1) as any).attachment.type,type);
+  }
   assert.deepEqual(errors,[]);
   writeFileSync(artifact+".json",JSON.stringify({uploads,sends},null,2)+"\n");
 });

@@ -21,6 +21,7 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
   const clip={...photo,id:"$clip",text:"Video",attachments:[{type:"video"}]};
   const group={id:"trail",title:"Hikers",network:"WhatsApp",accountID:"wa",isPinned:true,preview:messages.at(-1)};
   const other={...group,id:"trip",title:"Trip planning",direct:true};
+  let messagePins:string[]=[];
   let saved=false, contexts=0, requests=0;
   const stale=Promise.withResolvers<void>();
   const searches:Record<string,unknown>[]=[];
@@ -40,6 +41,12 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
     if(path==="/personal") {
       if(data.field==="pin") group.isPinned=data.value;
       if(data.field==="saved") saved=data.value;
+      if(data.field==="messagePin") {
+        assert.equal(data.chat,"trail");
+        messagePins=messagePins.filter(id=>id!==data.message);
+        if(data.value) messagePins.unshift(data.message);
+        return route.fulfill({json:{messagePins}});
+      }
       return route.fulfill({json:{drafts:{trip:{text:"Saturday?"}},saved:[],pins:{}}});
     }
     if(path==="/chats") return route.fulfill({json:{items:[group,other]}});
@@ -92,6 +99,27 @@ for(const mobile of [false,true]) test("browse and resume reading on "+(mobile?"
   await action("Save message");
   await page.getByRole("dialog").waitFor({state:"hidden"});
   assert.ok(saved);
+  const bar=page.locator("#message-pins");
+  async function pin(i:number,add:boolean) {
+    await page.locator('[data-id="$'+i+'"]').press("Enter");
+    await action(add?"Pin for me":"Unpin for me");
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+  }
+  await pin(65,true);
+  await pin(31,true);
+  assert.deepEqual(messagePins,["$31","$65"]);
+  assert.ok(await bar.getByText("Trail notes 31").isVisible());
+  mkdirSync("test/artifacts",{recursive:true});
+  await page.screenshot({path:"test/artifacts/pins-"+(mobile?"phone":"desktop")+".png",scale:"css"});
+  await bar.click();
+  await page.locator('[data-id="$31"].match').waitFor();
+  await bar.click();
+  await page.locator('[data-id="$65"].match').waitFor();
+  await pin(31,false);
+  await pin(65,false);
+  assert.ok(await bar.isHidden());
+  assert.ok(saved && group.isPinned);
+  assert.deepEqual(messagePins,[]);
   const row=page.locator('[data-id="$31"]');
   await row.evaluate(n=>n.scrollIntoView({block:"center"}));
   const y=()=>row.evaluate(n=>n.getBoundingClientRect().top);

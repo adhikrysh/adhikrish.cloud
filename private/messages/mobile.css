@@ -1,4 +1,4 @@
-@media (max-width:720px) and (orientation:portrait) {
+@media screen {
   :root {
     --fs-body:18px;
     --fs-small:15px;
@@ -101,4 +101,29 @@
   #thread #compose textarea { padding-inline:5px; font-size:var(--fs-body) }
   main.keyboard #thread { --compose-gap:2px }
   main.keyboard #thread #compose { padding-block:0 }
+}
+
+/* Keep the same chat controls on wide screens, with room for the inbox. */
+@media (min-width:721px) and (min-height:501px) {
+  main { --chat-mobile-avatar:44px; --chat-width:clamp(330px,31vw,440px); --phone-edge:16px }
+  #thread { --chat-mobile-header:64px; --chat-pad:24px }
+  #thread > header { margin:12px 16px 0; padding-inline:12px }
+  #thread #identity .avatar { width:var(--chat-mobile-avatar); height:var(--chat-mobile-avatar) }
+  #thread #identity strong { font-size:20px }
+  #thread #compose { gap:4px }
+  #thread #compose button { min-width:var(--chat-hit); min-height:var(--chat-hit) }
+  #thread footer { --chat-pad:24px; padding-bottom:16px }
+  #thread #outbox { padding-inline:0 }
+  #thread :is(#history,#outbox) article .bubble:not(:has(.attachment,.sticker,.round-note)) {
+    max-width:min(78%,570px)
+  }
+}
+@media (pointer:coarse), (max-width:720px) {
+  dialog.context {
+    width:min(310px,100vw - 16px); margin:0;
+    max-height:calc(var(--visible-height,100dvh) - 24px);
+    border-radius:var(--chat-corner); background:var(--phone-surface);
+    border:1px solid var(--phone-edge-line)
+  }
+  dialog.context .sheet { padding:8px }
 }

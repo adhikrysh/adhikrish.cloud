@@ -70,6 +70,7 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   await page.locator("#list .row").first().click();
   const album=page.locator(".album");
   await album.waitFor();
+  await page.locator("#thread").evaluate(n=>Promise.allSettled(n.getAnimations().map(a=>a.finished)).then(()=>{}));
   assert.equal(await album.locator("article").count(),3);
   const tiles=await album.locator(".visual").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect()));
   assert.ok(Math.abs(tiles[1].y-tiles[2].y)<1,"adjacent photos share a row");
@@ -208,6 +209,23 @@ for(const mobile of [false,true]) test("album, gestures, older media and voice q
   await page.waitForFunction(()=>document.querySelector<HTMLVideoElement>(".stage video")!.paused);
   await page.keyboard.press("Escape");
   await viewer.waitFor({state:"detached"});
+  await album.locator(".photo").last().evaluate(n=>n.scrollIntoView({block:"center"}));
+  await album.locator(".photo").last().click();
+  const photo=viewer.locator(".viewer-strip > img");
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".viewer-strip:not([aria-busy]) > img")?.naturalWidth);
+  const direction=()=>photo.evaluate(n=>n.getAnimations().map(a=>a.effect?.getTiming().direction));
+  assert.deepEqual(await direction(),["normal"]);
+  await photo.evaluate(n=>Promise.all(n.getAnimations().map(a=>a.finished)).then(()=>{}));
+  await action("Close");
+  assert.deepEqual(await direction(),["reverse"]);
+  await viewer.waitFor({state:"detached"});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await album.locator(".photo").last().click();
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".viewer-strip:not([aria-busy]) > img")?.naturalWidth);
+  assert.deepEqual(await direction(),[]);
+  await action("Close");
+  await viewer.waitFor({state:"detached"});
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await album.locator(".photo").last().click();
   // A short flick exceeds the velocity threshold even though its travel
   // is much smaller than the normal dismissal distance on both screens.

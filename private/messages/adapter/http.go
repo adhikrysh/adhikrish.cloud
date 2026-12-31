@@ -37,6 +37,7 @@ func (s *Store) Serve(ctx context.Context, socket string) error {
 		respond(w, object{"connected": s.connected.Load()}, s.DB.PingContext(r.Context()))
 	})
 	mux.HandleFunc("GET /sync", s.syncRooms)
+	s.registerNewChat(mux)
 	mux.HandleFunc("PUT /rooms/{room}/send/{type}/{txn}", s.outbound)
 	mux.HandleFunc("PUT /rooms/{room}/redact/{event}/{txn}", s.outbound)
 	mux.HandleFunc("POST /rooms/{room}/read_markers", s.preferences)
@@ -116,7 +117,7 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 	target := id.EventID(r.PathValue("event"))
 	if target != "" {
 		t = event.EventRedaction
-	} else if t != event.EventMessage && t != event.EventReaction {
+	} else if t != event.EventMessage && t != event.EventReaction && t != event.EventSticker {
 		w.WriteHeader(400)
 		return
 	}
@@ -174,7 +175,7 @@ func (s *Store) outbound(w http.ResponseWriter, r *http.Request) {
 		}
 		// Delay changes to existing messages until the network confirms.
 		var pending any
-		if t != event.EventMessage || e.Content.AsMessage().RelatesTo.GetReplaceID() != "" {
+		if (t != event.EventMessage && t != event.EventSticker) || e.Content.AsMessage().RelatesTo.GetReplaceID() != "" {
 			raw, err := json.Marshal(e)
 			if err != nil {
 				return err
