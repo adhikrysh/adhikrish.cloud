@@ -321,7 +321,8 @@ footer { position:relative }
 #diagnostics header strong { font-size:var(--fs-body); color:var(--bright) }
 #sync-age, #connection-note, #typing { font-size:var(--fs-tiny) }
 #typing, #sync-age { color:var(--muted) }
-#connection-note:not(:empty) { padding-block:5px; color:var(--bad) }
+#connection-note:not(:empty) { padding-block:5px; color:var(--muted) }
+#connection-note.fault { color:var(--bad) }
 #diagnostics header button { margin-inline:auto -12px; width:var(--chat-hit); height:var(--chat-hit); border-radius:50% }
 .latency, #latency-split dl, #measurements { display:grid; grid-template-columns:1fr auto; gap:.55em }
 .latency { margin:.75em 0 .55em; color:var(--bright); font-weight:500 }
@@ -338,6 +339,7 @@ footer { position:relative }
 #measurements :is(dt,dd):nth-of-type(6) { margin-top:9px }
 #identity .chat-labels { min-width:0; text-align:left }
 #typing, #presence { display:block }
+.chat-labels .network-name { display:none }
 #presence { font-size:var(--fs-tiny); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 @media(max-width:720px), (pointer:coarse) and (max-height:500px) {
   #thread .connection { display:inline-flex }

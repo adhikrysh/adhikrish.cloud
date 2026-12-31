@@ -47,12 +47,14 @@ function render() {
   // A single send or history error belongs to that operation, not the connection.
   for(const b of buttons) {
     const state=stateFor(b.closest("#thread")?current:selected);
-    b.classList.toggle("fault",state.endsWith(" offline") || ["Offline","Inbox unavailable","Reconnecting"].includes(state));
+    b.classList.toggle("fault",state.endsWith(" offline") || ["Offline","Inbox unavailable"].includes(state));
     b.textContent=state;
     b.title=state+" · Inbox latency "+ms(request);
   }
   if(!panel.matches(":popover-open")) return;
-  get("#connection-note").textContent=!navigator.onLine?"Device offline":problem || (stream==="Reconnecting"?"Reconnecting to live updates…":"");
+  const note=get("#connection-note");
+  note.classList.toggle("fault",!navigator.onLine || !!problem);
+  note.textContent=!navigator.onLine?"Device offline":problem || (stream==="Reconnecting"?"Reconnecting to live updates…":"");
   get("#latency-value").textContent=ms(request);
   const age=lastSync===undefined?undefined:Math.floor((performance.now()-lastSync)/1000);
   get("#sync-age").textContent=age===undefined?"Awaiting inbox":age<2?"Inbox refreshed just now":

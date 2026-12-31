@@ -127,6 +127,29 @@ audio.onended=async()=>{
   load(next);
   toggle();
 };
+// Adapted from Telegram Web A (Ajaxy/telegram-tt, GPL-3.0), modified 2026-12-30.
+// https://github.com/Ajaxy/telegram-tt/blob/5ccf8da8/src/util/waveform.ts
+// Our gateway already decodes both networks. Pool dense samples before
+// smoothing so a short peak between two display positions isn't skipped.
+function interpolateArray(samples:number[],fitCount:number) {
+  const stride=samples.length/fitCount;
+  const data=stride<=1?samples:Array.from({length:fitCount},(_,i)=>{
+    let high=0;
+    const end=Math.floor((i+1)*stride);
+    for(let j=Math.floor(i*stride);j<end;j++) high=Math.max(high,samples[j]);
+    return high;
+  });
+  const count=data.length;
+  const newData=new Array<number>(count);
+  let peak=1;
+  for(let i=0;i<count;i++) {
+    const value=((data[i-1] ?? data[0])+data[i]+(data[i+1] ?? data[count-1]))/3;
+    newData[i]=value;
+    if(peak<value) peak=value;
+  }
+  return {data:newData,peak};
+}
+
 export function audioPlayer(root:HTMLElement,m:Message,index:number,failed:()=>void) {
   const file=m.attachments![index];
   root.classList.add("voice");
@@ -143,13 +166,9 @@ export function audioPlayer(root:HTMLElement,m:Message,index:number,failed:()=>v
   seek.min="0";
   seek.step="any";
   seek.setAttribute("aria-label","Seek audio");
-  const samples=file.waveform || [];
-  const peak=samples.reduce((high,s)=>Math.max(high,s),1);
-  const count=Math.min(48,samples.length);
-  for(let i=0;i<count;i++) {
+  const {data,peak}=interpolateArray(file.waveform || [],48);
+  for(const level of data) {
     const bar=el("i");
-    const level=samples.slice(Math.floor(i*samples.length/count),Math.floor((i+1)*samples.length/count))
-      .reduce((high,s)=>Math.max(high,s),0);
     bar.style.height=Math.max(10,100*level/peak)+"%";
     wave.append(bar);
   }

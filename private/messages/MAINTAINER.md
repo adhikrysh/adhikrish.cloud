@@ -170,6 +170,13 @@ profile file at display size. it does not fetch external photos.
 
 ### gestures and navigation
 
+[mobile.css](mobile.css) adapts the bubble paths and spacing from
+[Telegram Web A](https://github.com/Ajaxy/telegram-tt/tree/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/components/middle/message).
+[audio.ts](audio.ts) adapts its [waveform smoothing](https://github.com/Ajaxy/telegram-tt/blob/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/util/waveform.ts)
+for decoded samples. see [GPLv3](LICENSE-Web-A). both networks keep the same
+gateway, send queue and read rules. [connection.ts](connection.ts) keeps
+reconnects muted. offline and inbox failures still show in red.
+
 tap a quoted reply in the conversation or composer to jump to its original.
 [return](client.ts) keeps ten reading positions. swipe left on a writable
 message to reply. on an inbox row swipe right to toggle read state or left

@@ -16,6 +16,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   const release=Promise.withResolvers<void>();
   let events:ServerResponse|undefined, title="Ridge", chats=0, connections=0;
   const catchUp=Promise.withResolvers<void>();
+  const resume=Promise.withResolvers<void>();
   const openLate=Promise.withResolvers<void>();
   const requests:string[]=[];
   const server=createServer(async(req,res)=>{
@@ -26,6 +27,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
     if(path==="/events") {
       events=res;
       connections++;
+      if(connections===2) await resume.promise;
       if(connections===3) await openLate.promise;
       res.writeHead(200,{"Content-Type":"text/event-stream"});
       res.write("retry: 100\nevent: ready\ndata: "+title+"\n\n");
@@ -54,6 +56,7 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   t.after(async()=>{
     catchUp.resolve();
     release.resolve();
+    resume.resolve();
     openLate.resolve();
     server.close();
     server.closeAllConnections();
@@ -107,6 +110,10 @@ for(const mobile of [false,true]) test("cold start, update and reconnect on "+(m
   const reconnect=page.waitForRequest(r=>r.url().endsWith("/chats"));
   title="Summit";
   events!.end();
+  const status=page.locator("aside .connection").filter({hasText:"Reconnecting"});
+  await status.waitFor();
+  assert.equal(await status.evaluate(el=>el.classList.contains("fault")),false);
+  resume.resolve();
   await reconnect;
   assert.equal(await page.locator("aside .connection").textContent(),"Syncing");
   catchUp.resolve();
