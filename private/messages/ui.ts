@@ -9,9 +9,11 @@ type Message = {
   transactionID?:string;
   status?:"accepted"|"sent"|"failed"|"delivered";
   failure?:{reason:string;retryable:boolean};
-  text?:string; linkedMessageID?:string; attachments?:{fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];
+  marks?:{from:number;to:number;style:'Bold'|'Italic'|'Strike'|'Code'}[];
+  text?:string; linkedMessageID?:string; attachments?:{gif?:boolean;fileName?:string; type:string;mimeType?:string; size?:number; width?:number; height?:number; duration?:number; waveform?:number[]; voice?:boolean}[];
 };
 type Chat = {
+  messagePins?:string[];
   broadcast?:boolean; mutedUntil?:number; isPinned?:boolean; directed?:boolean; directedMessage?:Message; taggedMessage?:Message;
   avatar?:string; lastReadID?:string; canRedactOthers?:boolean; direct?:boolean; isReadOnly?:boolean; id:string; title:string; network:string; accountID:string; preview?:Message;
   lastActivity?:string; unreadCount?:number; isMarkedUnread?:boolean; isArchived?:boolean; participants?:{items:{fullName?:string;username?:string;id:string}[]};

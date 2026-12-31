@@ -19,6 +19,7 @@ test("authenticated combined inbox routes by verified portal across separate soc
       sender:self,origin_server_ts:10000-2*i+Number(network==="telegram"),content:{msgtype:"m.text",body:"report"}});
     const room={state:{events:[{type:"m.bridge",sender:bot,content:{
       bridgebot:bot,protocol:{id:network},"com.beeper.room_type.v2":"dm"}}]},
+      account_data:{events:[{type:"com.adhikrish.message_pins",content:{ids:[event(0).event_id]}}]},
       timeline:{events:[event(0)]},unread_notifications:{notification_count:1}};
     return fixture(t,jwk,async(req,res)=>{
       const u=new URL(req.url!,origin);
@@ -66,6 +67,9 @@ test("authenticated combined inbox routes by verified portal across separate soc
   assert.equal(list.items.length,2);
   assert.equal(list.items[0].id,chat);
   assert.equal(list.items[0].preview.isSender,true);
+  assert.deepEqual(list.items[0].messagePins,["$telegram0"]);
+  assert.deepEqual(list.items[1].messagePins,["$whatsapp0"]);
+  assert.equal((await post("/personal",{chat,field:"messagePin",account:"whatsapp",message:"$telegram0",value:false})).status,400);
   assert.equal((await call("/chats",{account:"whatsapp"})).items.length,1);
   assert.equal((await call("/personal",{})).drafts[chat].text,"telegram");
   const first=await call("/search",{query:"report"});

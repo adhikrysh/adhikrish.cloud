@@ -12,6 +12,7 @@ export const script = browserModule("client");
 export const ui = browserModule("ui");
 export const actions = browserModule("actions");
 const icons = {
+  smile:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 14q4 5 8 0M9 9h.1M15 9h.1",
   expand:"M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5",
   voiceCall:"M6 3h3l2 5-2.5 2.5a15 15 0 0 0 5 5L16 13l5 2v3a3 3 0 0 1-3 3A18 18 0 0 1 3 6a3 3 0 0 1 3-3Z",
   videoCall:"M5 5h9q2 0 2 2v10q0 2-2 2H5q-3 0-3-3V8q0-3 3-3ZM16 10l6-4v12l-6-4",
@@ -58,7 +59,7 @@ export const html = page({
     '<link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Messages">'+
     modules.map(name=>`<link rel="modulepreload" href="/${name}.js">`).join("")+
     '<script type="module" src="/client.js"></script>',
-  css: read("inbox.css")+"\n"+read("media.css")+"\n"+read("composer.css")+"\n"+read("browse.css")+"\n"+read("mobile.css"),
+  css: read("inbox.css")+"\n"+read("media.css")+"\n"+read("composer.css")+"\n"+read("browse.css")+"\n"+read("mobile.css")+"\n"+read("pins.css")+"\n"+read("newchat.css"),
   body: `<svg class="symbols" aria-hidden="true">${Object.entries(icons).map(([name,d]) =>
     `<symbol id="i-${name}" viewBox="0 0 24 24"><path d="${d}"/></symbol>`).join("")}</svg>
   <aside>
@@ -71,6 +72,7 @@ export const html = page({
     <nav aria-label="Streams">${["Priority","Unread","All","Archive"].map(label=>`<button data-view="${label.toLowerCase()}">${label}</button>`).join("")}</nav>
     <small hidden role="status" id="pull">Release to refresh</small>
     <div id="list" aria-label="Chats"></div>
+    <button id="new-chat" title="New chat" aria-label="New chat">${icon("edit")}</button>
   </aside>
   <section id="thread" hidden>
     <header>

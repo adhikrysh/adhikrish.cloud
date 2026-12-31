@@ -149,6 +149,15 @@ async function checkBrowse() {
   await assert.rejects(personal({account:"another",field:"pin",value:true}),Invalid);
   await assert.rejects(personal({field:"saved",message:"$otherEvent",value:true}));
   await assert.rejects(personal({field:"saved",message:"$deleted",value:true}));
+  const pin=(message:string,value=true)=>personal({field:"messagePin",message,value});
+  await assert.rejects(pin("$otherEvent"));
+  await assert.rejects(pin("$deleted"));
+  await assert.rejects(pin(""));
+  assert.deepEqual(await pin("$link"),{messagePins:["$link"]});
+  assert.deepEqual(await pin("$photo"),{messagePins:["$photo","$link"]});
+  assert.deepEqual(await pin("$link"),{messagePins:["$photo","$link"]});
+  assert.deepEqual(await pin("$link",false),{messagePins:["$photo"]});
+  assert.deepEqual(await pin("$video"),{messagePins:["$video","$photo"]});
   await personal({field:"pin",value:true});
   await personal({field:"draft",value:{text:"unsent",reply:"$photo"}});
   for(const message of ["$video","$photo","$photo"]) await personal({field:"saved",message,value:true});
@@ -163,6 +172,8 @@ async function checkPersonal() {
   assert.deepEqual(state.saved,[{chat,message:"$video"}]);
   assert.equal(state.pins[chat],true);
   assert.equal(backend.rooms.get(chat)?.isPinned,true);
+  assert.deepEqual(backend.rooms.get(chat)?.messagePins,["$video"]);
+  await backend.handle("/personal",{chat,field:"messagePin",message:"$video",value:false});
   await backend.handle("/personal",{chat,field:"draft",value:null});
   await backend.handle("/personal",{chat,field:"saved",message:"$video",value:false});
   await backend.handle("/personal",{chat,field:"pin",value:false});

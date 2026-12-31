@@ -100,6 +100,7 @@ export function sync(
     if (room.snapshot) {
       delete chat.preview;
       delete chat.mutedUntil;
+      delete chat.messagePins;
       delete chat.isArchived;
       delete chat.lastActivity;
       delete chat.avatar;
@@ -152,6 +153,7 @@ export function sync(
       }
     }
     for (const e of room.account_data?.events ?? []) {
+      if (e.type === "com.adhikrish.message_pins") chat.messagePins=e.content.ids;
       if (e.type === "com.adhikrish.pin") pins.set(chat,e.content.pinned);
       if (e.type === "m.tag") {
         if (e.content.tags?.["m.favourite"]) favourites.add(chat);

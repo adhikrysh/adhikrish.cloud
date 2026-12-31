@@ -27,7 +27,8 @@ browser                        static files from Cloudflare
 | `/chats`, `/events` | one `/sync` cursor per account, one browser event stream |
 | `/messages`, `/context`, `/search` | chronological pages, neighbors, SQLite full-text matches |
 | `/browse` | [filtered history](adapter/queries.go) by chat, sender, date, words and type |
-| `/personal` | [drafts, local pin overrides and saved message references](adapter/personal.go) |
+| `/personal` | [drafts, private chat and message pins, bookmarks](adapter/personal.go) |
+| `/resolve`, `/start` | [look up a recipient on one account](adapter/newchat.go), then open a DM with its two-minute preview token |
 | `/send`, `/edit`, `/react`, `/delete` | an operation with a unique transaction ID |
 | `/upload`, `/media` | local bytes, including range requests for playback |
 | `/privacy`, `/presence` | read-only WhatsApp settings and short-lived direct chat presence |
@@ -108,10 +109,17 @@ after ten seconds the user can dismiss the placeholder without resending.
 show the inbox text or load its sticker or small photo alongside history.
 rapid reopens share a pending page until the chat, target or sync changes.
 skip this preview on jumps to a specific message or unread marker.
-history replaces the preview.
+history replaces the preview. [the browser](client.ts) keeps up to eight recent
+timelines in memory. it mounts a moving window of 160 messages plus album
+edges and restores the visible row before fetching another page.
+“pin for me” stores message IDs per room across devices. it never changes
+the network’s pins. tap the banner to jump and cycle through pins.
 
 on phones tap the clip for photos and videos. hold for the [attachment menu](composer.ts).
-pending files stay with the original draft. hold a bubble for actions including copy.
+[the symbol picker](symbols.ts) uses emoji and media already loaded in the
+current chat. it sends static stickers and GIFs without third-party searches.
+selection formatting keeps a plain-text fallback. formatting on unsent drafts
+stays in memory. pending files stay with the original draft. hold a bubble for actions including copy.
 
 in-app alerts default to priority. the authenticated [event stream](sync.ts)
 includes the chat ID, priority and preview. later chatter does not inherit
@@ -170,17 +178,22 @@ profile file at display size. it does not fetch external photos.
 
 ### gestures and navigation
 
-[mobile.css](mobile.css) adapts the bubble paths and spacing from
+[mobile.css](mobile.css) styles desktop and phone and adapts the bubble paths and spacing from
 [Telegram Web A](https://github.com/Ajaxy/telegram-tt/tree/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/components/middle/message).
 [audio.ts](audio.ts) adapts its [waveform smoothing](https://github.com/Ajaxy/telegram-tt/blob/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/util/waveform.ts)
 for decoded samples. see [GPLv3](LICENSE-Web-A). both networks keep the same
 gateway, send queue and read rules. [connection.ts](connection.ts) keeps
 reconnects muted. offline and inbox failures still show in red.
 
+Web A adaptations at the revision above include the scrolling window and
+pane motion in [client.ts](client.ts), pin indicator, menu positioning and
+swipe handling in [actions.ts](actions.ts), thumbnail geometry in
+[viewer.ts](viewer.ts), and grid corners and dropped files in [symbols.ts](symbols.ts).
+
 tap a quoted reply in the conversation or composer to jump to its original.
 [return](client.ts) keeps ten reading positions. swipe left on a writable
-message to reply. on an inbox row swipe right to toggle read state or left
-to archive or restore. [release](actions.ts) past the highlighted threshold
+message to reply. on an inbox row swipe right to archive or restore, left
+to pin or unpin. [release](actions.ts) past the highlighted threshold
 to commit. archive and restore offer undo for six seconds after confirmation.
 
 [drag a photo](viewer.ts) sideways to browse or vertically to dismiss.

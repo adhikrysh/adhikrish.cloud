@@ -46,7 +46,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   const history: (Omit<ReturnType<typeof message>,"content"> & {content:Record<string,any>;unsigned?:Record<string,any>})[] = [
     ...Array.from({length:12},(_,i)=>message("earlier"+i,i===10?"I checked the forecast.":i===11?"Looks like clear skies.":"Earlier "+i,(i-30)*120000)),
     message("voiceCall","Incoming voice call. Use the WhatsApp app to answer.",-1470000,false,{"com.beeper.action_message":{type:"call",call_type:"voice"}}),
-    message("plain","Can we switch to video?",-1390000),
+    message("plain","Can we switch to video?",-1390000,false,{format:"org.matrix.custom.html",formatted_body:"Can we switch to <em>video</em>?"}),
     message("videoCall","Incoming video call. Use the WhatsApp app to answer.",-1100000,false,{"com.beeper.action_message":{type:"call",call_type:"video"}}),
     ...lines.map((line,i)=>({...message(String(i),line,(i-6)*120000,i%2===1,
       i===3 ? {"m.relates_to":{"m.in_reply_to":{event_id:"$2"}}} : {}),unsigned:i===1?{transaction_id:"pending"}:i===4?{sender_deleted:true,"m.relations":{"m.replace":{content:{"m.new_content":{msgtype:"m.text",body:"Meet at platform five?"}}}}}:undefined})),
@@ -56,7 +56,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
         msgtype:"m.image",body:"sticker.png",url:"mxc://messages.invalid/sticker",info:{w:96,h:96,mimetype:"image/png"}
       }}}}}},
     {...message("changed","Before",0),unsigned:{"m.relations":{"m.replace":{origin_server_ts:now,
-      content:{"m.new_content":{msgtype:"m.text",body:"After"}}}}}},
+      content:{"m.new_content":{msgtype:"m.text",body:"After",format:"org.matrix.custom.html",formatted_body:"<strong>Something else</strong>"}}}}}},
     message("file","route.pdf",1,false,{msgtype:"m.file",url:"mxc://messages.invalid/route",info:{mimetype:"application/pdf",size:132000}}),
     message("photo","This is the view from the trail.",2,false,{msgtype:"m.image",filename:"lake.jpg",url:"mxc://messages.invalid/photo",info:{w:800,h:450,mimetype:"image/jpeg"}}),
     {...message("answer","Let’s get there before sunset.",3),sender:"@whatsapp_lid-42:messages.invalid"},
@@ -94,7 +94,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   let signalEvent:object|undefined, requestFailed=false;
   let otherChanged=false;
   let wake: (()=>void)|undefined;
-  const sent: Array<{body:string;url?:string;"m.relates_to"?:{"m.in_reply_to"?:{event_id:string}}}> = [];
+  const sent: Array<{body:string;formatted_body?:string;info?:Record<string,unknown>;url?:string;"m.relates_to"?:{"m.in_reply_to"?:{event_id:string}}}> = [];
   const unexpected:string[]=[];
   const transactions:string[]=[];
   let redactions=0,editAttempts=0;
@@ -236,6 +236,10 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
       history.splice(history.findIndex(m=>m.event_id==="$mine"),1);
       return json({event_id:"$deleted"});
     }
+    if(path==="/rooms/"+first+"/send/m.sticker/sticker") {
+      assert.equal(JSON.parse(body).url,"mxc://messages.invalid/sticker");
+      return json({event_id:"$sentSticker"});
+    }
     if(path.startsWith("/rooms/"+first+"/send/m.room.message/")) {
       assert.equal(req.method,"PUT");
       const content=JSON.parse(body);
@@ -361,7 +365,7 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await article("plan").waitFor();
   assert.equal(readerRequests,0);
   assert.equal(await page.locator("#presence").isVisible(),false);
-  assert.equal(await page.locator("#identity .network-name").isVisible(),mobile);
+  assert.equal(await page.locator("#identity .network-name").isVisible(),true);
   assert.ok(await page.evaluate(()=>{
     const center=(s:string)=>{ const r=document.querySelector(s)!.getBoundingClientRect();return r.top+r.height/2; };
     const title=center("#identity .chat-labels");
@@ -391,6 +395,8 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   assert.equal(await article("restored").locator(".sticker").count(),1);
   assert.doesNotMatch(await article("restored").locator("time").innerText(),/edited/);
   assert.match(await article("changed").innerText(),/After/);
+  assert.equal(await article("changed").locator(".style-Bold").count(),0);
+  assert.equal(await article("plain").locator(".style-Italic").textContent(),"video");
   assert.match(await article("changed").locator("time").innerText(),/edited/);
   await page.locator("#presence").filter({hasText:"online"}).waitFor();
   assert.equal(await article("1").locator(".delivery.accepted").count(),1,"local send awaiting confirmation");
@@ -459,6 +465,8 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await action("Open photo");
   const image=page.locator(".stage img");
   await page.waitForFunction(()=>document.querySelector<HTMLImageElement>(".stage img")?.naturalWidth);
+  // The opening transition starts at the source photo's bounds.
+  await image.evaluate(n=>Promise.allSettled(n.getAnimations().map(a=>a.finished)).then(()=>{}));
   const imageBounds=(await image.boundingBox())!;
   assert.equal(imageBounds.height,page.viewportSize()!.height);
   await action("Zoom in");
@@ -719,6 +727,17 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await page.getByText(/WhatsApp connection on the internal node/).waitFor();
   assert.equal(await page.getByText(/never display this/).count(),0);
   await shot("failure-details");
+  const rich={chat:first,transactionID:"rich",text:"<tag>& ok",marks:[{style:"Bold",from:0,to:5}]};
+  assert.equal((await post("/send",owner,rich)).status,200);
+  assert.equal(sent.at(-1)?.body,rich.text);
+  assert.equal(sent.at(-1)?.formatted_body,"<strong>&lt;tag&gt;</strong>&amp; ok");
+  assert.equal((await post("/send",owner,{...rich,marks:[{style:"script",from:0,to:5}]})).status,400);
+  const stickerFile={fileName:"s.png",mimeType:"image/png",type:"sticker",size:100,uploadID:"mxc://messages.invalid/sticker"};
+  const stickerSend={chat:first,transactionID:"sticker",text:"",attachment:stickerFile};
+  assert.equal((await post("/send",owner,{...stickerSend,text:"caption"})).status,400);
+  assert.equal((await post("/send",owner,stickerSend)).status,200);
+  assert.equal((await post("/send",owner,{...stickerSend,transactionID:"gif",attachment:{...stickerFile,type:"gif",mimeType:"video/mp4",fileName:"g.mp4"}})).status,200);
+  assert.equal(sent.at(-1)?.info?.["fi.mau.gif"],true);
   assert.deepEqual(errors,[]);
   assert.deepEqual(unexpected,[]);
 });

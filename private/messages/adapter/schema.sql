@@ -63,6 +63,20 @@ BEGIN
  DELETE FROM account WHERE room=NEW.room AND kind='com.adhikrish.pin';
 END;
 
+-- These IDs never become network pin events. Existing databases already
+-- have clear_personal_* triggers, so add the new cleanup independently.
+CREATE TRIGGER IF NOT EXISTS clear_message_pin AFTER UPDATE OF redacted,raw ON events
+WHEN NEW.redacted=1 OR json_extract(NEW.raw,'$.unsigned.sender_deleted')=1
+BEGIN
+ UPDATE account SET raw=json_set(raw,'$.ids',
+   json((SELECT json_group_array(value) FROM json_each(account.raw,'$.ids') WHERE value<>NEW.id)))
+ WHERE room=NEW.room AND kind='com.adhikrish.message_pins';
+END;
+CREATE TRIGGER IF NOT EXISTS clear_room_message_pins AFTER UPDATE OF deleted ON conversations WHEN NEW.deleted=1
+BEGIN
+ DELETE FROM account WHERE room=NEW.room AND kind='com.adhikrish.message_pins';
+END;
+
 -- Explicit remote reads are per message and participant. "receipts" above
 -- only tracks a user's position in a room and cannot answer who read what.
 CREATE TABLE IF NOT EXISTS remote_reads(
