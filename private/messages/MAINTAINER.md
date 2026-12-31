@@ -81,6 +81,12 @@ by account, chat, sender and message ID. the third sync cursor carries read
 changes without rebuilding rooms. [presence](adapter/cmd/whatsapp/presence.go)
 expires in memory. an empty result means unknown.
 
+[Telegram DMs](adapter/telegram.go) track how far the other person has read
+by native message ID. [the index](adapter/telegram.sql) applies that position
+to outgoing messages, including late history. startup recovers only receipts
+that match the peer, room and account. no read time is inferred. the same
+read updates drive both networks’ ticks independently of our own unread state.
+
 [sender revokes](adapter/intent.go) flag previously received incoming text.
 show its latest valid edit in dark red. keep normal redaction for media,
 expiring messages, owner deletions and unverified actors. this cannot recover

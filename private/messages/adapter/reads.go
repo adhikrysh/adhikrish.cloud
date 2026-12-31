@@ -71,7 +71,11 @@ func (s *Store) readers(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, err)
 			return
 		}
-		list = append(list, object{"id": reader, "name": name, "ts": ts})
+		entry := object{"id": reader, "name": name}
+		if ts > 0 {
+			entry["ts"] = ts
+		}
+		list = append(list, entry)
 	}
 	respond(w, object{"readers": list}, rows.Err())
 }

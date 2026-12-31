@@ -130,6 +130,9 @@ func start(ctx context.Context, br *bridgev2.Bridge, s *adapter.Store, observe O
 			}
 		}
 	}
+	if err := s.RecoverTelegramReads(ctx); err != nil {
+		return err
+	}
 	br.StartLoginsForUsers(ctx, active)
 	go br.PostStart(ctx)
 	return nil
