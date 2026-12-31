@@ -39,6 +39,8 @@ test(network+" long chats slide, reopen from memory and return to the latest",as
   const open=async(title:string)=>page.locator("#list .row").filter({hasText:title}).click();
   const log=page.locator("#history");
   await open("Lake");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),page.viewportSize()!.width,
+    "the opening pane must stay inside the window");
   await log.locator('[data-id="m399"]').waitFor();
   for(let end=350;end>0;end-=50) {
     await log.evaluate(n=>{ n.scrollTop=0; });

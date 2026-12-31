@@ -186,7 +186,7 @@ gateway, send queue and read rules. [connection.ts](connection.ts) keeps
 reconnects muted. offline and inbox failures still show in red.
 
 Web A adaptations at the revision above include the scrolling window and
-pane motion in [client.ts](client.ts), pin indicator, menu positioning and
+pane motion in [client.ts](client.ts) clipped to the window by [inbox.css](inbox.css), pin indicator, menu positioning and
 swipe handling in [actions.ts](actions.ts), thumbnail geometry in
 [viewer.ts](viewer.ts), and grid corners and dropped files in [symbols.ts](symbols.ts).
 

@@ -1,7 +1,7 @@
 [hidden], .symbols, #thread:not([hidden]) ~ #empty { display:none !important }
 body { --bg:var(--chat-black); padding:0; color:var(--text); background:var(--bg); font-size:var(--fs-body); line-height:1.45; color-scheme:dark }
 .reading { max-width:none }
-main { margin:0; display:grid; grid-template-columns:var(--chat-width) minmax(0,1fr); height:100dvh; padding-top:var(--app-top) }
+main { margin:0; overflow-x:clip; display:grid; grid-template-columns:var(--chat-width) minmax(0,1fr); height:100dvh; padding-top:var(--app-top) }
 aside, #thread { display:flex; flex-direction:column; min-height:0; min-width:0 }
 button, textarea, input { font:inherit; letter-spacing:inherit; color:inherit; border:0; background:none; min-width:0 }
 button { cursor:pointer; display:inline-flex; justify-content:center; align-items:center; gap:8px; border-radius:10px; padding:9px; color:var(--muted); flex-shrink:0 }
