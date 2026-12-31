@@ -546,7 +546,7 @@ function header() {
   const presence=el("small");
   presence.id="presence";
   presence.hidden=true;
-  labels.append(el("strong",c.title),typing,presence);
+  labels.append(el("strong",c.title),typing,presence,el("small",c.network,"network-name"));
   caption.append(avatar(c),labels);
   const details=button("Conversation details",()=>{
     const c=active!;

@@ -27,7 +27,12 @@ func (i *intent) SendMessage(ctx context.Context, r id.RoomID, t event.Type, c *
 		}
 	}
 	retain := t == event.EventRedaction && i.senderRevoke(ctx, c, x)
-	if err := i.write(ctx, func(tx *sql.Tx) error { return insertEvent(tx, e, retain) }); err != nil {
+	if err := i.write(ctx, func(tx *sql.Tx) error {
+		if err := insertEvent(tx, e, retain); err != nil || x == nil {
+			return err
+		}
+		return i.telegramOutgoing(tx, r, e.ID, x.StreamOrder)
+	}); err != nil {
 		return nil, err
 	}
 	return &mx.RespSendEvent{EventID: e.ID}, nil

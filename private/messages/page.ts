@@ -54,10 +54,11 @@ export const manifest = JSON.stringify({name:"Messages",short_name:"Messages",st
 export const html = page({
   design: { base: read("../../design/base.css")+"\n"+read("base.css"), list: read("../../design/list.css") },
   title: "Messages", nav:"", viewport: ", viewport-fit=cover",
-  head: '<link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Messages">'+
+  head: '<!-- Includes adaptations of Telegram Web A (GPL-3.0). Source and license: https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/messages -->'+
+    '<link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Messages">'+
     modules.map(name=>`<link rel="modulepreload" href="/${name}.js">`).join("")+
     '<script type="module" src="/client.js"></script>',
-  css: read("inbox.css")+"\n"+read("media.css")+"\n"+read("composer.css")+"\n"+read("browse.css"),
+  css: read("inbox.css")+"\n"+read("media.css")+"\n"+read("composer.css")+"\n"+read("browse.css")+"\n"+read("mobile.css"),
   body: `<svg class="symbols" aria-hidden="true">${Object.entries(icons).map(([name,d]) =>
     `<symbol id="i-${name}" viewBox="0 0 24 24"><path d="${d}"/></symbol>`).join("")}</svg>
   <aside>

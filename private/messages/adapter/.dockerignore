@@ -3,6 +3,7 @@
 !go.sum
 !*.go
 !schema.sql
+!telegram.sql
 !runner/
 !runner/*.go
 !cmd/

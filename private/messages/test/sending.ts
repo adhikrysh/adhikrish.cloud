@@ -266,10 +266,12 @@ for(const engine of [webkit, chromium]) test(engine.name()+" photo caption, queu
   await page.mouse.move(x,y);
   await page.mouse.down();
   await page.mouse.move(last.x+last.width/2,y,{steps:8});
-  await page.waitForFunction(()=>{
-    const rows=document.querySelectorAll("#attached .draft-file");
-    return rows[1].getBoundingClientRect().left<25 && rows[0].getBoundingClientRect().left>220;
-  });
+  // Check the actual drop positions rather than a fixed phone width.
+  await page.waitForFunction(({first,last})=>{
+    const rows=document.querySelectorAll("#attached .draft-open");
+    return Math.abs(rows[1].getBoundingClientRect().left-first)<2 &&
+      Math.abs(rows[0].getBoundingClientRect().left-last)<2;
+  },{first:first.x,last:last.x});
   await shot("drag");
   await page.mouse.up();
   assert.equal(await page.locator("#attached img").last().getAttribute("src"),src);
@@ -415,12 +417,24 @@ for(const mobile of [false,true]) test("mixed inbox routes same-name chats, uplo
   assert.deepEqual(errors,[]);
 });
 
-for(const engine of [webkit,chromium]) for(const length of [1,40]) test(engine.name()+" one stable bubble through send and sync after "+length+" rows",async t=>{
+for(const engine of [webkit,chromium]) for(const network of ["WhatsApp","Telegram"]) for(const length of [1,40])
+test(engine.name()+" "+network+" one stable bubble through send and sync after "+length+" rows",async t=>{
   const browser=await engine.launch();
   t.after(()=>browser.close());
   const page=await browser.newPage(devices["iPhone 13"]);
   page.setDefaultTimeout(5000);
-  const chat={id:"river",accountID:"whatsapp",direct:true,title:"Mira",network:"WhatsApp"};
+  const chat={id:"river",accountID:network.toLowerCase(),direct:true,title:"Mira",network,unreadCount:1};
+  const stateWrites:unknown[]=[];
+  await page.addInitScript(()=>{
+    window.EventSource=class extends EventSource {
+      constructor(url:string|URL,options?:EventSourceInit) {
+        super(url,options);
+        document.addEventListener("simulateReads",e=>{
+          this.dispatchEvent(new MessageEvent("reads",{data:(e as CustomEvent).detail}));
+        });
+      }
+    };
+  });
   const text="Friday works";
   const earlier=Array.from({length},(_,i)=>({chatID:chat.id,id:"$before"+i,text:"Earlier "+i,timestamp:new Date(Date.now()-50000+i).toISOString()}));
   const echoes:{id:string;chatID:string;transactionID:string;text:string;isSender:boolean;status:string;timestamp:string}[]=[];
@@ -430,9 +444,10 @@ for(const engine of [webkit,chromium]) for(const length of [1,40]) test(engine.n
     const asset=assets.get(path);
     if(asset) return route.fulfill({body:asset[0],contentType:asset[1],headers:{"Content-Security-Policy":csp}});
     if(path==="/events") return route.fulfill({status:204});
-    if(path==="/accounts") return route.fulfill({json:[{accountID:"whatsapp",bridge:{type:"WhatsApp"},status:"connected"}]});
+    if(path==="/accounts") return route.fulfill({json:[{accountID:chat.accountID,bridge:{type:network},status:"connected"}]});
     if(path==="/chats") return route.fulfill({json:{items:[chat],activeChat:chat}});
     if(path==="/personal") return route.fulfill({json:{drafts:{},saved:[],pins:{}}});
+    if(path==="/state") stateWrites.push(req.postDataJSON());
     if(path==="/send") {
       const {transactionID,chat:chatID,text}=req.postDataJSON();
       const i=echoes.length, id="$sent"+i;
@@ -481,8 +496,16 @@ for(const engine of [webkit,chromium]) for(const length of [1,40]) test(engine.n
     await page.locator("#outbox article").waitFor({state:"detached"});
     samples.push(await page.evaluate(()=>new Promise<number[][][]>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve((window as any).stopSampling()))))));
   }
+  // A peer reading our first message must not clear our own unread state,
+  // mark the second one read, or leak a same-ID receipt across rooms.
+  const reads=[{chat:"other",message:"$sent1",count:1},{chat:chat.id,message:"$sent0",count:1}];
+  await page.evaluate(updates=>document.dispatchEvent(new CustomEvent("simulateReads",{detail:JSON.stringify(updates)})),reads);
+  await page.locator('#history [data-id="$sent0"] .delivery.read[aria-label="Read"]').waitFor();
+  await page.locator('#history [data-id="$sent1"] .delivery.sent[aria-label="Sent"]').waitFor();
+  assert.equal(await page.locator("#list .row.unread").count(),1);
+  assert.deepEqual(stateWrites,[],"only the adapter can automatically advance the read marker");
   mkdirSync("test/artifacts",{recursive:true});
-  writeFileSync("test/artifacts/frames-"+engine.name()+"-"+length+".json",JSON.stringify(samples));
+  writeFileSync("test/artifacts/frames-"+chat.accountID+"-"+engine.name()+"-"+length+".json",JSON.stringify(samples));
   t.diagnostic(JSON.stringify(samples.map(frames=>[...new Set(frames.map(frame=>JSON.stringify(frame)))])));
   assert.deepEqual(echoes.map(e=>e.text),[text,text]);
   assert.equal(new Set(echoes.map(e=>e.transactionID)).size,2);

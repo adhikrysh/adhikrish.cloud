@@ -88,6 +88,11 @@ func (s *Store) Start(ctx context.Context) error {
 	if s.br == nil {
 		return s.DB.PingContext(ctx)
 	}
+	if s.br.Network.GetName().NetworkID == "telegram" {
+		if _, err := s.DB.ExecContext(ctx, telegramSchema); err != nil {
+			return err
+		}
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT e.room,e.id FROM sends s JOIN events e ON e.id=s.event_id
  WHERE s.status='SUCCESS' AND e.kind='m.reaction' AND e.sender=? AND e.redacted=0
@@ -138,8 +143,14 @@ func (s *Store) ParseGhostMXID(u id.UserID) (n.UserID, bool) {
 	raw, err := id.DecodeUserLocalpart(strings.TrimSuffix(strings.TrimPrefix(name, pre), post))
 	return n.UserID(raw), err == nil && raw != ""
 }
-func (s *Store) BotIntent() b.MatrixAPI             { return &intent{s, s.bot} }
-func (s *Store) GhostIntent(u n.UserID) b.MatrixAPI { return &intent{s, s.FormatGhostMXID(u)} }
+func (s *Store) BotIntent() b.MatrixAPI { return &intent{s, s.bot} }
+func (s *Store) GhostIntent(u n.UserID) b.MatrixAPI {
+	i := &intent{s, s.FormatGhostMXID(u)}
+	if s.br != nil && s.br.Network.GetName().NetworkID == "telegram" {
+		return telegramPeer{i}
+	}
+	return i
+}
 func (s *Store) NewUserIntent(_ context.Context, u id.UserID, token string) (b.MatrixAPI, string, error) {
 	if u != s.Owner {
 		return nil, "", errors.New("unknown local account")
@@ -204,6 +215,9 @@ func (s *Store) SendMessageStatus(ctx context.Context, st *b.MessageStatus, info
 			return insert(tx, &e)
 		}
 		// Only an acknowledged new message advances the local read position.
+		if err = s.telegramOutgoing(tx, info.RoomID, info.SourceEventID, info.StreamOrder); err != nil {
+			return err
+		}
 		confirmed = true
 		return (&intent{s, s.Owner}).markRead(tx, info.RoomID, info.SourceEventID, time.Now())
 	})
@@ -356,13 +370,18 @@ func (s *Store) BatchSend(ctx context.Context, r id.RoomID, req *mx.ReqBeeperBat
 	result := &mx.RespBeeperBatchSend{}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var newest *event.Event
-		for _, e := range req.Events {
+		for idx, e := range req.Events {
 			if e == nil || e.ID == "" {
 				return errors.New("missing batch event ID")
 			}
 			e.RoomID = r
 			if err := insert(tx, e); err != nil {
 				return err
+			}
+			if idx < len(extras) && extras[idx] != nil {
+				if err := s.telegramOutgoing(tx, r, e.ID, extras[idx].StreamOrder); err != nil {
+					return err
+				}
 			}
 			result.EventIDs = append(result.EventIDs, e.ID)
 			if newest == nil || e.Timestamp > newest.Timestamp {

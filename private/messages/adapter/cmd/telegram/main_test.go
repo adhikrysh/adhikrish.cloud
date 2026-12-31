@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-telegram/pkg/connector"
+	mx "maunium.net/go/mautrix"
 	b "maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	n "maunium.net/go/mautrix/bridgev2/networkid"
@@ -59,7 +60,7 @@ func (*fixture) HandleMatrixMessage(_ context.Context, m *b.MatrixMessage) (*b.M
 	if m.Content.Body == "failed" {
 		return nil, errors.New("fixture")
 	}
-	return &b.MatrixMessageResponse{DB: &database.Message{ID: "42", SenderID: "100", Timestamp: time.Now()}}, nil
+	return &b.MatrixMessageResponse{DB: &database.Message{ID: "42", SenderID: "100", Timestamp: time.Now()}, StreamOrder: 42}, nil
 }
 func (f *fixture) HandleMatrixReadReceipt(_ context.Context, m *b.MatrixReadReceipt) error {
 	f.reads <- m
@@ -237,5 +238,112 @@ func TestTelegram(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("missing Telegram receipt")
 	}
+	var cursor struct {
+		Next string `json:"next_batch"`
+	}
+	request("GET", "/sync", "", 200, &cursor)
+	receipt := func(peer n.UserID, target n.MessageID, maxID int64) {
+		t.Helper()
+		r := login.QueueRemoteEvent(&simplevent.Receipt{
+			EventMeta:  simplevent.EventMeta{Type: b.RemoteEventReadReceipt, PortalKey: n.PortalKey{ID: "user:200", Receiver: "100"}, Sender: b.EventSender{Sender: peer, SenderLogin: n.UserLoginID(peer)}},
+			LastTarget: target, ReadUpToStreamOrder: maxID,
+		})
+		if !r.Queued && !r.Success {
+			t.Fatal("queue Telegram read")
+		}
+	}
+	var sent string
+	if err = br.DB.RawDB.QueryRow("SELECT mxid FROM message WHERE id='42'").Scan(&sent); err != nil {
+		t.Fatal(err)
+	}
+	expectRead := func(want string) {
+		t.Helper()
+		var update struct {
+			Next  string `json:"next_batch"`
+			Reads []struct {
+				Room, ID string
+				Count    int `json:"read_count"`
+			} `json:"read_updates"`
+		}
+		request("GET", "/sync?timeout=1500&since="+cursor.Next, "", 200, &update)
+		if len(update.Reads) != 1 || update.Reads[0].ID != want || update.Reads[0].Room != dm || update.Reads[0].Count != 1 {
+			t.Fatalf("want only %s read live, got %+v", want, update)
+		}
+		cursor.Next = update.Next
+	}
+	receipt("200", "42", 42)
+	expectRead(sent)
+	// Recreate the old store shape. Recovery must reject another peer and
+	// use only the original connector mapping for this DM and login.
+	if _, err = s.DB.Exec("DELETE FROM remote_reads; DELETE FROM telegram_outgoing; DELETE FROM telegram_positions"); err != nil {
+		t.Fatal(err)
+	}
+	recoverPeer := func(peer string) {
+		t.Helper()
+		if _, err = s.DB.Exec("INSERT INTO receipts VALUES(?,?,?,1)", dm, peer, sent); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.RecoverTelegramReads(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recoverPeer("@telegram_999:messages.invalid")
+	var count int
+	if err = s.DB.QueryRow("SELECT count(*) FROM remote_reads").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("another peer recovered a read: %d %v", count, err)
+	}
+	recoverPeer("@telegram_200:messages.invalid")
+	expectRead(sent)
+	// Same timestamp for a late history item and two newer messages. Only
+	// native order distinguishes them. The next target (44) is absent.
+	history := func(name id.EventID, order int64) {
+		t.Helper()
+		_, err := s.BatchSend(ctx, id.RoomID(dm), &mx.ReqBeeperBatchSend{Events: []*event.Event{{
+			ID: name, Sender: s.TelegramSelf, Type: event.EventMessage, Timestamp: 1234567,
+			Content: event.Content{Parsed: &event.MessageEventContent{MsgType: event.MsgText, Body: string(name)}},
+		}}}, []*b.MatrixSendExtra{{StreamOrder: order}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	history("$before", 43)
+	history("$after", 45)
+	request("GET", "/sync", "", 200, &cursor)
+	receipt("999", "50", 50)
+	receipt("200", "41", 41)
+	receipt("200", "44", 44)
+	expectRead("$before")
+	history("$late", 40)
+	expectRead("$late")
+	var page struct {
+		Chunk []struct {
+			ID    string `json:"event_id"`
+			Count int    `json:"read_count"`
+		}
+	}
+	request("GET", base+"/messages", "", 200, &page)
+	read := map[string]int{}
+	for _, e := range page.Chunk {
+		if e.Count != 0 {
+			read[e.ID] = e.Count
+		}
+	}
+	if len(page.Chunk) != 6 || len(read) != 3 || read[sent] != 1 || read["$before"] != 1 || read["$late"] != 1 {
+		t.Fatalf("unexpected Telegram history %+v", page)
+	}
+	var details struct {
+		Readers []struct {
+			ID string
+			TS *int64
+		}
+	}
+	request("GET", base+"/event/"+sent+"/readers", "", 200, &details)
+	if len(details.Readers) != 1 || details.Readers[0].ID != "@telegram_200:messages.invalid" || details.Readers[0].TS != nil {
+		t.Fatalf("invented read time or wrong peer %+v", details)
+	}
+	if len(remote.reads) != 0 {
+		t.Fatal("peer receipt sent an owner read")
+	}
+	t.Log("verified mapped and missing Telegram targets, recovery, wrong peer, late history and read updates")
 	t.Log("verified self, DM, mention, supergroup, broadcast, failed and confirmed replies")
 }

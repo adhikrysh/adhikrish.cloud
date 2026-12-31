@@ -361,11 +361,12 @@ for (const mobile of [false, true]) test("WhatsApp via Access and the adapter on
   await article("plan").waitFor();
   assert.equal(readerRequests,0);
   assert.equal(await page.locator("#presence").isVisible(),false);
+  assert.equal(await page.locator("#identity .network-name").isVisible(),mobile);
   assert.ok(await page.evaluate(()=>{
     const center=(s:string)=>{ const r=document.querySelector(s)!.getBoundingClientRect();return r.top+r.height/2; };
-    const title=center("#identity strong");
+    const title=center("#identity .chat-labels");
     return ["#identity .avatar","#actions button"].every(s=>Math.abs(center(s)-title)<2);
-  }),"single line header controls must share one center line");
+  }),"header controls must share one center line");
   await shot("group-reads");
   await action("Read by 2");
   await page.locator(".reader-list time").first().waitFor();

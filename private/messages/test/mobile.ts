@@ -165,10 +165,11 @@ for(const engine of [webkit,chromium]) test(engine.name()+" phone keeps the read
     Object.defineProperty(visualViewport!,"offsetTop",{configurable:true,value:y});
     visualViewport!.dispatchEvent(new Event("scroll"));
   },top);
+  const headerY=(await page.locator("#thread header").boundingBox())!.y;
   await pan(67);
   await resize(395);
   assert.ok(Math.abs(await gap()-4)<=1);
-  assert.ok(Math.abs((await page.locator("#thread header").boundingBox())!.y-67)<=1);
+  assert.ok(Math.abs((await page.locator("#thread header").boundingBox())!.y-headerY-67)<=1);
   assert.ok(Math.abs(await bottom())<=1);
   await pan(0);
   await resize(852);
