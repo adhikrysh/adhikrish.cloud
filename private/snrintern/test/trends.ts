@@ -134,7 +134,7 @@ await Promise.all(([["desktop", chromium, { viewport: { width: 1280, height: 900
   await page.waitForTimeout(300);
   assert.match(await page.locator(".shown .chart h2").innerText(), /^pull up\s*12 reps up 20%\s*usually 10 reps$/);
   const lifted = async () => (await page.locator(".facts span").allInnerTexts()).join("; ");
-  const dated = (n: number) => { const d = ago(n); return `${["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}`; };
+  const dated = (n: number) => { const d = ago(n); return `${["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}${d.slice(0,4) === today.slice(0,4) ? "" : " " + d.slice(0,4)}`; };
   // each fact in reps, the number it's judged by, with the sets as they were beside it
   assert.equal(await lifted(), `${dated(3)}, 12 reps: 25 added × 6, bodyweight × 11; usually 10 reps: 10 on ${dated(10)}; best 12 reps: 25 added × 6, ${dated(3)}`, name);
   // only his own weight: the heaviest set is the most reps. 8 against the 12 and 10 before it

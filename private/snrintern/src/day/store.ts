@@ -81,6 +81,18 @@ export class Store {
       save: async () => { const row = await this.request("PATCH", `/${this.real(id)}`, change); return (items) => replace(this.real(id), row)(renamed(this.real(id), row.title)(items)); },
     });
   }
+  deleteTask(id: number) {
+    if (this.find(id)?.level !== "day") return;
+    const remove: Edit = (items) => items.filter(t => t.id !== this.real(id));
+    this.push({
+      show: remove,
+      save: async () => {
+        const key = this.real(id);
+        if (key > 0) await this.request("DELETE", `/${key}`);
+        return remove;
+      },
+    });
+  }
   add(fields: Omit<Task, "id">): number {
     const id = this.next--;
     this.push({

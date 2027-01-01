@@ -9,8 +9,8 @@
 
 /* which days he trained */
 .sports { display: flex; flex-wrap: wrap; gap: 6px; }
-.sports button { padding: 2px 14px; border: 0; border-radius: 999px; background: none; box-shadow: inset 0 0 0 1px var(--line); font: inherit; font-size: var(--fs-small); color: var(--muted); cursor: pointer; }
-.sports button:hover { color: var(--hover); } .sports button[aria-pressed=true] { background: var(--text); box-shadow: none; color: var(--bg); }
+.sports button { padding: var(--graph-inset) var(--lib-pad); border: 0; border-radius: var(--action-radius); background: none; font: inherit; font-size: var(--fs-small); color: var(--muted); cursor: pointer; }
+.sports button:is(:hover,:focus-visible) { background:var(--surface); color:var(--bright); } .sports button[aria-pressed=true] { background:var(--raised); color:var(--bright); }
 .days-line { margin-top: 24px; }
 .pills { display: flex; gap: 1.2px; height: 36px; outline: 0; cursor: pointer; touch-action: pan-y; }
 .pills i { flex: 1; border-radius: 2px; background: var(--raised); transition: background 140ms, transform 140ms; }

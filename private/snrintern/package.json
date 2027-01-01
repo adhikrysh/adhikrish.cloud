@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit && tsc --noEmit -p src/day && tsc --noEmit -p src/people && tsc --noEmit -p src/bets && tsc --noEmit -p src/trends && tsc --noEmit -p src/brain",
+    "check": "tsc --noEmit && tsc --noEmit -p src/day && tsc --noEmit -p src/people && tsc --noEmit -p src/bets && tsc --noEmit -p src/trends && tsc --noEmit -p src/brain && tsc -p src/library && tsc -p src/library/tsconfig.worker.json",
+    "library": "vite build && bun test/library-preview.ts",
     "test": "bun test",
     "deploy": "cf d1 migrations apply 7d86a3be-7d4b-45c6-97b1-d9990ae1d484 && cf deploy"
   },
@@ -33,6 +34,7 @@
     "jose": "6.2.17",
     "lightweight-charts": "5.2.1",
     "marked": "18.4.0",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }

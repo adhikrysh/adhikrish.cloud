@@ -2,7 +2,7 @@
 // you pick saves as you pick it and a checklist line as you tick it; the words save together, also when you leave by clicking away.
 import { useLayoutEffect, useRef, useState } from "react";
 import { Pop } from "../shared/pop.tsx";
-import { NAMES, statusClass, statusOf, useUi, type Opened } from "./bits.tsx";
+import { NAMES, TASK_STATES, statusClass, statusOf, useUi, type Opened } from "./bits.tsx";
 import { clockOf, dateOf, dayMonth, feeds, inWeek, isBacklog, isLate, latelyFed, nice, spanOf, visionOf, weekEnd, yearsOf, type Meeting, type Task } from "./model.ts";
 import { canLeave, limit, move, takeAlong, toColumn } from "./moves.ts";
 import type { Change } from "./store.ts";
@@ -74,8 +74,8 @@ function TaskFields({ t, show }: { t: Task; show: (id: number) => void }) {
   const { store, date, today, board } = useUi(), day = dateOf(t), fixed = !canLeave(t, today), time = clockOf(t.start);
   const go = (m: Parameters<typeof move>[2]) => show(move(store, t.id, m));
   return <>
-    {board ? <Pick names={{ backlog: "backlog", ...NAMES }} on={isBacklog(t, today) ? "backlog" : statusOf(t)} pick={(column) => show(toColumn(store, t.id, column, date))} />
-      : <Pick names={NAMES} on={statusOf(t)} pick={(status) => go({ status })} />}
+    {board ? <Pick names={{ backlog: "backlog", ...TASK_STATES }} on={isBacklog(t, today) ? "backlog" : statusOf(t)} pick={(column) => show(toColumn(store, t.id, column, date))} />
+      : <Pick names={TASK_STATES} on={statusOf(t)} pick={(status) => go({ status })} />}
     <div className="fields">
       <label>day<input type="date" value={day} disabled={fixed} onChange={(e) => { if (e.target.value) go({ date: e.target.value }); }} /></label>
       <label>time<input type="time" step={900} key={time} defaultValue={time} onBlur={(e) => { const v = e.target.value; if (v !== time) go({ start: v ? Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5)) : null }); }} /></label>
@@ -121,10 +121,20 @@ export function AboutMeeting({ m }: { m: Meeting }) {
     <p className="when">{first.end ? `${day}, ${clockOf(first.start)} to ${day === end ? "" : `${end}, `}${clockOf(last.end)}` : day === end ? day : `${day} to ${end}`}</p>
     {place && <p className="more">{place}</p>}{url && <a className="join" href={url} target="_blank" rel="noopener noreferrer">join</a>}</>;
 }
-function AboutItem({ t, show, form }: { t: Task; show: (id: number) => void; form: React.RefObject<HTMLFormElement | null> }) {
-  const { titles } = useUi(), [cursor, edit] = useState<Cursor>(), up = feeds(t, titles), vision = visionOf(t, titles), life = t.level === "life";
+function AboutItem({ t, show, form, close }: { t: Task; close: () => void; show: (id: number) => void; form: React.RefObject<HTMLFormElement | null> }) {
+  const { titles, store } = useUi(), [cursor, edit] = useState<Cursor>(), up = feeds(t, titles), vision = visionOf(t, titles), life = t.level === "life";
   if (cursor) return <Edit t={t} cursor={cursor} form={form} close={() => edit(undefined)} />;
-  return <><h2><EditableText text={t.title} edit={edit} /></h2>
+  const remove = () => {
+    if (!window.confirm(`delete “${t.title}” and its notes? this can’t be undone.`)) return;
+    store.deleteTask(t.id);
+    close();
+  };
+  return <><div className="task-heading">
+    <h2><EditableText text={t.title} edit={edit} /></h2>
+    {t.level === "day" && <button className="trash" type="button" aria-label="delete task" title="delete task" onClick={remove}>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 6l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7" /></svg>
+    </button>}
+  </div>
     {!life && <><p className="when"><When t={t} /></p><p className="feeds">{t.serves ? <>{t.serves}{vision && vision !== up && <><i>›</i>{vision.title}</>}</> : "feeds nothing"}</p></>}
     {life ? <VisionFields t={t} /> : t.level === "week" ? <GoalFields t={t} show={show} /> : <TaskFields t={t} show={show} />}
     <Words t={t} edit={edit} /></>;
@@ -133,5 +143,5 @@ export function Sheet({ what, at, show, close }: { what: Opened; at: DOMRect; sh
   const { store } = useUi(), form = useRef<HTMLFormElement>(null), t = "id" in what ? store.find(what.id) : undefined;
   if (!t && !("meeting" in what)) return null; // deleted meanwhile
   const leave = () => { if (form.current && !form.current.reportValidity()) return; form.current?.requestSubmit(); close(); };
-  return <Pop at={at} close={leave}><div className="sheet">{"meeting" in what ? <AboutMeeting m={what.meeting} /> : <AboutItem key={t!.id} t={t!} show={show} form={form} />}</div></Pop>;
+  return <Pop at={at} close={leave}><div className="sheet">{"meeting" in what ? <AboutMeeting m={what.meeting} /> : <AboutItem key={t!.id} t={t!} show={show} form={form} close={close} />}</div></Pop>;
 }

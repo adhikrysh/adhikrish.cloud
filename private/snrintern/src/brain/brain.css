@@ -2,7 +2,7 @@
 #brain .top { display:grid; grid-template-columns:1fr minmax(0,560px) 1fr; gap:12px; margin-bottom:24px; }
 #brain .top .search { grid-column:2; }
 #brain .note-tools { display:flex; align-items:center; }
-#brain .note-tools a { display:grid; place-items:center; width:44px; height:44px; color:var(--muted); border-radius:10px; }
+#brain .note-tools a { display:grid; place-items:center; width:44px; height:44px; color:var(--muted); border-radius:50%; }
 #brain .note-tools svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
 #brain .note-tools a:is(:hover,:focus-visible,[aria-current]) { color:var(--bright); background:var(--raised); }
 @media (max-width:1060px) {

@@ -7,6 +7,7 @@
 //   /_map-*.js, /_day-*.js, /_trends-*.js   browser code: files cloudflare serves without running this (vite.config.ts)
 // Every request that gets here, except /_health, must carry the jwt cloudflare access signs for requests it let in.
 import base from "../../../design/base.css?raw";
+import local from "./base.css?raw";
 import list from "../../../design/list.css?raw";
 import { TRAINING } from "./activities.ts";
 import { handleApi, instructions } from "./api.ts";
@@ -19,13 +20,13 @@ import { sync, syncTrack } from "./garmin.ts";
 import { dailyRoute, drawnDays } from "./daily.ts";
 import { meetingsStatement, written } from "./meetings.ts";
 import type { Meeting } from "./day/model.ts";
-import { brainPage, agentsPage, coachPage, dailyPage, rowPage, skillPage, skillsPage, tabPage, type Site } from "./page.ts";
+import { libraryPage, brainPage, agentsPage, coachPage, dailyPage, rowPage, skillPage, skillsPage, tabPage, type Site } from "./page.ts";
 
 type Env = AgentConfig & Parameters<typeof backup>[0] & { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
-const design = { base, list };
+const design = { base: base + local, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
-const RESERVED = new Set(["brain", "api", "agents", "skills"]); // paths that are never a tab
+const RESERVED = new Set(["library", "brain", "api", "agents", "skills"]); // paths that are never a tab
 let caller: ReturnType<typeof verifier> | undefined; // one key cache per isolate
 
 export default {
@@ -75,6 +76,7 @@ export default {
     const read = await reading;
     if (!read) return html("not found", 404);
     const site: Site = { design, tabs: read.tabs, writers: read.writers };
+    if (slug === "library" || (!slug && read.tabs.find(t => !t.hidden)?.slug === "recommendations")) return id || name ? html("not found", 404) : html(libraryPage(site));
     if (slug === "brain") return name || (id && !/^(?:graph|[1-9]\d*)$/.test(id)) ? html("not found", 404) : html(brainPage(site, id || url.searchParams.get("topic") || undefined));
     if (slug === "agents") {
       if (id) return html("not found", 404);
