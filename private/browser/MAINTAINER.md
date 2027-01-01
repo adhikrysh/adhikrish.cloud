@@ -23,6 +23,9 @@ have no universal expiry. forget them explicitly on logout.
 the exact origin and profile for restricted sites after owner approval.
 the domain list is a backstop. agents must also classify sensitive sites.
 
+A login handoff needs a visible sign-in control. HTTP 422 can mean a site
+returned a block page with HTTP 200. Use local browsing for that site.
+
 ## release and recovery
 
 [actions](../../.github/workflows/browser.yml) needs BROWSER_DB_ID,
