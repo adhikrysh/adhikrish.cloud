@@ -1,0 +1,48 @@
+name: browser
+on:
+  push:
+    branches: [main]
+    paths: [private/browser/**, .github/workflows/browser.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: browser-sessions
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: private/browser
+    env:
+      BROWSER_DB_ID: ${{ vars.BROWSER_DB_ID }}
+      BROWSER_AUD: ${{ secrets.BROWSER_AUD }}
+      BROWSER_CLIENTS: ${{ secrets.BROWSER_CLIENTS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: op://adhikrish.cloud-ci/cloudflare-deploy/credential
+      - name: migrate and deploy
+        env:
+          INITIAL_KEY: ${{ secrets.BROWSER_INITIAL_KEY }}
+        run: |
+          test -n "$BROWSER_DB_ID" && test -n "$BROWSER_AUD" && test -n "$BROWSER_CLIENTS" || exit 1
+          npx cf d1 migrations apply "$BROWSER_DB_ID"
+          if [ -n "$INITIAL_KEY" ]; then
+            umask 077
+            file=$(mktemp "$RUNNER_TEMP/secret.XXXXXX")
+            trap 'rm -f "$file"' EXIT
+            printf 'SESSION_KEY=%s\n' "$INITIAL_KEY" > "$file"
+            npx cf deploy --secrets-file "$file"
+          else
+            npx cf deploy
+          fi
