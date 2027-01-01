@@ -120,6 +120,52 @@ async function steps(page: Page, url: URL, actions: Step[]) {
     else throw new Failure("unknown step");
   }
 }
+// A network block can be served as HTTP 200. Check the page the owner will see.
+async function checkPage(page: Page, login: boolean) {
+  const result = await page
+    .waitForFunction(
+      (needLogin) => {
+        if (!document.body) return false;
+        const text = document.body.innerText.slice(0, 1200);
+        if (
+          /blocked by network security|^access denied\b|^sorry, you have been blocked/i.test(
+            text,
+          )
+        )
+          return "blocked";
+        if (!needLogin) return "ready";
+        const controls = document.querySelectorAll(
+          "input, button, [role=button]",
+        );
+        for (const el of Array.from(controls)) {
+          if (
+            !el.getClientRects().length ||
+            getComputedStyle(el).visibility === "hidden" ||
+            el.matches(":disabled")
+          )
+            continue;
+          if (
+            el.matches(
+              "input[type=password],input[type=email],input[autocomplete=username],input[autocomplete=current-password],input[name=username]",
+            ) ||
+            /sign in|log in|login|continue with|passkey/i.test(
+              el.textContent || el.getAttribute("aria-label") || "",
+            )
+          )
+            return "ready";
+        }
+        return false;
+      },
+      { timeout: 6000 },
+      login,
+    )
+    .catch(() => null);
+  check(
+    result && (await result.jsonValue()) === "ready",
+    "site blocked or login unavailable; use a local browser",
+    422,
+  );
+}
 async function run(env: Env, caller: string, input: Input) {
   const { profile, action, category } = input;
   check(typeof profile === "string" && /^[a-z0-9_-]{1,48}$/.test(profile));
@@ -222,6 +268,8 @@ async function run(env: Env, caller: string, input: Input) {
       );
     }
     if (action === "login") {
+      stage = "login check";
+      await checkPage(page, true);
       stage = "live view";
       const view = await env.BROWSER.getLiveView(id, {
         mode: "full",
@@ -244,6 +292,7 @@ async function run(env: Env, caller: string, input: Input) {
       409,
     );
     stage = "read";
+    await checkPage(page, false);
     const result = await page.evaluate((origin) => {
       if (location.origin !== origin) throw Error("wrong origin");
       return {
