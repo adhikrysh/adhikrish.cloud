@@ -1,3 +1,6 @@
+import { tabIcon } from "./navigation.ts";
+import { path as libraryPath } from "virtual:library";
+import libraryCss from "./library/library.css?raw";
 import { path as brainPath } from "virtual:brain";
 import controlsCss from "./brain/controls.css?raw";
 import brainCss from "./brain/brain.css?raw";
@@ -36,10 +39,12 @@ type Page = { title: string; body: string; css?: string; at?: string; here?: "br
  * every page below a tab; `schema` links the tab's definition at the bottom; `search` is centered over the page; `wide` is a page that uses
  * the whole window. */
 function page(site: Site, { title, body, css = "", at, here, back, schema, search, wide }: Page): string {
-  const link = (href: string, name: string, on: boolean) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ""}>${escape(name)}</a>`;
+  const link = (href: string, name: string, on: boolean) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ""}>${tabIcon(href)}${escape(name)}</a>`;
   // Brain is a dedicated collection, so it has no schema row in the saved tab order.
   const visible = site.tabs.filter(t => !t.hidden);
-  const links = visible.map(t => link(`/${t.slug}`, t.label, t.slug === at));
+  const links = visible.map(t => t.slug === "recommendations"
+    ? link("/library", "library", t.slug === at)
+    : link(`/${t.slug}`, t.label, t.slug === at));
   links.splice(visible.findIndex(t => t.slug === "daily") + 1, 0, link("/brain", "brain", here === "brain"));
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + links.join("");
@@ -68,7 +73,7 @@ const DRAG = `<script>{
 const nav = document.currentScript.parentElement, strip = nav.querySelector(".tabs");
 let held = null, timer = 0, startX = 0, moved = false;
 const tabs = () => [...strip.querySelectorAll("a:not(.back):not([href='/brain'])")];
-const order = () => tabs().map((a) => a.getAttribute("href").slice(1));
+const order = () => tabs().map((a) => a.pathname === "/library" ? "recommendations" : a.getAttribute("href").slice(1));
 let before = order();
 function lift(a) { held = a; a.classList.add("held"); nav.classList.add("dragging"); }
 function slide(x) {
@@ -137,10 +142,16 @@ const CSS = `
   }
   /* the bar: every tab, on every page, the one you're in lit, and the rest of the site at the right. it is the site's only menu, so
      its links go without underlines */
-  nav[aria-label="site"] { justify-content: space-between; flex-wrap: wrap; gap: 0 32px; padding: calc(16px + var(--app-top)) 0 12px; }
-  nav[aria-label="site"] > div { display: flex; flex-wrap: wrap; gap: 0 22px; align-items: baseline; }
-  nav[aria-label="site"] a { padding-block: 8px; font-size: var(--fs-tiny); text-decoration: none; } nav a.on { color: var(--bright); }
-  nav .elsewhere a { color: var(--faint); } nav a:hover, nav .elsewhere a:hover, nav .elsewhere a.on { color: var(--bright); }
+  nav[aria-label="site"] { justify-content: space-between; overflow-x: auto; scrollbar-width: none; gap: 0 var(--lib-line); padding: calc(16px + var(--app-top)) 0 12px; }
+  nav[aria-label="site"] > div { display: flex; flex: none; gap: 0 var(--editor-edge); align-items: center; }
+  nav[aria-label="site"] a { display: inline-flex; align-items: center; gap: var(--graph-inset); min-height: var(--graph-hit); white-space: nowrap; font-size: var(--fs-small); text-decoration: none; }
+  nav[aria-label="site"] svg { width: var(--fs-body); height: var(--fs-body); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  nav a.on { color: var(--bright); font-weight: 500; }
+  .pill:not(.outline,.good,.bad) { background: var(--bright); font-weight: 500; border-radius: var(--action-radius); }
+  .pill { padding-inline: var(--graph-gap); }
+  .project-list li > a { color: var(--bright); font-weight: 450; }
+  .project-list li > a:hover { color: var(--hover); }
+  nav .elsewhere a { color: var(--muted); } nav a:hover, nav .elsewhere a:hover, nav .elsewhere a.on { color: var(--bright); }
   nav .tabs a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } nav .tabs a.held { color: var(--bright); cursor: grabbing; } nav.dragging { cursor: grabbing; }
   nav[aria-label="site"] a.back { margin: 0; padding: 4px 0; font-size: var(--fs-body); color: var(--text); }
   main { margin-top: 12px; } article { margin-top: 0; }
@@ -151,11 +162,11 @@ const CSS = `
   .column { max-width: 640px; margin-inline: auto; }
   .schema { display: inline-block; margin-top: 64px; font-size: var(--fs-tiny); color: var(--ghost); }
   .search { position: relative; }
-  .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; stroke: var(--faint); fill: none; stroke-width: 1.6; pointer-events: none; }
-  .search input { width: 100%; background: var(--surface); border: 0; border-radius: 8px; color: var(--text);
-                  font: inherit; font-size: var(--fs-small); line-height: 24px; padding: 10px 32px 10px 38px; outline: none; transition: background 220ms ease; -webkit-appearance: none; }
+  .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: var(--fs-body); height: var(--fs-body); stroke: var(--muted); fill: none; stroke-width: 1.6; pointer-events: none; }
+  .search input { width: 100%; background: var(--raised); border: 0; border-radius: var(--graph-space); color: var(--bright);
+                  font: inherit; font-size: var(--fs-body); line-height: var(--editor-edge); padding: var(--fs-micro) var(--lib-line) var(--fs-micro) calc(var(--lib-pad) + var(--editor-edge)); outline: none; transition: background 220ms ease; -webkit-appearance: none; }
   .search input::placeholder { color: var(--muted); opacity: 1; }
-  .search input:hover, .search input:focus { background: var(--raised); }
+  .search input:hover, .search input:focus { background: var(--line); }
   .search input:focus-visible { box-shadow: inset 0 0 0 1px var(--muted); }
   .search kbd { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font: var(--fs-tiny) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
   .search kbd { pointer-events: none; } .search input:focus + kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
@@ -396,12 +407,12 @@ export async function skillPage(site: Site, slug: string, procedure: string): Pr
 }
 const SKILL_CSS = `
   .skill { margin-top: 0; overflow-wrap: anywhere; }
-  .skill h2 { font-size: var(--fs-body); font-weight: 450; color: var(--bright); margin-top: 36px; }
+  .skill h2 { font-size: var(--fs-heading); font-weight: 500; color: var(--bright); margin-top: var(--graph-row); }
   .skill p, .skill ul, .skill ol { margin-top: 12px; }
   .skill ul, .skill ol { padding-left: 20px; display: grid; gap: 8px; }
   .skill li::marker { color: var(--faint); }
   .skill strong { font-weight: 450; color: var(--bright); }
-  .skill hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+  .skill hr { border: 0; margin: var(--graph-hit) 0; }
   .skill h1 + * { margin-top: 16px; }
   .skill code { font: var(--fs-small) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 `;
@@ -632,6 +643,11 @@ export function rowPage(site: Site, tab: Tab, row: db.Row, kept: db.Series | Tra
   });
   const meta = [bits(tab, row, tab.line, "line", today, true), bits(tab, row, tab.aside, "aside", today, true)].filter(Boolean).map((m) => `<p class="meta bits">${m}</p>`).join("\n");
   return detail(site, tab, row, `${meta}\n${links(tab, row, today)}`, [...sections, ...rest].filter(Boolean), ran?.graphs ?? []);
+}
+
+export function libraryPage(site: Site) {
+  return page(site, { title: "library", at: "recommendations", wide: true, css: libraryCss,
+    body: `<div id="library" data-connected></div><script defer src="${libraryPath}"></script>` });
 }
 
 export function brainPage(site: Site, id?: string) {

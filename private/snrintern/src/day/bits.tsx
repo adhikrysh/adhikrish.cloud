@@ -18,7 +18,8 @@ export const useUi = () => useContext(UiContext);
 
 export const statusOf = (t: Task) => t.status ?? "open";
 export const statusClass = (t: Task) => statusOf(t).replace(" ", "-");
-export const NAMES: Record<string, string> = { open: "to do", "in progress": "in progress", done: "done", partly: "partly", dropped: "dropped" };
+export const TASK_STATES = { open: "to do", "in progress": "in progress", done: "done" };
+export const NAMES: Record<string, string> = { ...TASK_STATES, partly: "partly", dropped: "dropped" };
 const NEXT: Record<string, string> = { open: "in progress", "in progress": "done", done: "open", partly: "done", dropped: "open" };
 
 /** What the search box makes of a task: the words on it, all of them somewhere. */

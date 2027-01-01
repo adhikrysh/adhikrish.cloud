@@ -168,7 +168,7 @@ export async function handleApi(request: Request, database: D1Database, who: str
 
   if (first === "_tabs") {
     if (!second || extra !== undefined) return fail(404, "use /api/_tabs/<slug>");
-    if (second === "brain") return fail(400, "brain is reserved");
+    if (second === "brain" || second === "library") return fail(400, second + " is reserved");
     if (!SLUG.test(second)) return fail(400, "tab slug must be lowercase letters, digits and hyphens, starting with a letter");
     const current = await db.tab(database, second);
     if (request.method === "GET") return current ? json({ tab: current }) : fail(404, "no such tab");

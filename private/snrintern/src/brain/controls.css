@@ -7,7 +7,7 @@
 #brain .graph-controls > * { pointer-events:auto; }
 #brain .graph-controls > button {
   display:grid; place-items:center; flex:none; width:var(--graph-hit); height:var(--graph-hit);
-  background:var(--raised); border-radius:var(--graph-gap);
+  background:var(--raised); border-radius:50%;
 }
 #brain .graph-controls > button:is([aria-expanded=true],:focus-visible,:hover) {
   color:var(--bright); background:var(--ghost);

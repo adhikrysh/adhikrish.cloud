@@ -17,7 +17,7 @@ async function api(method: string, path: string, body?: unknown): Promise<{ stat
   return { status: r.status, body: await r.json() };
 }
 /** The visible tabs in the order the api keeps them. */
-const stored = async () => (await api("GET", "")).body.tabs.filter((t: any) => !t.hidden).map((t: any) => t.slug) as string[];
+const stored = async () => (await api("GET", "")).body.tabs.filter((t: any) => !t.hidden).map((t: any) => t.slug === "recommendations" ? "library" : t.slug) as string[];
 /** Waits for the order to be saved: the page saves when the drag ends. */
 async function saved(what: string, want: string[]) {
   let last: string[] = [];
@@ -32,6 +32,7 @@ const bar = (page: Page) => page.locator('nav .tabs a:not(.back):not([href="/bra
 const middle = async (page: Page, slug: string) => { const b = (await page.locator(`nav .tabs a[href="/${slug}"]`).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
 async function open(browser: Browser, device: object, path: string) {
   const ctx = await browser.newContext({ ...device, extraHTTPHeaders: { "cf-access-jwt-assertion": mine } }), page = await ctx.newPage(), errors: string[] = [];
+  await ctx.route("**/*", r => r.request().url().startsWith(origin) ? r.fallback() : r.abort());
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${origin}${path}`);
   return { page, errors };
@@ -96,5 +97,5 @@ did.push("refused: a tab twice, an unknown tab, an empty list, not a list");
 }
 
 // put the bar back the way the suite set it up
-assert.equal((await api("PUT", "/_order", { tabs: original })).status, 200); await saved("put back", original);
+assert.equal((await api("PUT", "/_order", { tabs: original.map(t => t === "library" ? "recommendations" : t) })).status, 200); await saved("put back", original);
 writeFileSync(join(out, "did.json"), JSON.stringify(did, null, 2));

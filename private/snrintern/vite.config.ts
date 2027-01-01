@@ -1,7 +1,8 @@
+import { libraryAssets } from "./library-build.ts";
 import { releaseFiles } from "../release.mts";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, defineConfig, type Plugin, type Rolldown } from "vite";
@@ -25,7 +26,7 @@ function headers() {
 }
 
 /** The browser code in src, one file each: `import { path } from "virtual:day"` is where it's served, the same in dev. */
-const BUNDLES = { brain: "src/brain/main.tsx", day: "src/day/main.tsx", people: "src/people/main.tsx", bets: "src/bets/main.tsx", trends: "src/trends/main.tsx" };
+const BUNDLES = { library: "src/library/main.ts", brain: "src/brain/main.tsx", day: "src/day/main.tsx", people: "src/people/main.tsx", bets: "src/bets/main.tsx", trends: "src/trends/main.tsx" };
 type Bundle = keyof typeof BUNDLES;
 /** Bundles one into a file named after its contents: its path, and the sources it came from. */
 async function bundle(name: Bundle) {
@@ -33,6 +34,7 @@ async function bundle(name: Bundle) {
     build: { write: false, target: "es2022", lib: { entry: here(BUNDLES[name]), formats: ["iife"], name: "Page" } } }) as Rolldown.RolldownOutput[];
   const chunk = out[0].output[0], path = `/_${name}-${createHash("sha256").update(chunk.code).digest("hex").slice(0, 12)}.js`;
   writeFileSync(join(files, path), chunk.code);
+  if (name === "library") libraryAssets(files, path);
   return { path, sources: chunk.moduleIds.filter((file) => !file.includes("node_modules") && !file.startsWith("\0")) };
 }
 const bundles = (): Plugin => ({
@@ -50,6 +52,11 @@ const bundles = (): Plugin => ({
 export default defineConfig(async ({ command }) => {
   if (command === "build") rmSync(files, { recursive: true, force: true }); // only what this version uses is deployed
   headers();
+  const pdf = here("node_modules/pdfjs-dist");
+  const dest = join(files, "_pdf-6.5.438");
+  mkdirSync(dest, { recursive: true });
+  for (const asset of ["cmaps", "standard_fonts", "wasm", "iccs", "LICENSE"]) cpSync(join(pdf, asset), join(dest, asset), { recursive: true });
+  for (const file of ["pdf.min.mjs", "pdf.worker.min.mjs"]) copyFileSync(join(pdf, "legacy/build", file), join(dest, file));
   await Promise.all((Object.keys(BUNDLES) as Bundle[]).map(bundle)); // vite lists the files it can serve as it starts, so these must be there by then
   return {
     publicDir: files,

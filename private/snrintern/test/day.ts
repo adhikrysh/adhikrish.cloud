@@ -72,8 +72,8 @@ async function open(browser: import("playwright").Browser, context: object) {
   await page.locator(".ev.theirs", { hasText: "09:15 to 10:00" }).waitFor(); // and what his calendar says now, with no reload
   assert.equal(await page.locator(".ev", { hasText: "standup" }).count(), 1);
   assert.deepEqual(await page.locator(`[data-cell="${today}"]`).allInnerTexts(), ["trip"]); // what lasts all day is above the hours
-  await page.getByText("partly and dropped").click();
-  await card(page, "prototype: auth flow").waitFor();
+  assert.equal(await column(page, "done").locator("details, .card:not(.done)").count(), 0);
+  assert.equal(await card(page, "prototype: auth flow").count(), 0);
   await page.screenshot({ path: join(out, "desktop-day.png"), fullPage: true });
 
   // three days, and the arrows move them without moving the board
@@ -91,7 +91,7 @@ async function open(browser: import("playwright").Browser, context: object) {
   await sheet.waitFor({ state: "detached" });
 
   // add one, then drag it from the board onto two in the afternoon, then stretch it by an hour
-  await page.getByRole("button", { name: "add to to do" }).click();
+  await column(page, "to do").locator("button.pill").filter({ hasText: "to do" }).click();
   await page.getByLabel("a new task").fill("call the bank");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
@@ -116,6 +116,26 @@ async function open(browser: import("playwright").Browser, context: object) {
   assert.equal((await named("learn to weld")).length, 1, "it had no day to leave a record in");
   await drag(await middle(block(page, "learn to weld")), await middle(column(page, "backlog").locator("header")));
   await stored("and back", () => row(weld.id), { status: "open", start: undefined, end: undefined, block: undefined });
+  // Cancelling a deletion preserves the task. A failed deletion restores it.
+  const disposable = await plan({ title: "check the print proof", start: today, serves: "finish chapter 3" });
+  await page.reload();
+  await card(page, "check the print proof").click();
+  const trash = sheet.getByRole("button", { name: "delete task" });
+  assert.deepEqual(await sheet.locator(".pick button").allTextContents(), ["backlog", "to do", "in progress", "done"]);
+  await sheet.screenshot({ path: join(out, "task-actions.png") });
+  page.once("dialog", d => d.dismiss());
+  await trash.click();
+  assert.equal((await row(disposable)).title, "check the print proof");
+  await page.route(`**/api/daily/${disposable}`, r => r.abort());
+  page.once("dialog", d => d.accept());
+  await trash.click();
+  await page.getByRole("alert").waitFor();
+  await page.unroute(`**/api/daily/${disposable}`);
+  await card(page, "check the print proof").click();
+  page.once("dialog", d => d.accept());
+  await trash.click();
+  await stored("deleted only the task", async () => ({ count: (await named("check the print proof")).length }), { count: 0 });
+  assert.ok((await named("finish chapter 3")).length > 0);
   // one missed on two days waits once, as the later one
   await plan({ title: "water the plants", start: shift(-5) }); await plan({ title: "water the plants", start: shift(-2) });
   await page.reload();

@@ -129,8 +129,9 @@ export function dailyRoute(id: string | undefined, name: string | undefined, que
 export const DAILY_CSS = `
   .ways { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 24px; font-size: var(--fs-small); }
   .horizons { display: flex; gap: 6px; }
-  .horizons a { text-decoration: none; padding: 2px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-small); }
-  .horizons a.on { background: var(--text); color: var(--bg); box-shadow: none; }
+  .horizons a { text-decoration: none; padding: var(--graph-inset) var(--lib-pad); border-radius: var(--action-radius); color: var(--muted); font-size: var(--fs-small); }
+  .horizons a:is(:hover,:focus-visible) { background:var(--surface); color:var(--bright); }
+  .horizons a.on { background:var(--raised); color:var(--bright); }
   .bottleneck { text-decoration: none; color: var(--text); line-height: 1.35; } .bottleneck span { margin-right: 4px; font-size: var(--fs-tiny); color: var(--faint); }
   .when4 { display: flex; align-items: center; gap: 8px; } .when4 b { font-weight: 450; color: var(--bright); } .when4 .arrow { padding: 0 8px; text-decoration: none; color: var(--muted); font-size: var(--fs-heading); line-height: 1.2; }
   .ways .left { color: var(--faint); } .ways .acts { margin: 0 0 0 auto; }

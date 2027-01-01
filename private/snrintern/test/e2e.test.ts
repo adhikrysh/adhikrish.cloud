@@ -29,7 +29,7 @@ const drawnOf = (html: string) => JSON.parse(html.split('id="page-data">')[1].sp
 /** A page that opens from disk: its browser code inlined instead of fetched from the worker, so the artifact draws. */
 const standalone = (html: string) => html.replace(/<script src="(\/_(?:people|trends|bets)-\w+\.js)"><\/script>/, (_, path) => `<script>${readFileSync(join(root, ".cloudflare/static", path), "utf8").replaceAll("</script", "<\\/script")}</script>`);
 /** The frame every page has: the bar on top (each tab, which one is lit, an arrow back when there is a parent) and the links at its right. */
-const links = (html: string, part: number) => [...html.split("<nav")[1].split("</nav>")[0].split("<div")[part].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
+const links = (html: string, part: number) => [...html.replace(/<svg aria-hidden="true" viewBox="0 0 24 24"><path [^>]*\/><\/svg>/g, "").split("<nav")[1].split("</nav>")[0].split("<div")[part].matchAll(/<a ([^>]*)>([^<]+)<\/a>/g)].map((m) => ({ text: m[2], href: /href="([^"]+)"/.exec(m[1])![1], on: m[1].includes('aria-current="page"') }));
 const bar = (html: string) => links(html, 1), side = (html: string) => links(html, 2);
 /** The cards of a page: each heading with its cards' titles. */
 const cardsOf = (html: string) => [...html.matchAll(/<h2><span class="pill">([^<]+)<\/span><\/h2><div class="cards">(.*?)<\/div><\/section>/gs)].map((m) => [m[1], [...m[2].matchAll(/<h3>([^<]+)<\/h3>/g)].map((t) => t[1])]);
@@ -262,7 +262,7 @@ afterAll(async () => {
 test("home screen tabs share one standalone app", async () => {
   const token = await me();
   const fixture = await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json();
-  const tabs = ["brain", ...Object.keys(fixture).filter(key => !fixture[key].hidden)];
+  const tabs = ["brain", ...Object.keys(fixture).filter(key => !fixture[key].hidden).map(k => k === "recommendations" ? "library" : k)];
   for (const path of ["/", ...tabs.map(key => "/" + key)]) {
     const {status, body} = await call("home screen " + path, path, { token });
     expect(status).toBe(200);
@@ -487,7 +487,8 @@ test("a coach keeps its memory as notes; the skills page lists every coach, each
   const page = (await call("fitness coach notes", "/skills/fitness-coach", { token })).body as string;
   expect(page).toContain("<h1>fitness coach</h1>");
   const times = [...page.matchAll(/<time>([^<]+)<\/time>/g)].map((m) => m[1]);
-  expect(times).toEqual(["nov 27, 6:42 pm", "nov 20, 7:05 am"]);
+  const year = new Date().getUTCFullYear() === 2026 ? "" : ", 2026";
+  expect(times).toEqual([`nov 27${year}, 6:42 pm`, `nov 20${year}, 7:05 am`]);
   expect(page).toContain("<p>shins sore after the long run. holding run volume, more calf and tibialis work.\nrecheck in a week.</p>");
   expect(page).not.toContain("this week's constraint");
   expect((await call("unknown coach", "/skills/nobody", { token })).status).toBe(404);
@@ -1110,11 +1111,11 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   await findHere();
   const home = (await call("the first page", "/", { token })).body as string;
   // every tab that isn't hidden, in this order on every page: your days first, then the body, then everyone else
-  const order = ["daily", "brain", "training", "health", "people", "predictions", "recommendations"];
+  const order = ["daily", "brain", "training", "health", "people", "predictions", "library"];
   expect(bar(home)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: slug === "daily" })));
   for (const path of ["/brain", "/people", "/skills", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
   // / is daily itself, not a list of links and not a redirect
-  expect(home).toContain('<a class="on" href="/daily" aria-current="page">daily</a>');
+  expect(home).toContain('<a href="/daily" class="on" aria-current="page"><svg aria-hidden="true"');
   expect(home).toContain('id="page-data"');
   // the agents read the live ones in GET /api; the definition keeps what was written and says it's live
   const tabs = Object.fromEntries((await call("api names", "/api", { token: await instinct() })).body.tabs.map((t: any) => [t.slug, t]));
@@ -1306,7 +1307,7 @@ test("tabs and columns are added through the api, with no migration, and every c
   // order is data too: "after" puts a tab right after another in the bar
   const health = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health;
   expect((await send(token, "/api/_tabs/health", { ...health, after: "people" }, "PUT")).status).toBe(200);
-  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "brain", "training", "people", "health", "predictions", "recommendations", "thoughts"]); // and the new tab has its place
+  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "brain", "training", "people", "health", "predictions", "library", "thoughts"]); // and the new tab has its place
   expect((await send(token, "/api/_tabs/health", { ...health, after: "nope" }, "PUT")).body.error).toBe('"after" must be the slug of another tab');
   const log = (await call("schema log", "/api/_log", { token })).body.changes;
   expect(log.slice(0, 3).map((c: any) => [c.tab, c.before === null ? "created" : "changed", c.by])).toEqual([
@@ -1520,3 +1521,10 @@ test("scheduled Wispr sync rotates access, joins pages, verifies edits and skips
   expect(d.query("SELECT body FROM brain WHERE id=?").get(old)).toEqual({body:"manual edit"});
   d.close();
 },30000);
+
+test("library opens local books and lecture notes, keeps ink aligned and resumes offline", async () => {
+  const token = await dots();
+  await send(token, "/api/recommendations", { title: "Astronomy primer", kind: "book", status: "next" });
+  await send(token, "/api/recommendations", { title: "Looking up", kind: "movie", status: "on it" });
+  await inBrowser("library.ts", artifacts);
+}, 90_000);
