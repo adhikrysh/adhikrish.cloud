@@ -1,5 +1,7 @@
 # messages
 
+the current [source code](https://github.com/adhikrysh/messages) uses telegram web a. telegram loads chats on demand. for whatsapp, a cloudflare durable object runs baileys and stores the linked device’s history. the notes below describe the original thinkpad version.
+
 i find it ridiculous that you can have twenty apps on the same phone just to talk to people. i want to be able to look someone up, see all our conversations and reply to them wherever they messaged me.
 
 i want my personal agent to be able to do the same thing.
@@ -14,7 +16,7 @@ so i have to remember to tell my agent what i want it to remind me of. and i've 
 
 i'd like it to be able to go through the same conversations i can, check what i've already followed up on and link me to the messages it's basing its answer on. whether i've gotten back to someone is a question about the person. why should it matter which app i used?
 
-## why i'm running it myself
+## the first version
 
 i'm happy to give a model running in the cloud access to my messages. i also want to be the one who decides which agents get access and what they can do with it. i didn't want to route every conversation through another company's messaging service just to get everything into one inbox.
 
@@ -41,7 +43,7 @@ when i linked my <a href="/src/adhikrish-cloud">old thinkpad</a> to whatsapp, it
 <path class="d-line" d="M430 78H475" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
 </g>
 </svg>
-<figcaption>how the inbox works today (schematic). the thinkpad stays connected to whatsapp when i close the browser.</figcaption>
+<figcaption>how the first inbox worked (schematic). the thinkpad stays connected to whatsapp when i close the browser.</figcaption>
 </figure>
 
 two open source projects do most of the work here. <a href="https://github.com/tulir/whatsmeow">whatsmeow</a> talks to whatsapp and handles the encryption. <a href="https://github.com/mautrix/whatsapp">mautrix-whatsapp</a> was built to get those conversations into another messaging system called matrix.
@@ -50,7 +52,7 @@ i wanted to reuse all the work they'd done getting whatsapp to work without havi
 
 whatsapp's end-to-end encryption ends at the thinkpad. i use cloudflare access to sign in and a cloudflare tunnel to reach the gateway on the laptop. that means cloudflare handles the traffic between my browser and the gateway.
 
-## what works today
+## what the first version could do
 
 i can use messages for whatsapp. i can search by who sent something, when they sent it and what kind of file it was, then open the conversation around it.
 
