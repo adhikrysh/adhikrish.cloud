@@ -171,11 +171,16 @@
   <div class="reading">
     <nav aria-label="site">
       <a class="back" href="/src" aria-label="back to things i've built">←</a>
-      <a class="external" href="https://github.com/adhikrysh/adhikrish.cloud/tree/main/private/messages" target="_blank" rel="noopener noreferrer" aria-label="github (opens in a new tab)" title="opens in a new tab">github</a>
+      <a class="external" href="https://github.com/adhikrysh/messages" target="_blank" rel="noopener noreferrer" aria-label="github (opens in a new tab)" title="opens in a new tab">github</a>
     </nav>
     <main class="project">
       <h1>messages</h1>
       <div class="readme">
+<p>the current <a href="https://github.com/adhikrysh/messages"
+target="_blank" rel="noopener noreferrer">source code</a> uses telegram
+web a. telegram loads chats on demand. for whatsapp, a cloudflare
+durable object runs baileys and stores the linked device’s history. the
+notes below describe the original thinkpad version.</p>
 <p>i find it ridiculous that you can have twenty apps on the same phone
 just to talk to people. i want to be able to look someone up, see all
 our conversations and reply to them wherever they messaged me.</p>
@@ -194,7 +199,7 @@ said i'd do it for.</p>
 check what i've already followed up on and link me to the messages it's
 basing its answer on. whether i've gotten back to someone is a question
 about the person. why should it matter which app i used?</p>
-<h2 id="why-im-running-it-myself">why i'm running it myself</h2>
+<h2 id="the-first-version">the first version</h2>
 <p>i'm happy to give a model running in the cloud access to my messages.
 i also want to be the one who decides which agents get access and what
 they can do with it. i didn't want to route every conversation through
@@ -227,7 +232,7 @@ it on my laptop and query the same database.</p>
 <path class="d-line" d="M430 78H475" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
 </g>
 </svg>
-<figcaption>how the inbox works today (schematic). the thinkpad stays connected to whatsapp when i close the browser.</figcaption>
+<figcaption>how the first inbox worked (schematic). the thinkpad stays connected to whatsapp when i close the browser.</figcaption>
 </figure>
 
 <p>two open source projects do most of the work here.
@@ -246,7 +251,8 @@ to send through whatsapp.</p>
 cloudflare access to sign in and a cloudflare tunnel to reach the
 gateway on the laptop. that means cloudflare handles the traffic between
 my browser and the gateway.</p>
-<h2 id="what-works-today">what works today</h2>
+<h2 id="what-the-first-version-could-do">what the first version could
+do</h2>
 <p>i can use messages for whatsapp. i can search by who sent something,
 when they sent it and what kind of file it was, then open the
 conversation around it.</p>
