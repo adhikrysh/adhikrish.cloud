@@ -151,3 +151,13 @@ test("messages needs an authenticated, connected health response", async () => {
   messagesStatus = 200;
   assert.deepEqual((await run("WhatsApp connected")).map(e => e.subject), ["recovered: messages"]);
 });
+
+test("the Singapore probe skips Messages and still checks the ThinkPad", async () => {
+  const at = now + MIN;
+  const response = await mf.dispatchFetch(`https://uptime.adhikrish.cloud/_probe?at=${at}`, { headers: { "x-probe-key": "secret" } });
+  assert.equal(response.status, 200);
+  const db = await mf.getD1Database("DB", "admin");
+  const { results } = await db.prepare("SELECT service FROM probes WHERE at = ?").bind(at).all();
+  assert.ok(results.some(row => row.service === "immich"));
+  assert.ok(!results.some(row => row.service === "messages"));
+});

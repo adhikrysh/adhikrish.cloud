@@ -2,7 +2,7 @@
 
 `uptime.adhikrish.cloud` shows, for every service, whether it answered its last check, how fast, its last 24 hours and its 30-day uptime. this doc explains where each check runs, which road it takes to its service, where the results are kept, and why it's built this way.
 
-**the short answer.** a timer fires every 5 minutes. it checks the public site and senior intern itself. it hands the self-hosted apps to a copy of the uptime worker that cloudflare runs near singapore, next to the thinkpad. every check stores one row in a d1 database. the public page only reads those rows, so a visit never sends traffic anywhere. when a service goes down, the owner gets one email, and another when it's back.
+**the short answer.** a timer fires every 5 minutes. it checks the public sites, senior intern and messages directly. it hands the self-hosted apps to a copy of the uptime worker that cloudflare runs near singapore, next to the thinkpad. every check stores one row in a d1 database. the public page only reads those rows, so a visit never sends traffic anywhere. when a service goes down, the owner gets one email, and another when it's back.
 
 the code is [`private/admin/`](../private/admin/). the list of services is [`services.json`](../services.json).
 
@@ -50,6 +50,7 @@ a probe is timed from wherever its code runs. so the honest number is one measur
 |---|---|---|
 | self-hosted apps | the thinkpad in singapore, behind a tunnel that connects only to cloudflare's singapore data centers | the probe starts near singapore |
 | senior intern | a worker placed next to its database, whose primary is in cloudflare SJC, san jose | senior intern times its own database query, so where the probe starts doesn't matter |
+| messages | a cloudflare worker and a durable object | the timer measures the round trip to the WhatsApp connection check |
 | the public site | static files served by every cloudflare data center | none needed: any data center answers from right where it is |
 
 before this, every probe ran wherever the timer ran. every self-hosted app measured about 550 ms, and almost all of that was the ocean, not the box. after it, they measure about 50 ms.
@@ -68,6 +69,7 @@ every 5 minutes
                      |
                      |-> probe the public site        (road 1)
                      |-> probe senior intern          (road 2)
+                     |-> probe messages               (road 2)
                      |
                      |-> SELF.fetch("/_probe") ----> fetch handler, /_probe   (placement: near singapore)
                      |                                  |-> probe every self-hosted app   (road 3)
@@ -126,6 +128,8 @@ this matters more for the agent than for this page. every agent request runs sev
 
 **why `/_health` touches the database.** a check that only proves the worker's code runs is a *liveness* check. on cloudflare that's almost always true, so it would show green forever, even on a day when every real request fails because the database is down. a check that proves the service can do its job, by reaching what it depends on, is a *readiness* check. `SELECT 1` is the smallest question a database can answer ("give me the number 1"). it reads no table and only proves the database replied.
 
+**messages** uses the same direct route through access. its [health endpoint](https://github.com/adhikrysh/messages/blob/main/backend/production.ts) asks the durable object whether WhatsApp is connected. only HTTP 200 counts as up. the endpoint returns no timing, so the page shows the full request time. Telegram runs in the browser and its session is outside this check.
+
 ### 3. self-hosted: everything on the thinkpad
 
 ```text
@@ -166,6 +170,7 @@ the probe never follows redirects, and it gives up after 5 seconds. so what come
 | `530` | cloudflare can't reach the tunnel: the box or cloudflared is down |
 | `502`, `503`, `504` | the tunnel works, but the app behind the proxy didn't answer properly |
 | nothing within 5 s | too slow, counted as down |
+| `503` from messages | the worker could not confirm a connected WhatsApp session |
 | `503` from senior intern | its worker runs, but its database didn't answer |
 
 ## emails: only when something changes
