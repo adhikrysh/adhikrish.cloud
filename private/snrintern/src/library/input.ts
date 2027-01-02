@@ -4,6 +4,7 @@ type Actions = {
   start(point: Point, eraser: boolean): boolean;
   move(points: Point[]): void;
   finish(): void;
+  cancel(): void;
   pan(dx: number, dy: number): void;
   zoom(center: Point, ratio: number): void;
   reset(): void;
@@ -24,7 +25,9 @@ export function gestures(stage: HTMLElement, actions: Actions) {
     multi = false;
   let lastTap: Point | undefined,
     tapped = 0,
-    ignoreUntil = 0;
+    sawPen = false;
+  let touchInk: { id: number; origin: Point; at: number } | undefined;
+  const drawing = () => actions.editing() && stage.dataset.tool !== "type";
   let bounds = stage.getBoundingClientRect();
   const point = (e: MouseEvent) => ({ x: e.clientX - bounds.left, y: e.clientY - bounds.top });
   const editor = (e: Event) => e.target instanceof HTMLTextAreaElement;
@@ -55,10 +58,19 @@ export function gestures(stage: HTMLElement, actions: Actions) {
       stage.setPointerCapture(e.pointerId);
   }
   stage.onpointerdown = (e) => {
-    if (editor(e) || pen !== undefined) return;
+    if (editor(e)) return;
     const stylus = e.pointerType === "pen",
       touch = e.pointerType === "touch";
-    if (touch && (readingPen !== undefined || performance.now() < ignoreUntil || Math.max(e.width, e.height) > 55)) return;
+    if (touch && (readingPen !== undefined || Math.max(e.width, e.height) > 55)) return;
+    if (stylus) sawPen = true;
+    if (pen !== undefined) {
+      // Give a real tip priority over a palm. Undo the provisional stroke
+      // if a second fingertip turns the movement into a pinch.
+      if (!touchInk || !(stylus || (touch && performance.now() - touchInk.at < 90))) return;
+      actions.cancel();
+      pen = undefined;
+      touchInk = undefined;
+    }
     if (actions.typing()) {
       (document.activeElement as HTMLElement)?.blur();
       return;
@@ -85,6 +97,12 @@ export function gestures(stage: HTMLElement, actions: Actions) {
     }
     if (!touch && e.button === 0 && !e.altKey && (e.target as Element).closest(".textLayer span")) return;
 
+    if (touch && drawing()) {
+      // Some third-party pencils report only touch. Keep the first sample
+      // until the first move (or lift for dots), so a pinch leaves no ink.
+      if (!sawPen && !fingers.size) touchInk = { id: e.pointerId, origin: p, at: performance.now() };
+      else touchInk = undefined;
+    }
     fingers.set(e.pointerId, p);
     if (fingers.size === 1) {
       first = p;
@@ -96,10 +114,17 @@ export function gestures(stage: HTMLElement, actions: Actions) {
     }
     if (!touch || actions.editing()) capture(e);
   };
+  function beginTouch(e: PointerEvent) {
+    if (pen === undefined && touchInk?.id === e.pointerId && actions.start(touchInk.origin, false)) pen = e.pointerId;
+  }
   stage.onpointermove = (e) => {
+    beginTouch(e);
     if (e.pointerId === pen) {
+      if (touchInk) fingers.set(e.pointerId, point(e));
       const events = e.getCoalescedEvents?.();
-      actions.move(events?.length ? events.map(point) : [point(e)]);
+      const points = events?.map(point) ?? [];
+      points.push(point(e));
+      actions.move(points);
       return;
     }
     const before = fingers.get(e.pointerId);
@@ -115,7 +140,7 @@ export function gestures(stage: HTMLElement, actions: Actions) {
       actions.pan(b.x - a.x, b.y - a.y);
       return;
     }
-    if (multi || !first || distance(first, p) < 4) return;
+    if (multi || !first || (drawing() && e.pointerType === "touch") || distance(first, p) < 4) return;
     const dx = p.x - before.x,
       dy = p.y - before.y;
     if (e.pointerType === "mouse") {
@@ -129,7 +154,10 @@ export function gestures(stage: HTMLElement, actions: Actions) {
     lastTime = now;
   };
   function up(e: PointerEvent) {
+    if (e.type === "lostpointercapture" && stage.hasPointerCapture(e.pointerId)) return;
     const cancelled = e.type !== "pointerup";
+    if (!cancelled) beginTouch(e);
+    if (touchInk?.id === e.pointerId) touchInk = undefined;
     if (readingPen === e.pointerId) {
       readingPen = undefined;
       return;
@@ -140,7 +168,7 @@ export function gestures(stage: HTMLElement, actions: Actions) {
       return;
     }
     if (!fingers.delete(e.pointerId)) return;
-    if (!multi && !cancelled && first && e.pointerType === "touch") {
+    if (!multi && !cancelled && first && e.pointerType === "touch" && !drawing()) {
       const p = point(e),
         dx = p.x - first.x,
         dy = p.y - first.y;
@@ -169,9 +197,9 @@ export function gestures(stage: HTMLElement, actions: Actions) {
     readingPen = undefined;
     if (pen !== undefined) {
       pen = undefined;
-      ignoreUntil = performance.now() + 110;
       actions.finish();
     }
+    touchInk = undefined;
     fingers.clear();
   }
   stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = up;

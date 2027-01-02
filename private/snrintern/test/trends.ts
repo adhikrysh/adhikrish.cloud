@@ -158,7 +158,8 @@ await Promise.all(([["desktop", chromium, { viewport: { width: 1280, height: 900
   for (const words of ["everything", "40 × 12, 60 × 6", "25 added × 6, bodyweight × 11", "minutes by heart rate zone", "felt strong", "the whole session"]) assert.ok(said.includes(words), `${name}: the card says ${words}: ${said}`);
   await shot("session");
   if (name === "phone") { // a tap away from a card only closes it, even on a link
-    const tab = (await page.locator("nav a", { hasText: "people" }).boundingBox())!, card = (await page.locator(".pop").boundingBox())!, from = page.url(), there = { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 };
+    const tab = (await page.locator("nav .tabs a:not(.on)").first().boundingBox())!, card = (await page.locator(".pop").boundingBox())!, from = page.url(), there = { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 };
+    assert.ok(there.x > 0 && there.x < page.viewportSize()!.width, "the link is visible");
     assert.ok(card.height <= page.viewportSize()!.height * 0.85 && there.y < card.y, `the card leaves page to tap: ${JSON.stringify(card)}`);
     await page.touchscreen.tap(there.x, there.y); await page.waitForTimeout(700);
     assert.equal(page.url(), from, "the tap that closed the card followed the link under it"); assert.equal(await page.locator(".pop").count(), 0);

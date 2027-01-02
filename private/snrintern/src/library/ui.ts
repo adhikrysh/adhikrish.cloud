@@ -3,6 +3,7 @@ const paths = {
   prev: "m15 6-6 6 6 6",
   next: "m9 6 6 6-6 6",
   add: "M12 5v14M5 12h14",
+  trash: "M4 6h16M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 6l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7",
   close: "M6 6l12 12M6 18 18 6",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6",
   note: "M5 3h13a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5V3Zm4 0v18M3 7h3m-3 5h3m-3 5h3m6-10h5",

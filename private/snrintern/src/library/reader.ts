@@ -338,6 +338,11 @@ export function reader(item: Item, pdf: Pdf | undefined, fresh: boolean, back: (
     start,
     move,
     finish,
+    cancel() {
+      for (const mark of removed ?? []) pages.sheets.get(mark.page)?.marks.push(mark);
+      stroke = removed = undefined;
+      schedule();
+    },
     zoom,
     reset,
     pan,

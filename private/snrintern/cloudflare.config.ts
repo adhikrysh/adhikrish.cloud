@@ -26,6 +26,10 @@ export default defineConfig(({ mode }) => ({
     observability: { enabled: true, redactQueryString: true, logs: { enabled: true, invocationLogs: true }, traces: { enabled: true } },
     env: {
       DB: bindings.d1({ name: "snrintern", id: "7d86a3be-7d4b-45c6-97b1-d9990ae1d484" }),
+      // Keep sync available without an R2 account. Tests use a local bucket and a loopback PDF source only.
+      LIBRARY_PDFS: mode === "test" ? bindings.r2({ name: "library-pdfs-test" })
+        : !!process.env.LIBRARY_PDF_BUCKET && bindings.r2({ name: process.env.LIBRARY_PDF_BUCKET }),
+      LIBRARY_PDF_TEST_ORIGIN: mode === "test" && bindings.text(process.env.LIBRARY_PDF_TEST_ORIGIN ?? ""),
       ACCESS_TEAM: bindings.text("adhikrish"),
       // The seniorintern_app access application's audience tag (not a secret).
       ACCESS_AUD: bindings.text("e58f31f732ff5d00f7561ff36e3a9a23161176cdb806319370d50e6e2c0f387c"),

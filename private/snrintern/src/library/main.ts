@@ -1,4 +1,7 @@
-import { type Item, list, current, create, file } from "./store.ts";
+import { type Card, type Entry, cards, catalog, detail, hide, source, status } from "./catalog.ts";
+import { startSync, syncNow } from "./sync.ts";
+import { movie } from "./movie.ts";
+import { type Item, list, current, create, file, exclusive, remove, deleteEverywhere, replaceVideo } from "./store.ts";
 import { openPdf, type Pdf } from "./pdf.ts";
 import { button, el, icon, report, root } from "./ui.ts";
 import { reader } from "./reader.ts";
@@ -8,7 +11,7 @@ if ("serviceWorker" in navigator) {
     .register("/library-worker.js", { scope: "/library" })
     .catch(() => report("Offline launch unavailable. Keep this tab open while disconnected."));
 }
-const connected = root.hasAttribute("data-connected");
+const connected = root.hasAttribute("data-connected") || location.hostname === "seniorintern.adhikrish.cloud";
 const title = document.title;
 let active: ReturnType<typeof reader> | undefined;
 let revision = 0;
@@ -23,201 +26,325 @@ async function loadPdf(blob: Blob) {
   return pdf;
 }
 
-// Keep a single writer for the whole time the page is open, including stale tabs.
+function pending(value: boolean) {
+  busy = value;
+  if (value) root.setAttribute("aria-busy", "true");
+  else root.removeAttribute("aria-busy");
+}
+
+function back() {
+  if (history.state?.library) history.back();
+  else {
+    history.replaceState(null, "", location.pathname);
+    void show();
+  }
+}
+
+// The same per-item lock covers editing, replacing a broken video and deletion.
 async function open(item: Item, pdf?: Pdf, fresh = false) {
-  if (busy && !pdf && !fresh) return;
+  shelfRequest?.abort();
   const session = ++revision;
-  busy = true;
-  root.setAttribute("aria-busy", "true");
-  const run = async (lock: Lock | null | true) => {
-    if (!lock) throw new Error("This document is already open in another tab.");
-    // Another tab may have saved since this shelf was drawn.
-    if (!fresh && !pdf) item = (await current(item.id)) ?? item;
-    if (item.pdf && !pdf) pdf = await loadPdf(await file(item.id));
-    if (session !== revision) {
-      pdf?.destroy();
-      return;
-    }
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    if (location.hash !== "#" + item.id) history.pushState({ library: true }, "", "#" + item.id);
-    document.title = item.title;
-    active = reader(
-      item,
-      pdf,
-      fresh,
-      () => {
-        if (history.state?.library) history.back();
-        else {
-          history.replaceState(null, "", location.pathname);
-          void show();
-        }
-      },
-      release,
-    );
-    busy = false;
-    root.removeAttribute("aria-busy");
-    return held;
-  };
+  pending(true);
   try {
-    if (navigator.locks) await navigator.locks.request("library:" + item.id, { ifAvailable: true }, run);
-    else await run(true);
+    await exclusive(item.id, async () => {
+      if (!fresh && !pdf) {
+        const saved = await current(item.id);
+        if (!saved) throw Error("This item was removed in another tab.");
+        item = saved;
+      }
+      if (item.pdf && !pdf) pdf = await loadPdf(await file(item.id));
+      const video = item.kind === "movie" ? (item.stream ?? (await file(item.id))) : undefined;
+      if (session !== revision) {
+        pdf?.destroy();
+        return;
+      }
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      if (location.hash !== "#" + item.id) history.pushState({ library: true }, "", "#" + item.id);
+      document.title = item.title;
+      document.querySelector("#library-error")?.remove();
+      if (video) {
+        const replace = () =>
+          pick("movie", async (replacement) => {
+            if (session !== revision) return;
+            await replaceVideo(item, replacement);
+            if (session === revision) await show();
+          });
+        active = movie(item, video, back, release, replace);
+      } else active = reader(item, pdf, fresh, back, release);
+      pending(false);
+      return held;
+    });
   } catch (error) {
     pdf?.destroy();
-    busy = false;
-    root.removeAttribute("aria-busy");
+    if (session !== revision) return;
     history.replaceState(null, "", location.pathname);
     report(error);
     void show();
   }
 }
 
-async function add(kind: Item["kind"], blob?: File) {
+async function add(kind: Item["kind"], blob?: Blob, row?: Entry, stream?: string, uploaded = false) {
   if (busy) return;
-  busy = true;
-  root.setAttribute("aria-busy", "true");
+  const session = revision;
+  pending(true);
   let pdf: Pdf | undefined;
   try {
-    pdf = blob ? await loadPdf(blob) : undefined;
+    if (kind !== "movie" && blob) pdf = await loadPdf(blob);
+    if (session !== revision) return pdf?.destroy();
     const item: Item = {
-      // Plain HTTP previews have getRandomValues but no randomUUID.
-      id: Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join(""),
+      id: row
+        ? "saved-" + row.id
+        : Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join(""),
       kind,
+      recommendation: row?.id,
+      stream,
       pdf: !!pdf,
       pages: pdf?.count ?? 1,
-      title: blob?.name.replace(/\.pdf$/i, "") || "untitled note",
+      title: row?.title || (blob instanceof File && blob.name.replace(/\.[^.]+$/, "")) || "untitled note",
       modified: Date.now(),
       view: { page: 1, zoom: 1, x: 0, y: 0 },
       bookmarks: [],
     };
-    await create(item, blob);
+    await create(item, blob, uploaded);
+    if (session !== revision) return pdf?.destroy();
     if (navigator.storage?.persist) void navigator.storage.persist().catch(() => {});
-    void open(item, pdf, !blob);
+    void open(item, pdf, !blob && kind === "note");
   } catch (error) {
     pdf?.destroy();
-    busy = false;
-    root.removeAttribute("aria-busy");
+    if (session !== revision) return;
+    pending(false);
+    if (row && error instanceof DOMException && error.name === "ConstraintError") return void show();
     report(error);
   }
 }
 
-function choose(kind: Item["kind"]) {
+function pick(kind: Item["kind"], accept: (file: File) => Promise<void>) {
   const input = el("input");
   input.type = "file";
-  input.accept = "application/pdf,.pdf";
+  input.accept = kind === "movie" ? "video/*,.mp4,.m4v,.webm,.mov" : "application/pdf,.pdf";
   input.onchange = () => {
-    if (input.files?.[0]) void add(kind, input.files[0]);
+    const selected = input.files?.[0];
+    if (selected) void accept(selected).catch(report);
   };
   input.click();
 }
 
-type Recommendation = { id: number; kind: string; title: string; creator?: string; status: string };
-async function loadRecommendations() {
-  const rows: Recommendation[] = [];
-  let offset: number | null = 0;
-  do {
-    const response = await fetch("/api/recommendations?limit=100&offset=" + offset);
+function choose(kind: Item["kind"], row?: Entry) {
+  pick(kind, (file) => add(kind, file, row));
+}
+
+async function launch({ item, row }: Card) {
+  if (busy) return;
+  if (item) return open(item);
+  if (!row) return;
+  const url = source(row);
+  if (!url) return choose(row.kind, row);
+  if (row.kind === "movie") return add("movie", undefined, row, url);
+  const session = revision;
+  pending(true);
+  try {
+    const response = await fetch(url, {
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(30000),
+    });
     if (!response.ok) throw Error();
-    const data = (await response.json()) as { rows: Recommendation[]; next_offset: number | null };
-    rows.push(...data.rows);
-    offset = data.next_offset;
-  } while (offset !== null && root.querySelector(".shelf"));
-  return rows;
+    const pdf = await response.blob();
+    if (!(await pdf.slice(0, 1024).text()).includes("%PDF-")) throw Error();
+    if (session !== revision) return;
+    pending(false);
+    return add("book", pdf, row, undefined, true);
+  } catch {
+    if (session !== revision) return;
+    pending(false);
+    report("Can't open the linked PDF.");
+    const attach = el("button", "", "choose PDF");
+    attach.onclick = () => choose("book", row);
+    document.querySelector("#library-error")?.append(attach);
+  }
 }
 
-function showRecommendations(panel: HTMLElement, rows: Recommendation[], kind: string, term: string) {
-  const groups = new Map<string, Recommendation[]>();
-  for (const row of rows) {
-    if (row.kind !== kind || !row.title.toLowerCase().includes(term)) continue;
-    if (!groups.has(row.status)) groups.set(row.status, []);
-    groups.get(row.status)!.push(row);
-  }
-  for (const [key, label] of [
-    ["on it", "in progress"],
-    ["next", "not started"],
-    ["finished", "done"],
-  ]) {
-    const rows = groups.get(key);
-    if (!rows) continue;
-    panel.append(el("h2", "lib-section", label));
-    for (const row of rows) {
-      const a = el("a", "lib-row");
-      a.href = "/recommendations/" + row.id;
-      a.append(el("span", "", row.title), el("small", "", row.creator));
-      panel.append(a);
+async function discard({ item, row }: Card) {
+  if (busy) return;
+  let everywhere = false;
+  if (connected && item && item.kind !== "movie") {
+    const dialog = el("dialog", "lib-panel discard");
+    const label = el("strong", "", item.title);
+    dialog.setAttribute("aria-label", "remove " + item.title);
+    dialog.append(
+      label,
+      el(
+        "p",
+        "",
+        "Removing from this device keeps the synced copy. Deleting everywhere removes the document, notes and progress on all devices." +
+          (item.pdf ? " Any PDF already in cloud storage stays there." : ""),
+      ),
+    );
+    for (const [value, text] of [
+      ["cancel", "cancel"],
+      ["local", "remove from this device"],
+      ["all", "delete everywhere"],
+    ]) {
+      const choice = el("button", "", text);
+      choice.onclick = () => dialog.close(value);
+      dialog.append(choice);
     }
+    root.append(dialog);
+    await new Promise<void>((resolve) => {
+      dialog.onclose = () => resolve();
+      dialog.showModal();
+    });
+    const result = dialog.returnValue;
+    dialog.remove();
+    if (result !== "local" && result !== "all") return;
+    everywhere = result === "all";
+  } else {
+    const message = item
+      ? "Delete “" +
+        item.title +
+        "” from this browser? This removes its local copy, progress and notes." +
+        (item.recommendation ? " The saved title stays in Library." : "")
+      : "Remove “" + row!.title + "” from Library? Its history will be kept.";
+    if (!confirm(message)) return;
+  }
+  pending(true);
+  try {
+    if (item)
+      await exclusive(item.id, async () => {
+        if (everywhere) {
+          await deleteEverywhere(item.id);
+          if (item.recommendation) await hide({ id: item.recommendation });
+        } else await remove(item.id);
+      });
+    else if (row) await hide(row);
+    await show();
+  } catch (error) {
+    pending(false);
+    report(error);
   }
 }
 
+let refreshShelf: (() => Promise<void>) | undefined;
+let shelfRequest: AbortController | undefined;
 function home(items: Item[]) {
   document.title = title;
   root.innerHTML = `<div class="shelf">
+    <div class="kinds">${button("note", "notes", "notes")}${button("book", "books", "books")}${button("movie", "movies", "movies")}</div>
     <div class="lib-top"><label>${icon("search")}<input type="search" aria-label="search library" placeholder="search library"></label>
     ${button("add", "add to library")}</div>
-    <div class="kinds">${button("note", "notes", "notes")}${button("book", "books", "books")}${connected ? button("movie", "movies", "movies") : ""}</div>
     <div class="results"></div>
     <dialog aria-label="add to library" class="lib-panel">
-      ${button("edit", "new note", "new note")}${button("book", "open PDF book", "open PDF book")}${button("page", "import lecture PDF", "import lecture PDF")}
+      ${button("edit", "new note", "new note")}${button("book", "open PDF book", "open PDF book")}${button("page", "import lecture PDF", "import lecture PDF")}${button("movie", "open movie", "open movie")}
     </dialog>
     </div>`;
   const drawer = root.querySelector("dialog")!;
   const search = root.querySelector("input")!;
   const results = root.querySelector<HTMLElement>(".results")!;
   search.value = query;
-  // Keep one in-flight request per shelf visit. Never cache private rows on disk.
-  let catalog: Promise<Recommendation[]> | undefined;
-  async function recommendations(panel: HTMLElement, kind: string, term: string, localMatches: boolean) {
-    try {
-      const rows = await (catalog ??= loadRecommendations());
-      if (!panel.isConnected) return;
-      showRecommendations(panel, rows, kind, term);
-      if (!panel.childElementCount && !localMatches && (term || kind === "movie"))
-        panel.append(el("p", "quiet", term ? "no matches" : "no movies yet"));
-    } catch {
-      catalog = undefined;
-      panel.append(el("p", "quiet", "connect to see recommendations"));
+  let saved: Entry[] | undefined;
+  let loading = false;
+  function section(label: string, group: Card[]) {
+    if (!group.length) return;
+    const grid = el("div", "lib-grid");
+    for (const card of group) {
+      const { item, row } = card;
+      const title = item?.title ?? row!.title;
+      const kind = item?.kind ?? row!.kind;
+      const wrap = el("div", "lib-item");
+      const main = el("button", "lib-row");
+      const glyph = el("span", "lib-cover " + kind);
+      glyph.innerHTML = icon(kind);
+      const info = el("span", "lib-info");
+      info.append(el("strong", "", title), el("small", "", detail(card)));
+      main.append(glyph, info);
+      if (item && !filter) {
+        const date = new Date(item.modified);
+        main.append(el("small", "", date.toLocaleDateString(undefined, { month: "short", day: "numeric" })));
+      }
+      main.onclick = () => void launch(card).catch(report);
+      const trash = el("button", "lib-trash");
+      trash.innerHTML = icon("trash");
+      trash.title = item ? "remove" : "remove from library";
+      trash.setAttribute("aria-label", item ? "remove " + title : "remove " + title + " from library");
+      trash.onclick = () => void discard(card);
+      wrap.append(main, trash);
+      grid.append(wrap);
     }
+    results.append(el("h2", "lib-section", label), grid);
   }
+
   function refresh() {
     for (const b of root.querySelectorAll<HTMLButtonElement>(".kinds button"))
       b.setAttribute("aria-pressed", String(filter === b.dataset.action));
     const term = query.toLowerCase().trim();
-    const matches = items.filter((i) => (!filter || i.kind === filter) && i.title.toLowerCase().includes(term));
-    const includeCatalog = connected && (filter === "book" || filter === "movie");
+    const include = connected && filter !== "note" && (!!filter || !!term);
+    if (include && !saved && !loading) {
+      loading = true;
+      const controller = new AbortController();
+      shelfRequest = controller;
+      void catalog(controller.signal)
+        .then((entries) => {
+          if (!results.isConnected) return;
+          saved = entries;
+          refresh();
+        })
+        .catch(() => {
+          if (!results.isConnected || controller.signal.aborted) return;
+          saved = [];
+          refresh();
+          report("Library is offline. Showing local files.");
+          saved = undefined;
+        })
+        .finally(() => {
+          loading = false;
+        });
+    }
+    const matches = cards(items, include ? (saved ?? []) : []).filter(({ item, row }) => {
+      if (filter && (item?.kind ?? row?.kind) !== filter) return false;
+      return !term || [item?.title, row?.title, row?.creator].some((value) => value?.toLowerCase().includes(term));
+    });
     results.replaceChildren();
     if (matches.length) {
-      results.append(el("h2", "lib-section", term ? "results" : filter === "note" ? "recently edited" : "recently opened"));
-      for (const item of matches) {
-        const row = el("button", "lib-row");
-        const glyph = el("span", "lib-cover " + item.kind);
-        glyph.innerHTML = icon(item.kind);
-        const info = el("span", "lib-info");
-        info.append(
-          el("strong", "", item.title),
-          el("small", "", item.pdf ? "page " + item.view.page + " of " + item.pages : "note"),
-        );
-        const date = new Date(item.modified);
-        row.append(glyph, info, el("small", "", date.toLocaleDateString(undefined, { month: "short", day: "numeric" })));
-        row.onclick = () => {
-          if (!busy) void open(item);
-        };
-        results.append(row);
-      }
-    } else if (!term && filter !== "movie") {
+      if (filter === "book" || filter === "movie") {
+        for (const [key, label] of [
+          ["on it", "in progress"],
+          ["next", "not started"],
+          ["finished", "done"],
+        ])
+          section(
+            label,
+            matches.filter((card) => status(card) === key),
+          );
+      } else section(term ? "results" : "recently opened", matches);
+    } else if (include && !saved) {
+      results.setAttribute("aria-busy", "true");
+      return;
+    } else if (term) results.append(el("p", "quiet", "no matches"));
+    else {
       const empty = el("div", "lib-empty");
-      empty.innerHTML = `<div class="paper-stack" aria-hidden="true"><i></i><i></i><i>${icon("edit")}</i></div>
-        <div>${filter === "book" ? "" : button("edit", "new note", "new note")}
-        ${filter === "note" ? button("page", "import lecture PDF", "import lecture PDF") : button("book", "open PDF book", "open PDF book")}</div>`;
+      empty.innerHTML = `<div class="paper-stack" aria-hidden="true"><i></i><i></i><i>${icon(filter === "movie" ? "movie" : "edit")}</i></div>
+        <div>${filter === "book" || filter === "movie" ? "" : button("edit", "new note", "new note")}
+        ${
+          filter === "movie"
+            ? button("movie", "open movie", "open movie")
+            : filter === "note"
+              ? button("page", "import lecture PDF", "import lecture PDF")
+              : button("book", "open PDF book", "open PDF book")
+        }</div>`;
       results.append(empty);
-    } else if (!includeCatalog) results.append(el("p", "quiet", "no matches"));
-    if (includeCatalog) {
-      const more = el("div");
-      results.append(more);
-      void recommendations(more, filter, term, matches.length > 0);
     }
+    results.removeAttribute("aria-busy");
   }
+  refreshShelf = async () => {
+    const next = await list();
+    if (results.isConnected && !busy && !active) {
+      items = next;
+      refresh();
+    }
+  };
   search.oninput = () => {
     query = search.value;
     refresh();
@@ -238,18 +365,21 @@ function home(items: Item[]) {
     }
     drawer.close();
     if (action === "edit") void add("note");
-    if (action === "book" || action === "page") choose(action === "book" ? "book" : "note");
+    if (action === "book" || action === "movie") choose(action);
+    if (action === "page") choose("note");
   };
   refresh();
 }
 
 async function show() {
+  shelfRequest?.abort();
   const turn = ++revision;
   busy = false;
   root.removeAttribute("aria-busy");
   const previous = active;
   active = undefined;
   await previous?.close();
+  if (previous && connected) void syncNow().catch(report);
   if (turn !== revision) return;
   try {
     const items = await list();
@@ -268,4 +398,8 @@ document.addEventListener("keydown", (e) => {
     root.querySelector("input")?.focus();
   }
 });
+if (connected)
+  startSync(() => {
+    void refreshShelf?.().catch(report);
+  });
 void show();

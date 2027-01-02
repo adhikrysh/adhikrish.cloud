@@ -39,6 +39,7 @@ jobs:
       # Safe to repeat: the upload is the same files and applied d1 migrations are skipped.
       - name: deploy (up to 3 tries, 15s then 30s apart)
         env:
+          LIBRARY_PDF_BUCKET: ${{ vars.LIBRARY_PDF_BUCKET }}
           WISPR_INITIAL_KEY: ${{ secrets.WISPR_INITIAL_KEY }}
         run: |
           # Confirm the private file is readable before changing the live Worker.
