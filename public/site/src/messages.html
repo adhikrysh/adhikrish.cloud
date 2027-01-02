@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>messages | adhikrish rk</title>
-<meta name="description" content="a self-hosted inbox that brings all my conversations together so my personal agent has the context i do.">
+<meta name="description" content="whatsapp and telegram in one inbox you can host yourself.">
 <meta property="og:title" content="messages | adhikrish rk">
-<meta property="og:description" content="a self-hosted inbox that brings all my conversations together so my personal agent has the context i do.">
+<meta property="og:description" content="whatsapp and telegram in one inbox you can host yourself.">
 <meta property="og:image" content="https://adhikrish.cloud/og.png">
 <meta property="og:type" content="article">
 <meta name="twitter:card" content="summary_large_image">
@@ -176,96 +176,89 @@
     <main class="project">
       <h1>messages</h1>
       <div class="readme">
-<p>the current <a href="https://github.com/adhikrysh/messages"
-target="_blank" rel="noopener noreferrer">source code</a> uses telegram
-web a. telegram loads chats on demand. for whatsapp, a cloudflare
-durable object runs baileys and stores the linked device’s history. the
-notes below describe the original thinkpad version.</p>
-<p>i find it ridiculous that you can have twenty apps on the same phone
-just to talk to people. i want to be able to look someone up, see all
-our conversations and reply to them wherever they messaged me.</p>
-<p>i want my personal agent to be able to do the same thing.</p>
-<h2 id="what-did-i-say-id-do">what did i say i'd do?</h2>
-<p>one of the first things i'd like to ask
-<a href="/src/senior-intern">senior intern</a> is what i told people i'd
-get back to them on.</p>
-<p>there's a fair bit of my life in senior intern already. my plans for
-the week, my notes, who i know and how i met them. but a lot of what i
-agree to do for other people only ever comes up in conversation.</p>
-<p>so i have to remember to tell my agent what i want it to remind me
-of. and i've already written it down once, in a message to the person i
-said i'd do it for.</p>
-<p>i'd like it to be able to go through the same conversations i can,
-check what i've already followed up on and link me to the messages it's
-basing its answer on. whether i've gotten back to someone is a question
-about the person. why should it matter which app i used?</p>
-<h2 id="the-first-version">the first version</h2>
-<p>i'm happy to give a model running in the cloud access to my messages.
-i also want to be the one who decides which agents get access and what
-they can do with it. i didn't want to route every conversation through
-another company's messaging service just to get everything into one
-inbox.</p>
-<p>i started with whatsapp. one of the first things i asked when i was
-building this was why we needed to store any messages at all. i thought
-whatsapp desktop just read them off a server.</p>
-<p>when i linked my <a href="/src/adhikrish-cloud">old thinkpad</a> to
-whatsapp, it became another device on my account. whatsapp sends it an
-encrypted copy of each new message. the laptop decrypts it and keeps it
-so i can search it later. now i can close the browser on my phone, open
-it on my laptop and query the same database.</p>
+<p>i can usually remember who i promised to send something to. good luck
+getting me to remember whether we were talking on whatsapp or telegram.
+i wanted to look someone up once, find the conversation and reply in the
+same place.</p>
+<p>the funny thing about building a messaging app is how long you can
+spend getting a reply bubble right. i'd keep going back to telegram's
+source code to see how they did things. at some point i figured i might
+as well use the whole thing.</p>
+<p>so i forked <a href="https://github.com/Ajaxy/telegram-tt"
+target="_blank" rel="noopener noreferrer">telegram web a</a> and got
+whatsapp working inside it. the little icon on each photo tells you
+where you're about to send a message. if you talk to someone on both
+apps, you'll still see two chats.</p>
+<h2 id="what-happens-when-i-close-the-tab">what happens when i close the
+tab?</h2>
+<p>the first time i built this, i linked my old thinkpad to whatsapp. i
+could shut my browser and the laptop would keep getting messages. the
+trouble was i now had to keep a laptop running to use a website.</p>
+<p>i moved that job to cloudflare. the interesting bit is why whatsapp
+needs it at all and telegram doesn't.</p>
 <figure class="diagram">
-<svg viewBox="0 0 600 156" role="img" aria-label="whatsapp exchanges messages with a linked thinkpad. its bridge and local message store serve the browser through a private gateway.">
+<svg viewBox="0 0 600 220" role="img" aria-label="telegram web a in the browser connects directly to telegram. whatsapp connects through a cloudflare worker and a durable object running baileys with sqlite storage.">
 <defs><marker id="messages-tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path class="d-arrow" d="M0 0L6 3L0 6Z"/></marker></defs>
 <g text-anchor="middle">
-<rect class="d-box" x="4" y="44" width="118" height="68" rx="6"/>
-<text class="d-t" x="63" y="83">whatsapp</text>
-<rect class="d-store" x="173" y="4" width="254" height="148" rx="8"/>
-<text class="d-t" x="300" y="32">thinkpad</text>
-<text class="d-s" x="300" y="61">whatsmeow + mautrix-whatsapp</text>
-<text class="d-s" x="300" y="82">go adapter</text>
-<text class="d-s" x="300" y="103">sqlite history and search</text>
-<text class="d-s" x="300" y="124">node gateway</text>
-<rect class="d-box" x="478" y="44" width="118" height="68" rx="6"/>
-<text class="d-t" x="537" y="73">my inbox</text>
-<text class="d-s" x="537" y="92">in the browser</text>
-<path class="d-line" d="M125 78H170" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
-<path class="d-line" d="M430 78H475" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
+<rect class="d-box" x="4" y="4" width="158" height="210" rx="6"/>
+<text class="d-t" x="83" y="99">my browser</text>
+<text class="d-s" x="83" y="122">telegram web a</text>
+<rect class="d-box" x="458" y="4" width="138" height="64" rx="6"/>
+<text class="d-t" x="527" y="41">telegram</text>
+<rect class="d-store" x="200" y="94" width="220" height="120" rx="6"/>
+<text class="d-t" x="310" y="121">cloudflare worker</text>
+<text class="d-s" x="310" y="151">one durable object</text>
+<text class="d-s" x="310" y="177">baileys + sqlite</text>
+<rect class="d-box" x="458" y="122" width="138" height="64" rx="6"/>
+<text class="d-t" x="527" y="159">whatsapp</text>
+<path class="d-line" d="M167 36H453" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
+<path class="d-line" d="M167 154H195" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
+<path class="d-line" d="M425 154H453" marker-start="url(#messages-tip)" marker-end="url(#messages-tip)"/>
 </g>
 </svg>
-<figcaption>how the first inbox worked (schematic). the thinkpad stays connected to whatsapp when i close the browser.</figcaption>
+<figcaption>the arrows show where messages travel. only the bottom path goes through my server.</figcaption>
 </figure>
 
-<p>two open source projects do most of the work here.
-<a href="https://github.com/tulir/whatsmeow">whatsmeow</a> talks to
-whatsapp and handles the encryption.
-<a href="https://github.com/mautrix/whatsapp">mautrix-whatsapp</a> was
-built to get those conversations into another messaging system called
-matrix.</p>
-<p>i wanted to reuse all the work they'd done getting whatsapp to work
-without having to run a whole matrix server. so i wrote an adapter in go
-that implements the parts of matrix the bridge calls. it writes the
-messages to sqlite, keeps the attachments on disk and lets me search the
-history. when i reply, the adapter hands the message back to the bridge
-to send through whatsapp.</p>
-<p>whatsapp's end-to-end encryption ends at the thinkpad. i use
-cloudflare access to sign in and a cloudflare tunnel to reach the
-gateway on the laptop. that means cloudflare handles the traffic between
-my browser and the gateway.</p>
-<h2 id="what-the-first-version-could-do">what the first version could
-do</h2>
-<p>i can use messages for whatsapp. i can search by who sent something,
-when they sent it and what kind of file it was, then open the
-conversation around it.</p>
-<p>i also got to change a couple of things that annoy me about messaging
-apps. i use unread as a to-do list, so opening a chat leaves it unread.
-once whatsapp confirms my reply, messages marks the chat read up to that
-reply. my priority inbox is all my unarchived dms and any unarchived
-group where i have an unread tag. tapping the group takes me to the
-tag.</p>
-<p>the part i still need to figure out as i connect more apps is how to
-tell when two accounts belong to the same person. i'd like to get that
-right before i have senior intern telling me who i owe a reply to. it
-doesn't have access to this inbox yet.</p>
+<p>say i scroll back to a conversation from last year. on telegram, the
+browser can ask telegram for that part of the chat. i don't keep another
+copy on cloudflare.</p>
+<p>on whatsapp, my server is a linked device. <a
+href="https://github.com/WhiskeySockets/Baileys" target="_blank"
+rel="noopener noreferrer">baileys</a> handles the connection. a durable
+object gives it somewhere to run and a sqlite database to keep the
+device keys and messages together. when i open the site again, i can
+search what that device has received. i can ask my phone for older
+messages, but it doesn't always send them back.</p>
+<p>that's also where whatsapp's encryption ends. whoever controls that
+server can read the messages and send them as me. i put the whole site
+behind cloudflare access and the worker checks who's signed in before it
+lets them in.</p>
+<h2 id="what-i-kept-from-telegram">what i kept from telegram</h2>
+<p>i use unread chats as a to-do list. sometimes i just want to see
+whether i can give someone a quick answer or need to sit down and think
+about it. option-click on a mac or alt-click on a pc lets me peek at a
+whatsapp chat without sending a read receipt. opening it normally marks
+what i've seen as read.</p>
+<p>the work i want to keep small is translating between the two apps.
+the whatsapp adapter gives telegram's chat list, composer and message
+bubbles the data they expect. the <a
+href="https://github.com/adhikrysh/messages/blob/main/backend/runtime.ts"
+target="_blank" rel="noopener noreferrer">build</a> also adapts how
+baileys loads webassembly and lowers its history decompression limit to
+fit cloudflare's runtime. those are two things to check when
+upgrading.</p>
+<p>i'd still like to ask <a href="/src/senior-intern">senior intern</a>
+what i said i'd get back to people on. it doesn't have access to this
+inbox yet.</p>
+<h2 id="run-your-own">run your own</h2>
+<p><a href="https://github.com/adhikrysh/messages#run-locally"
+target="_blank" rel="noopener noreferrer">start on your computer</a>
+with your own telegram app credentials and a phone to link whatsapp. if
+you want it running while your computer is off, <a
+href="https://github.com/adhikrysh/messages/blob/main/backend/MAINTAINER.md#cloudflare"
+target="_blank" rel="noopener noreferrer">deploy your own copy on
+cloudflare</a>. keeping the whatsapp connection open can cost money even
+when you're away.</p>
       </div>
     </main>
   </div>
