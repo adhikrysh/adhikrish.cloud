@@ -1,6 +1,7 @@
 // node test/library.ts <origin> <access jwt or -> <artifact path>
+import { sentence } from "./pencil.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium, webkit, type Page } from "playwright";
@@ -33,7 +34,20 @@ svg{width:100%;margin:26px 0}
     ).join(""),
 );
 const buffer = await source.pdf({ preferCSSPageSize: true, outline: true });
+// Record an original, silent test clip using Playwright's bundled video encoder.
+const temp = mkdtempSync(join(tmpdir(), "library-film-"));
+const film = await printer.newPage({ viewport: { width: 320, height: 180 }, recordVideo: { dir: temp } });
+await film.setContent(
+  `<style>
+  body{margin:0;background:linear-gradient(120deg,#162230,#296486);color:white;display:grid;place-items:center;font:25px Georgia}
+  span{animation:rise 3s linear infinite}@keyframes rise{from{transform:translateY(60px)}to{transform:translateY(-60px)}}
+  </style><span>Looking up</span>`,
+);
+await film.waitForTimeout(3000);
+await film.close();
+const clip = { name: "night.webm", mimeType: "video/webm", buffer: readFileSync(await film.video()!.path()) };
 await printer.close();
+rmSync(temp, { recursive: true, force: true });
 const fixture = { name: "Field notes.pdf", mimeType: "application/pdf", buffer };
 
 const blue = (page: Page) =>
@@ -56,7 +70,12 @@ async function penWithTouch(p: Page) {
   const session = await p.context().newCDPSession(p);
   const pen = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
     session.send("Input.dispatchMouseEvent", {
-      type, x, y: 320, pointerType: "pen", button: "left", buttons: type === "mouseReleased" ? 0 : 1,
+      type,
+      x,
+      y: 320,
+      pointerType: "pen",
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
     });
   try {
     await pen("mousePressed", 120);
@@ -68,7 +87,7 @@ async function penWithTouch(p: Page) {
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await pen("mouseReleased", 260);
     await waitInk(p);
-    await p.locator(".reader [data-action=undo]").click();
+    await p.locator(".reader [data-action=undo]").tap();
     await waitInk(p, false);
   } finally {
     await session.detach();
@@ -115,16 +134,43 @@ for (const [engine, viewport] of [
 ] as const) {
   const name = engine.name(),
     profile = mkdtempSync(join(tmpdir(), "reader-"));
-  const context = await engine.launchPersistentContext(profile, { viewport, hasTouch: true, extraHTTPHeaders: headers });
-  await context.route("**/*", (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin) return route.abort();
-    return route.continue();
+  const context = await engine.launchPersistentContext(profile, {
+    viewport,
+    hasTouch: true,
+    extraHTTPHeaders: headers,
   });
-  const p = context.pages()[0];
+  await context.route("https://adhikrish.cloud/**", (route) => route.abort());
+  const primer = engine === chromium ? "Astronomy primer" : "Lunar primer";
+  const crossDevice = engine === chromium ? "test 1" : "test 2";
+  if (token !== "-" && engine === chromium) {
+    assert.equal(new URL(origin).hostname, "localhost");
+    const recommendations = await (await fetch(origin + "/api/recommendations", { headers })).json();
+    const sky = recommendations.rows.find((r: { title: string }) => r.title === "Night skies");
+    const upload = await fetch(origin + "/api/_library/saved-" + sky.id + "/pdf", {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/pdf" },
+      body: buffer,
+    });
+    assert.ok(upload.ok, "seed private R2 PDF: " + (await upload.text()));
+  }
+  const initial = context.pages()[0];
+  const p = await context.newPage();
+  if (initial) await initial.close();
+  await p.bringToFront();
+  // WebKit reports failed access checks when navigation interrupts an API response.
+  async function quiet() {
+    let last;
+    do {
+      last = requests.length;
+      await p.waitForTimeout(240);
+    } while (last !== requests.length);
+  }
   const errors: string[] = [],
     requests: string[] = [];
-  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error("pageerror", e.message, requests.slice(-2));
+  });
   p.on("request", (r) => requests.push(r.url()));
   p.on("console", (m) => {
     if (m.type() === "error") console.error(name, m.text().slice(0, 200));
@@ -133,65 +179,110 @@ for (const [engine, viewport] of [
   const snap = async (id: string) => p.screenshot({ path: join(out, name + "-" + id + ".png") });
   const action = (id: string) => p.locator(".reader [data-action=" + id + "]");
   async function upload(lecture = false) {
-    await p.locator(".lib-top button").click();
+    await p.locator(".lib-top button").tap();
     const [chooser] = await Promise.all([
       p.waitForEvent("filechooser"),
-      p.locator("dialog [data-action=" + (lecture ? "page" : "book") + "]").click(),
+      p.locator("dialog [data-action=" + (lecture ? "page" : "book") + "]").tap(),
     ]);
     await chooser.setFiles(fixture);
     await p.waitForSelector(".sheet canvas");
   }
   try {
+    if (token !== "-" && engine === chromium) {
+      // Simulate the previous release: an existing document with no server record.
+      await p.goto(origin + "/api/_library");
+      await p.evaluate(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            const open = indexedDB.open("senior-intern-library", 1);
+            open.onupgradeneeded = () => {
+              const db = open.result;
+              const id = "a".repeat(32);
+              db.createObjectStore("files");
+              db.createObjectStore("items", { keyPath: "id" }).add({
+                id,
+                kind: "note",
+                title: "Earlier lecture",
+                pages: 1,
+                pdf: false,
+                bookmarks: [],
+                modified: 42,
+                view: { page: 1, zoom: 1, x: 0, y: 0 },
+              });
+              const marks = db.createObjectStore("marks", { keyPath: ["item", "mark.id"] });
+              marks.createIndex("page", ["item", "mark.page"]);
+              marks.add({
+                item: id,
+                mark: { id: "first", page: 1, kind: "text", x: 32, y: 80, text: "written on the original device" },
+              });
+              marks.add({ item: id, mark: { id: "second", page: 1, kind: "ink", points: [32, 113, 300, 113] } });
+            };
+            open.onsuccess = () => {
+              open.result.close();
+              resolve();
+            };
+            open.onerror = () => reject(open.error);
+          }),
+      );
+    }
+
     await p.goto(origin + "/library");
-    await p.waitForSelector(".lib-empty");
+    await p.waitForSelector(".lib-top");
     await snap("home");
+
     if (token !== "-") {
       const catalog = () => requests.filter((u) => u.includes("/api/recommendations")).length;
       assert.equal(catalog(), 0);
       const search = p.getByRole("searchbox", { name: "search library" });
-      await p.locator(".kinds [data-action=book]").click();
-      await p.locator("a.lib-row").filter({ hasText: "Astronomy primer" }).waitFor();
-      await search.fill("astronomy");
-      await p.locator("a.lib-row").filter({ hasText: "Astronomy primer" }).waitFor();
+      await p.locator(".kinds [data-action=book]").tap();
+      await p.locator(".lib-row").filter({ hasText: primer }).waitFor();
+      assert.equal(
+        await p.locator(".results a[href^='/recommendations/']").count(),
+        0,
+        "library must open media, not metadata",
+      );
+      await search.fill(primer);
+      await p.locator(".lib-row").filter({ hasText: primer }).waitFor();
       assert.equal(await p.locator(".results .quiet").count(), 0);
       await search.fill("");
-      await p.locator(".kinds [data-action=movie]").click();
-      await p.locator("a.lib-row").filter({ hasText: "Looking up" }).waitFor();
+      await p.locator(".kinds [data-action=movie]").tap();
+      await p.locator(".lib-row").filter({ hasText: "Looking up" }).waitFor();
       assert.equal(catalog(), 1);
-      await p.locator(".kinds [data-action=movie]").click();
+      await p.locator(".kinds [data-action=movie]").tap();
     }
-    await p.locator(".lib-empty [data-action=edit]").click();
+    await p.locator(".lib-top button").tap();
+    await p.locator("dialog [data-action=edit]").tap();
     await p.waitForSelector(".reader.editing", { state: "attached" });
     if (engine === chromium) await penWithTouch(p);
     await p.locator(".doc-title").fill("Optics");
     await p.locator(".doc-title").press("Enter");
     await gesture(p, "ink");
     await waitInk(p);
-    await action("undo").click();
+    await action("undo").tap();
     await waitInk(p, false);
-    await action("redo").click();
+    await action("redo").tap();
     await waitInk(p);
-    await action("erase").click();
+    await action("erase").tap();
     await gesture(p, "ink");
     await waitInk(p, false);
-    await action("undo").click();
+    await action("undo").tap();
     await waitInk(p);
-    await action("type").click();
-    await p.locator(".stage").click({ position: { x: 108, y: 95 } });
+    await action("type").tap();
+    await p.locator(".stage").tap({ position: { x: 108, y: 95 } });
     await p.locator(".writing").fill("Light and lenses\nWhy does area matter?");
     await p.locator(".writing").press("Escape");
-    await p.locator(".stage").click({ position: { x: 125, y: 95 } });
+    await p.locator(".stage").tap({ position: { x: 125, y: 95 } });
     assert.equal(await p.locator(".writing").inputValue(), "Light and lenses\nWhy does area matter?");
     await p.locator(".writing").press("Escape");
     await p.waitForTimeout(50);
     await snap("writing");
-    await action("edit").click();
-    await action("back").click();
-    await p.locator(".lib-row").filter({ hasText: "Optics" }).click();
+    await action("edit").tap();
+    await action("back").tap();
+    await p.locator(".lib-row").filter({ hasText: "Optics" }).tap();
     await waitInk(p);
     assert.equal(await p.locator(".editing").count(), 0);
     assert.equal(requests.filter((u) => u.includes("/_pdf-")).length, 0);
-    await action("back").click();
+    await action("back").tap();
     const start = performance.now();
     await upload();
     const openMs = Math.round(performance.now() - start);
@@ -205,12 +296,12 @@ for (const [engine, viewport] of [
     const turnMs = Math.round(performance.now() - beforeTurn);
     await p.waitForSelector(".textLayer span");
     assert.match(await p.locator(".textLayer").innerText(), /path of light/);
-    await action("edit").click();
+    await action("edit").tap();
     await gesture(p, "ink");
     await waitInk(p);
-    await action("bookmark").click();
+    await action("bookmark").tap();
     assert.equal(await action("page").innerText(), "2 / 64");
-    await action("edit").click();
+    await action("edit").tap();
     await p.waitForTimeout(150);
     const initialWidth = await p.locator(".sheet").evaluate((n) => n.getBoundingClientRect().width);
     await gesture(p, "pinch");
@@ -218,33 +309,222 @@ for (const [engine, viewport] of [
     const zoomed = await p.locator(".sheet").evaluate((n) => n.getBoundingClientRect().width);
     assert.ok(zoomed > initialWidth * 1.15);
     await snap("zoom");
+    await quiet();
     await p.reload({ waitUntil: "domcontentloaded" });
     await p.waitForSelector('.sheet[data-page="2"] canvas');
     await waitInk(p);
     assert.equal(await action("bookmark").getAttribute("aria-pressed"), "true");
     assert.equal(await p.locator(".sheet").evaluate((n) => n.getBoundingClientRect().width), zoomed);
     await p.keyboard.press("0");
-    await action("page").click();
+    await action("page").tap();
     await p.waitForSelector(".bookmark-grid canvas");
     await snap("bookmarks");
     await p.locator("dialog input").fill("61");
-    await p.locator("dialog .jump").click();
+    await p.locator("dialog .jump").tap();
     await p.waitForSelector('.sheet[data-page="61"] canvas');
     await waitInk(p, false);
-    await action("page").click();
-    await p.locator(".bookmark-grid button").click();
+    await action("page").tap();
+    await p.locator(".bookmark-grid button").tap();
     await waitInk(p);
     await p.waitForSelector('.sheet[data-page="2"] canvas');
     await snap("book");
     await p.setViewportSize({ width: 390, height: 844 });
-    await action("edit").click();
+    await action("edit").tap();
     await waitInk(p);
     await snap("phone");
     assert.ok(await p.locator(".reader-bar").evaluate((n) => n.scrollWidth <= n.clientWidth));
     await p.setViewportSize(viewport);
-    await action("back").click();
+    await action("back").tap();
     await p.waitForSelector(".lib-row");
     await snap("recent");
+    if (token !== "-") {
+      const books = p.locator(".kinds [data-action=book]");
+      const movies = p.locator(".kinds [data-action=movie]");
+      const row = (title: string) => p.locator(".lib-row").filter({ hasText: title });
+      const trash = (title: string) => p.locator(".lib-item").filter({ hasText: title }).locator(".lib-trash");
+      const attach = async (title: string, file: typeof fixture) => {
+        const [chooser] = await Promise.all([p.waitForEvent("filechooser"), row(title).tap()]);
+        await chooser.setFiles(file);
+      };
+      await books.tap();
+      await row(primer).waitFor();
+      await snap("books");
+      await p.setViewportSize({ width: 375, height: 812 });
+      await snap("books-phone");
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await p.setViewportSize(viewport);
+      await attach(primer, fixture);
+      await p.waitForSelector(".sheet canvas");
+      await gesture(p, "turn");
+      await p.waitForSelector('.sheet[data-page="2"] canvas');
+      await action("edit").tap();
+      await sentence(p, "touch", 185);
+      await sentence(p, "pen", 250);
+      assert.equal(await action("page").innerText(), "2 / 64");
+      await snap("book-sentences");
+      await action("back").tap();
+      await row(primer).tap();
+      await p.waitForSelector('.sheet[data-page="2"] canvas');
+      assert.equal(new URL(p.url()).pathname, "/library");
+      await action("back").tap();
+      await books.tap();
+      await quiet();
+      await row(primer).tap();
+      await p.waitForSelector('.sheet[data-page="2"] canvas');
+      await action("back").tap();
+      {
+        await books.tap();
+        await quiet();
+        await row("Night skies").tap();
+        await p.waitForSelector(".sheet canvas");
+        await action("back").tap();
+      }
+      await quiet();
+      await context.unrouteAll();
+      await p.reload({ waitUntil: "domcontentloaded" });
+      await movies.tap();
+      await row("Looking up").waitFor();
+      await quiet();
+      await attach("Looking up", clip);
+      await p.waitForSelector(".movie video");
+      {
+        await p.waitForFunction(() => document.querySelector("video")!.currentTime > 0.12);
+        await p.locator("video").evaluate((v) => {
+          v.pause();
+          v.currentTime = 0.6;
+        });
+        await p.waitForFunction(() => !document.querySelector("video")!.seeking);
+        await snap("playing");
+      }
+      await p.locator(".movie [data-action=back]").tap();
+      await movies.tap();
+      await quiet();
+      // Assert where playback starts. Simply waiting for the timestamp also passes from zero.
+      await p.evaluate(() => {
+        document.addEventListener(
+          "playing",
+          (e) => {
+            const video = e.target as HTMLVideoElement;
+            video.dataset.start = String(video.currentTime);
+          },
+          { once: true, capture: true },
+        );
+      });
+      await row("Looking up").tap();
+      const resumed = await p.waitForSelector(".movie video[data-start]");
+      assert.ok(Number(await resumed.getAttribute("data-start")) >= 0.55, "movie lost its place");
+      await p.locator(".movie [data-action=back]").tap();
+      await snap("recent-media");
+      await row("Optics").waitFor();
+      await trash("Optics").tap();
+      await p.locator(".discard").getByText("cancel").tap();
+      await row("Optics").waitFor();
+      await trash("Optics").tap();
+      await p.locator(".discard").getByText("delete everywhere", { exact: true }).tap();
+      await row("Optics").waitFor({ state: "detached" });
+      await quiet();
+      await p.reload({ waitUntil: "domcontentloaded" });
+      await row("Looking up").waitFor();
+      assert.equal(await row("Optics").count(), 0);
+      await movies.tap();
+      const savedTitle = engine === chromium ? "Southern stars" : "Solar storms";
+      await row(savedTitle).waitFor();
+      p.once("dialog", (d) => d.accept());
+      await trash(savedTitle).tap();
+      await row(savedTitle).waitFor({ state: "detached" });
+      await quiet();
+      await p.reload({ waitUntil: "domcontentloaded" });
+      await movies.tap();
+      await p.waitForSelector(".results:not([aria-busy]) .lib-row");
+      await quiet();
+      assert.equal(await row(savedTitle).count(), 0);
+      await row("Looking up").waitFor();
+      await movies.tap();
+      assert.equal(requests.filter((u) => new URL(u).pathname.startsWith("/recommendations/")).length, 0);
+    }
+    await p.locator(".lib-top button").tap();
+    await p.locator("dialog [data-action=edit]").tap();
+    if (token !== "-") {
+      await quiet();
+      await context.setOffline(true);
+    }
+    await p.locator(".doc-title").fill(crossDevice);
+    await p.locator(".doc-title").press("Enter");
+    await sentence(p, "touch", 120);
+    await sentence(p, "pen", 205);
+    await sentence(p, "pen", 290);
+    await snap("sentences");
+    const firstID = new URL(p.url()).hash.slice(1);
+    await action("back").tap();
+    await p.locator(".lib-row").filter({ hasText: crossDevice }).waitFor();
+    if (token !== "-") {
+      await context.setOffline(false);
+      await p.waitForFunction(
+        async (id) => {
+          const r = await fetch("/api/_library/" + id);
+          const data = await r.json();
+          return r.ok && data.marks.length === 45;
+        },
+        firstID,
+        { polling: 250 },
+      );
+    }
+    await quiet();
+    await p.reload({ waitUntil: "domcontentloaded" });
+    await p.locator(".lib-row").filter({ hasText: crossDevice }).tap();
+    await waitInk(p);
+    await snap("sentences-reopened");
+    if (token !== "-") {
+      const second = mkdtempSync(join(tmpdir(), "reader-peer-"));
+      const other = await engine.launchPersistentContext(second, {
+        hasTouch: true,
+        extraHTTPHeaders: headers,
+        viewport: { width: 390, height: 844 },
+      });
+      const device = other.pages()[0];
+      try {
+        await device.route("https://adhikrish.cloud/**", (route) => route.abort());
+        await device.goto(origin + "/library");
+        device.setDefaultTimeout(10000);
+        await device.locator(".lib-row").filter({ hasText: "Earlier lecture" }).tap();
+        await waitInk(device);
+        await device.locator(".reader [data-action=edit]").tap();
+        await device.locator(".reader [data-action=type]").tap();
+        await device.locator(".stage").tap({ position: { x: 25, y: 50 } });
+        assert.equal(await device.locator(".writing").inputValue(), "written on the original device");
+        await device.locator(".writing").press("Escape");
+        await device.locator(".reader [data-action=back]").tap();
+        await device.getByRole("searchbox").fill(crossDevice);
+        await device.locator(".lib-row").filter({ hasText: crossDevice }).waitFor({ timeout: 10000 });
+        const found = await device.locator(".lib-row").filter({ hasText: crossDevice }).count();
+        assert.equal(found, 1);
+        await device.locator(".lib-row").filter({ hasText: crossDevice }).tap();
+        await waitInk(device);
+        assert.equal(new URL(device.url()).hash, "#" + firstID);
+        await device.screenshot({ path: join(out, name + "-second-device.png") });
+        await device.locator(".reader [data-action=back]").tap();
+        await device.getByRole("searchbox").fill(primer);
+        await device.locator(".lib-row").filter({ hasText: primer }).tap();
+        await device.waitForSelector('.sheet[data-page="2"] canvas', { timeout: 8000 });
+        await waitInk(device);
+        await device.screenshot({ path: join(out, name + "-second-device-book.png") });
+        writeFileSync(
+          join(out, name + "-profiles.json"),
+          JSON.stringify({
+            created: crossDevice,
+            original: await p.locator(".doc-title").inputValue(),
+            otherProfileMatches: found,
+          }),
+        );
+      } catch (error) {
+        console.error("second device", await device.locator("body").innerText());
+        throw error;
+      } finally {
+        await other.close();
+        rmSync(second, { recursive: true, force: true });
+      }
+    }
+    await action("back").tap();
     await upload(true);
     await p.mouse.move(320, 220);
     await p.mouse.wheel(0, Math.ceil(Math.min(viewport.width, 972) * 1.45));
@@ -252,6 +532,7 @@ for (const [engine, viewport] of [
     await p.waitForSelector('.sheet[data-page="2"] canvas');
     await snap("lecture");
     await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await quiet();
     await context.unrouteAll();
     await context.setOffline(true);
     await p.reload({ waitUntil: "domcontentloaded" });
@@ -266,6 +547,13 @@ for (const [engine, viewport] of [
     );
   } catch (e) {
     await snap("failure").catch(() => {});
+    if (await p.locator("video").count())
+      console.error(
+        clip.buffer.length,
+        await p
+          .locator("video")
+          .evaluate((v) => [v.error?.code, v.error?.message, v.networkState, v.duration, v.currentTime]),
+      );
     console.error(
       name,
       errors,

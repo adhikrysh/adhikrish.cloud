@@ -55,14 +55,17 @@ did.push("refused: a tab twice, an unknown tab, an empty list, not a list");
   assert.deepEqual(await bar(page), original);
   await page.locator(`nav .tabs a[href="/${original[2]}"]`).click(); await page.waitForURL(`${origin}/${original[2]}`);
   assert.deepEqual(await stored(), original, "a click moved nothing"); did.push(`a click opened /${original[2]} and moved nothing`);
-  // the last tab, dragged past the first, becomes the first
-  const last = original.at(-1)!, from = await middle(page, last), to = await middle(page, original[0]);
+  // Library uses the saved recommendations position and stays draggable.
+  const library = page.locator('nav .tabs a[href="/library"]');
+  await library.hover();
+  assert.equal(await library.evaluate(a => getComputedStyle(a).textDecorationLine), "none");
+  const from = await middle(page, "library"), to = await middle(page, original[0]);
   await page.mouse.move(from.x, from.y); await page.mouse.down();
   for (let i = 1; i <= 12; i++) await page.mouse.move(from.x + (to.x - 30 - from.x) * (i / 12), from.y);
   await page.screenshot({ path: join(out, "desktop-held.png") });
   await page.mouse.up();
   assert.equal(page.url(), `${origin}/${original[2]}`, "letting go of a drag opened the tab");
-  const first = [last, ...original.slice(0, -1)];
+  const first = ["library", ...original.filter(t => t !== "library")];
   await saved("dragged with a mouse to the front", first);
   await follows(page, first); await page.screenshot({ path: join(out, "desktop-after.png") });
   assert.deepEqual(errors, []); await browser.close();

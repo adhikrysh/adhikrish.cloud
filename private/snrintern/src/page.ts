@@ -49,7 +49,7 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
   const tabs = (back ? `<a class="back" href="${back.href}" aria-label="back to ${escape(back.label)}">←</a>` : "")
     + links.join("");
   const side = link("/skills", "skills", here === "skills") + link("/agents", "agents", here === "agents");
-  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: HEAD,
+  return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: title === "library" ? HEAD + '<meta name="referrer" content="no-referrer">' : HEAD,
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css })
     // Replace the shared favicon so browsers never choose it over the home screen photo.
@@ -64,7 +64,7 @@ const HEAD = `${import.meta.env.RESUME_SCRIPT}<link rel="manifest" href="/manife
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 `;
 /** On a phone the bar is one line that scrolls sideways: this brings the lit link into it, before the first paint. */
-const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySelector("a.on");if(a&&n.scrollWidth>n.clientWidth)n.scrollLeft=a.offsetLeft-n.clientWidth/3}</script>`;
+const LIT = `<script>{const n=document.currentScript.parentElement,a=n.querySelector("a.on");const reveal=()=>{if(a&&n.scrollWidth>n.clientWidth)n.scrollLeft=a.offsetLeft-n.clientWidth/3};reveal();addEventListener("resize",reveal)}</script>`;
 
 /** The tabs move: drag one sideways with a mouse, or hold it about half a second on a phone until it lifts and then slide it (a plain
  * swipe still scrolls the bar). The others make way as it passes them, and letting go saves the order (PUT /api/_order) and keeps you

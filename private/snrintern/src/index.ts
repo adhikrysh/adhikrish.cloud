@@ -11,6 +11,7 @@ import local from "./base.css?raw";
 import list from "../../../design/list.css?raw";
 import { TRAINING } from "./activities.ts";
 import { handleApi, instructions } from "./api.ts";
+import type { LibraryPdfEnv } from "./library-pdf.ts";
 import { coaches, mainRevision, readSkill, skillDirectory, type AgentConfig } from "./skills.ts";
 import { dayAt, offsetOf, offsetStatement, todayHere } from "./here.ts";
 import { verifier } from "./auth.ts";
@@ -22,7 +23,7 @@ import { meetingsStatement, written } from "./meetings.ts";
 import type { Meeting } from "./day/model.ts";
 import { libraryPage, brainPage, agentsPage, coachPage, dailyPage, rowPage, skillPage, skillsPage, tabPage, type Site } from "./page.ts";
 
-type Env = AgentConfig & Parameters<typeof backup>[0] & { DB: D1Database; ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
+type Env = AgentConfig & LibraryPdfEnv & Parameters<typeof backup>[0] & { ACCESS_TEAM: string; ACCESS_AUD: string; AGENT_CLIENT_IDS: string; ACCESS_CERTS_URL?: string; GARMIN_API_KEY?: string; GARMIN_URL?: string; BIRTHDAY?: string; CALENDARS?: string };
 
 const design = { base: base + local, list };
 const html = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
@@ -65,7 +66,7 @@ export default {
     if (request.method !== "GET" && origin !== null && origin !== url.origin) return Response.json({ error: "writes from another site are refused" }, { status: 403 });
 
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-      const answer = await handleApi(request, env.DB, who.who, env);
+      const answer = await handleApi(request, who.who, env, ctx);
       if (request.method === "GET" || origin === null) return answer;
       const headers = new Headers(answer.headers); // a page the browser fetched ahead (src/page.ts) may show what this write changed
       headers.set("clear-site-data", '"prefetchCache"');

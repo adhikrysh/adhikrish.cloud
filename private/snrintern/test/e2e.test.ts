@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Database } from "bun:sqlite";
+import { checkLibrarySync } from "./library-sync.ts";
+import { startLibraryPdfSource, checkLibraryPdfs } from "./library-pdf.ts";
 import { startFakeCalendars } from "./fake-calendars.ts";
 import { BROKEN, HISTORY, LATE, NO_FILE, NOT_WORN, VO2_DAY, numbers, startFakeGarmin } from "./fake-garmin.ts";
 
@@ -152,6 +154,7 @@ function scoreByHand(rows: any[], today: string) {
 
 /** A date `days` from today (negative = past), as yyyy-mm-dd. */
 const day = (days: number) => new Date(Date.now() - 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10); // pacific, like every timed seed (-08:00)
+const pdfSource = startLibraryPdfSource();
 const calendars = startFakeCalendars(day);
 /** The worker asks a link once in 50 seconds; this makes every one due. */
 function dueNow() {
@@ -166,7 +169,7 @@ async function startWorker() {
   port = 20000 + Math.floor(Math.random() * 20000);
   worker = Bun.spawn(["npx", "vite", "dev", "--mode", "test", "--port", String(port), "--strictPort"], {
     cwd: root,
-    env: { ...env, WISPR_TEST_URL: "http://127.0.0.1:"+wispr.port, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, AI_CONFIGS_URL: `http://127.0.0.1:${github.port}`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
+    env: { ...env, LIBRARY_PDF_TEST_ORIGIN: pdfSource.origin, WISPR_TEST_URL: "http://127.0.0.1:"+wispr.port, SNRINTERN_STATE: state, ACCESS_CERTS_URL: `http://127.0.0.1:${jwks.port}/cdn-cgi/access/certs`, AI_CONFIGS_URL: `http://127.0.0.1:${github.port}`, GARMIN_URL: garmin.url, CALENDARS: calendars.links },
     stdout: "pipe", stderr: "pipe",
   });
   for (let i = 0; i < 100; i++) {
@@ -218,7 +221,7 @@ beforeAll(async () => {
     if (r.status >= 300) throw new Error(`${slug}: ${JSON.stringify(r.body)}`);
   }
   // the bar's order, set the way production's was: each tab right after the one before it
-  const home = ["daily", "training", "health", "people", "predictions", "recommendations"];
+  const home = ["daily", "training", "health", "recommendations", "people", "predictions"];
   for (let i = 1; i < home.length; i++) await send(token, `/api/_tabs/${home[i]}`, { ...(fixtures as any)[home[i]], after: home[i - 1] }, "PUT");
   for (const old of ["outbound", "gym", "forecasts"]) await call(`drop seed tab ${old}`, `/api/_tabs/${old}`, { method: "DELETE", token });
 
@@ -255,6 +258,7 @@ afterAll(async () => {
   wispr.stop();
   github.stop();
   calendars.server.stop();
+  pdfSource.stop();
   writeFileSync(join(artifacts, "e2e-report.json"), JSON.stringify({ ranAt: new Date().toISOString(), calls: report }, null, 2));
   rmSync(state, { recursive: true, force: true });
 });
@@ -1111,9 +1115,9 @@ test("tabs keep fixed titles; daily's and health's descriptions are live, worked
   await findHere();
   const home = (await call("the first page", "/", { token })).body as string;
   // every tab that isn't hidden, in this order on every page: your days first, then the body, then everyone else
-  const order = ["daily", "brain", "training", "health", "people", "predictions", "library"];
+  const order = ["daily", "brain", "training", "health", "library", "people", "predictions"];
   expect(bar(home)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: slug === "daily" })));
-  for (const path of ["/brain", "/people", "/skills", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
+  for (const path of ["/brain", "/library", "/people", "/skills", "/agents", "/companies"]) expect(bar((await call(`bar on ${path}`, path, { token })).body as string)).toEqual(order.map((slug) => ({ text: slug, href: `/${slug}`, on: path === `/${slug}` })));
   // / is daily itself, not a list of links and not a redirect
   expect(home).toContain('<a href="/daily" class="on" aria-current="page"><svg aria-hidden="true"');
   expect(home).toContain('id="page-data"');
@@ -1307,7 +1311,7 @@ test("tabs and columns are added through the api, with no migration, and every c
   // order is data too: "after" puts a tab right after another in the bar
   const health = (await Bun.file(join(import.meta.dir, "fixtures", "tabs.json")).json()).health;
   expect((await send(token, "/api/_tabs/health", { ...health, after: "people" }, "PUT")).status).toBe(200);
-  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "brain", "training", "people", "health", "predictions", "library", "thoughts"]); // and the new tab has its place
+  expect(bar((await call("bar after reorder", "/", { token: await me() })).body as string).map((l) => l.text)).toEqual(["daily", "brain", "training", "library", "people", "health", "predictions", "thoughts"]); // and the new tab has its place
   expect((await send(token, "/api/_tabs/health", { ...health, after: "nope" }, "PUT")).body.error).toBe('"after" must be the slug of another tab');
   const log = (await call("schema log", "/api/_log", { token })).body.changes;
   expect(log.slice(0, 3).map((c: any) => [c.tab, c.before === null ? "created" : "changed", c.by])).toEqual([
@@ -1524,7 +1528,19 @@ test("scheduled Wispr sync rotates access, joins pages, verifies edits and skips
 
 test("library opens local books and lecture notes, keeps ink aligned and resumes offline", async () => {
   const token = await dots();
-  await send(token, "/api/recommendations", { title: "Astronomy primer", kind: "book", status: "next" });
+  for (const title of ["Astronomy primer","Lunar primer"])
+    await send(token, "/api/recommendations", { title, kind: "book", status: "next" });
   await send(token, "/api/recommendations", { title: "Looking up", kind: "movie", status: "on it" });
+  await send(token, "/api/recommendations", { title: "Night skies", kind: "book", status: "next" });
+  for (const title of ["Southern stars", "Solar storms"])
+    await send(token, "/api/recommendations", { title, kind: "movie", status: "next" });
   await inBrowser("library.ts", artifacts);
-}, 90_000);
+}, 150_000);
+
+test("library sync protects originals, revisions and deletion", async () => {
+  await checkLibrarySync(`http://localhost:${port}`, await me(), await dots(), artifacts);
+}, 60_000);
+
+test("adding a book saves its PDF before opening Library", async () => {
+  await checkLibraryPdfs(`http://localhost:${port}`, await me(), await dots(), pdfSource);
+}, 60_000);

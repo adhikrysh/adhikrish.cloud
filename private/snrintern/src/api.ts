@@ -1,4 +1,6 @@
 import { brain } from "./brain.ts";
+import { acquirePdf, libraryPdf, type LibraryPdfEnv } from "./library-pdf.ts";
+import { librarySync } from "./library-sync.ts";
 // The json api. dots and scripts go through these handlers; the pages (src/page.ts) read the same db.
 //
 //   data                                   schema (tabs and their fields; every change is logged)
@@ -91,8 +93,8 @@ const API = {
     "load (field)", "limit (field, where, days, over)", "weeks (by, fields, zones, weeks)", "records (records: [{ label, field, best: max|min, where }], days)", "graph (label): rows as nodes, refs as edges"],
 };
 
-export async function handleApi(request: Request, database: D1Database, who: string, config: AgentConfig & { BIRTHDAY?: string; CALENDARS?: string }): Promise<Response> {
-  const { BIRTHDAY: birthday, CALENDARS } = config;
+export async function handleApi(request: Request, who: string, config: AgentConfig & LibraryPdfEnv & { BIRTHDAY?: string; CALENDARS?: string }, ctx: ExecutionContext): Promise<Response> {
+  const { DB: database, BIRTHDAY: birthday, CALENDARS } = config;
   const url = new URL(request.url);
   const [, , first, second, extra] = url.pathname.split("/"); // "", "api", first, second
   const body = () => request.json().catch(() => undefined);
@@ -113,6 +115,15 @@ export async function handleApi(request: Request, database: D1Database, who: str
     const name = second ?? "core";
     if (extra !== undefined || !Object.hasOwn(DOCS, name)) return fail(404, `no such page; there are: ${Object.keys(DOCS).filter((n) => n !== "core").sort().join(", ")}`);
     return markdown(DOCS[name]);
+  }
+
+  if (first === "_library") {
+    // Only the signed-in owner syncs raw marks and originals. Agents add catalog entries.
+    if (who.startsWith("service:")) return fail(403, "library sync requires a signed-in owner");
+    if (extra === undefined && second === "pdfs") return libraryPdf(request, config);
+    if (extra === "pdf" && url.pathname === `/api/_library/${second}/pdf`) return libraryPdf(request, config);
+    if (extra !== undefined) return fail(404, "unknown library path");
+    return librarySync(request, database, second);
   }
 
   if (first === "_brain") return extra === undefined ? brain(request, database, second) : fail(404, "unknown brain path");
@@ -229,7 +240,9 @@ export async function handleApi(request: Request, database: D1Database, who: str
         if (full) return fail(400, full);
         return json({ row: await db.insert(database, tab.slug, change.set, who), memory: report(used) }, 201);
       }
-      return json({ row: await db.insert(database, tab.slug, change.set, who) }, 201);
+      const row = await db.insert(database, tab.slug, change.set, who);
+      if (tab.slug === "recommendations" && who.startsWith("service:")) acquirePdf(config, ctx, row);
+      return json({ row }, 201);
     }
     return fail(405, "use GET or POST");
   }
@@ -258,6 +271,8 @@ export async function handleApi(request: Request, database: D1Database, who: str
     if (!row) return fail(404, "no such row"); // deleted since it was read
     if (before[tab.title] !== undefined && row[tab.title] !== undefined) await renamed(database, tab, String(before[tab.title]), String(row[tab.title]), who);
     await renamedGoal(database, tab, before, row, who);
+    if (tab.slug === "recommendations" && who.startsWith("service:") && ("link" in change.set || "kind" in change.set))
+      acquirePdf(config, ctx, row);
     return json({ row, ...(used ? { memory: report(used) } : {}) });
   }
   if (request.method === "DELETE") {
