@@ -3,7 +3,7 @@ name: snrintern
 on:
   push:
     branches: [main]
-    paths: [private/snrintern/**, private/resume.ts, private/release.mts, design/**, .github/workflows/snrintern.yml]
+    paths: [.github/workflows/snrintern.yml]
   workflow_dispatch:
 concurrency: snrintern
 permissions:
@@ -11,11 +11,15 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: private/snrintern
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 25
     steps:
+      # Review the complete diff since the previous pin before changing this revision.
       - uses: actions/checkout@v4
+        with:
+          repository: adhikrysh/senior-intern
+          ref: ab60688a1aee3fd19947be38c2e52904c272a609
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -26,6 +30,7 @@ jobs:
       - run: npm run check
       # bun test ends by opening every page as an iphone in webkit and as a desktop in chromium (test/layout.ts)
       - run: npx playwright install --with-deps webkit chromium
+      - run: npm run test:demo
       - run: bun test
       - uses: 1password/load-secrets-action@v2
         with:
@@ -40,9 +45,21 @@ jobs:
       - name: deploy (up to 3 tries, 15s then 30s apart)
         env:
           LIBRARY_PDF_BUCKET: ${{ vars.LIBRARY_PDF_BUCKET }}
-          WISPR_INITIAL_KEY: ${{ secrets.WISPR_INITIAL_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SNR_CLOUDFLARE_ACCOUNT_ID }}
+          APP_DOMAIN: ${{ secrets.SNR_APP_DOMAIN }}
+          DB_ID: ${{ secrets.SNR_DB_ID }}
+          PLACEMENT_REGION: ${{ secrets.SNR_PLACEMENT_REGION }}
+          ACCESS_TEAM: ${{ secrets.SNR_ACCESS_TEAM }}
+          ACCESS_AUD: ${{ secrets.SNR_ACCESS_AUD }}
+          AGENT_CLIENT_IDS: ${{ secrets.SNR_AGENT_CLIENT_IDS }}
+          AI_CONFIGS_REPO: ${{ secrets.SNR_AI_CONFIGS_REPO }}
+          WISPR_HEARTBEAT_URL: ${{ secrets.SNR_WISPR_HEARTBEAT_URL }}
+          PDF_EXCLUDED_DOMAIN: ${{ secrets.SNR_PDF_EXCLUDED_DOMAIN }}
         run: |
-          # Confirm the private file is readable before changing the live Worker.
+          # Refuse a partial configuration before applying migrations or deploying.
+          for setting in CLOUDFLARE_ACCOUNT_ID APP_DOMAIN DB_ID PLACEMENT_REGION ACCESS_TEAM ACCESS_AUD AGENT_CLIENT_IDS AI_CONFIGS_REPO WISPR_HEARTBEAT_URL PDF_EXCLUDED_DOMAIN; do
+            [ -n "${!setting}" ] || { echo "Missing $setting"; exit 1; }
+          done
           umask 077
           secrets=$(mktemp "$RUNNER_TEMP/worker.XXXXXXXX.json")
           trap 'rm -f "$secrets"' EXIT
@@ -50,18 +67,16 @@ jobs:
           import { writeFileSync } from "node:fs";
           const token = process.env.AI_CONFIGS_TOKEN;
           if (!token) throw new Error("Missing ai-configs credential");
-          const file = await fetch("https://api.github.com/repos/adhikrysh/ai-configs/contents/AGENTS.md?ref=main", {
+          const file = await fetch("https://api.github.com/repos/" + process.env.AI_CONFIGS_REPO + "/contents/AGENTS.md?ref=main", {
             headers: { authorization: "Bearer " + token, "user-agent": "senior-intern" },
             redirect: "error", signal: AbortSignal.timeout(10000),
           });
           if (!file.ok || !(await file.json()).content) throw new Error("Cannot read AGENTS.md: HTTP " + file.status);
           const secrets = { AI_CONFIGS_TOKEN: token, WISPR_HEARTBEAT: process.env.WISPR_HEARTBEAT };
           if (!secrets.WISPR_HEARTBEAT) throw new Error("Missing heartbeat credential");
-          // Only present for initial provisioning. Later deploys preserve the Worker secret.
-          if (process.env.WISPR_INITIAL_KEY) secrets.WISPR_KEY = process.env.WISPR_INITIAL_KEY;
           writeFileSync(process.argv[2], JSON.stringify(secrets));
           JS
-          unset AI_CONFIGS_TOKEN WISPR_INITIAL_KEY WISPR_HEARTBEAT
+          unset AI_CONFIGS_TOKEN WISPR_HEARTBEAT
           for try in 1 2 3; do
             npm run deploy -- --secrets-file "$secrets" && exit 0
             [ "$try" -lt 3 ] && { echo "deploy failed (try $try), retrying in $((15 * try))s"; sleep $((15 * try)); }
