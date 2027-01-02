@@ -1,6 +1,6 @@
 # AGENTS.md (docs/: how the system works)
 
-Docs for whoever maintains this repo next. The repo-root AGENTS.md and the global AGENTS.md still apply. Every doc about how the system works lives here: mechanisms and runbooks. A file that ships with one service stays with that service, like senior intern's api contract (`private/snrintern/docs/`), which the worker serves and a test checks. Folder READMEs only say what a folder holds and link here; public write-ups stay in `public/content/`.
+Docs for whoever maintains this repo next. The repo-root AGENTS.md and the global AGENTS.md still apply. Every doc about how the system works lives here: mechanisms and runbooks. A file that ships with one service stays with that service. Folder READMEs only say what a folder holds and link here; public write-ups stay in `public/content/`.
 
 ## The repo is public
 
@@ -30,8 +30,4 @@ Plain words, short sentences, lowercase prose like the rest of the private docs,
 - [`add-a-service.md`](add-a-service.md): runbook for putting a new self-hosted app behind the tunnel.
 - [`uptime-probes.md`](uptime-probes.md): how the uptime page checks every service: the timer, placement near singapore, the three roads, who can start a probe, and the emails when a service goes down or comes back.
 - [`latency.md`](latency.md): measuring each request phase before tuning anything.
-- [`health.md`](health.md): garmin into senior intern: the hourly cron, its request budget and backfill, rows and streams, how the health page judges a number and works out form, and the score and verdicts the agents read.
-- [`people.md`](people.md): links between rows by name (`ref` fields): how a name finds or creates its row, unique titles, renames, deletes, and the graph people opens on.
-- [`daily-planner.md`](daily-planner.md): the daily tab (one item at three levels: life, week, day), its day, week and visions pages, how an edit on them is saved, and the planner skill's logic: the bottleneck and slack.
-- [`fitness-coach.md`](fitness-coach.md): the fitness coach: why it exists, the three layers (ingest, numbers, the coaching skill senior intern serves at `/api/_skills`), what's decided, and what's open.
-- [`training.md`](training.md): garmin activities and the agent's sessions as one training log: who owns which field, how a session is matched both ways, the one delete, a run's track from the watch's file, and what the page (the year, the sports) and `/_views` (load, run limit, weeks, records) compute.
+- the [senior intern maintainer guide](https://github.com/adhikrysh/senior-intern/blob/main/MAINTAINER.md) covers the app. its [api docs](https://github.com/adhikrysh/senior-intern/tree/main/docs) ship with the worker.

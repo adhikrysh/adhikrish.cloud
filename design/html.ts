@@ -1,6 +1,6 @@
-// Shared page shell for the private sites (uptime, senior intern).
+// The uptime dashboard uses this page shell.
 // The public site inlines the same base.css and list.css through public/scripts/render-projects.ts.
-// Each worker imports the two css files with vite's `?raw` and passes them in as `design`.
+// The worker imports the two css files with vite's `?raw` and passes them in as `design`.
 export type Design = { base: string; list: string };
 
 // The font is served once, from the public site, with a CORS header (public/site/_headers).

@@ -6,4 +6,4 @@ node_modules/
 .dev.vars
 
 # keep any old private instruction file out of git
-private/snrintern/senior-intern-AGENTS.md
+senior-intern-AGENTS.md

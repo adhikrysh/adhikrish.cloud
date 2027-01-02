@@ -29,7 +29,7 @@ anything that has to keep working when the thinkpad is off runs on cloudflare. t
 <figcaption>schematic. the bottom row only exists while the thinkpad is on; the top row doesn't care.</figcaption>
 </figure>
 
-all of it is one repo, [adhikrysh/adhikrish.cloud](https://github.com/adhikrysh/adhikrish.cloud). `public/` is this site, `private/` is the private apps and the server's compose files, and `design/` is the css both halves share. ci deploys each piece only when its own files change.
+[adhikrysh/adhikrish.cloud](https://github.com/adhikrysh/adhikrish.cloud) holds this site in `public/`, the uptime dashboard in `private/admin/` and the thinkpad’s compose files in `private/infra/`. [senior intern](https://github.com/adhikrysh/senior-intern) has its own repo. the deployment workflow here picks the exact commit that runs on seniorintern.adhikrish.cloud.
 
 ## no open ports
 

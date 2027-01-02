@@ -25,7 +25,7 @@ nightly (utc)
 | [`docs/add-a-service.md`](../../docs/add-a-service.md) | the runbook for adding an app behind the tunnel |
 | [`docs/latency.md`](../../docs/latency.md) | measuring each request phase before tuning anything |
 
-uptime and senior intern don't run here: they're cloudflare workers in [`../admin/`](../admin/) and [`../snrintern/`](../snrintern/), so they keep working when this box is off.
+uptime and senior intern don't run here: they're cloudflare workers in [`../admin/`](../admin/) and [the senior intern repository](https://github.com/adhikrysh/senior-intern), so they keep working when this box is off.
 
 ## not verified on the box yet
 
@@ -45,4 +45,4 @@ these are the claims the restart and failover story depends on that nobody has c
 
 secrets, addresses and anything personal stored on the server. navidrome and the tmux/agent units were retired in november 2026 and stay only in the archived homeserver repo.
 
-[meeting backups](../../docs/wispr.md) run on Cloudflare independently of this machine.
+[meeting backups](https://github.com/adhikrysh/senior-intern/blob/main/src/wispr.ts) run on Cloudflare independently of this machine.

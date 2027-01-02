@@ -62,7 +62,7 @@
     },
     {
       "name": "meeting backup",
-      "url": "https://github.com/adhikrysh/adhikrish.cloud/blob/main/private/snrintern/src/wispr.ts",
+      "url": "https://github.com/adhikrysh/senior-intern/blob/main/src/wispr.ts",
       "heartbeat": 36,
       "about": "daily Wispr backup to Brain"
     }
