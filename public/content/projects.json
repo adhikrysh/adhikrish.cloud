@@ -21,7 +21,7 @@
   {
     "slug": "messages",
     "title": "messages",
-    "description": "a self-hosted inbox that brings all my conversations together so my personal agent has the context i do.",
+    "description": "whatsapp and telegram in one inbox you can host yourself.",
     "website": "https://github.com/adhikrysh/messages",
     "website_label": "github",
     "images": {},
