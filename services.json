@@ -25,7 +25,8 @@
       "url": "https://messages.adhikrish.cloud/",
       "health": "https://messages.adhikrish.cloud/health",
       "expectedStatus": 200,
-      "about": "private inbox and WhatsApp connection"
+      "cloudflare": true,
+      "about": "WhatsApp and Telegram inbox on Cloudflare. uptime tracks the WhatsApp connection."
     },
     {
       "name": "npm",
