@@ -30,7 +30,7 @@ the uptime worker's d1 database, `admin-uptime`, keeps the checks in one table, 
 | `ms` | `48` | how long it took |
 | `error` | `tunnel unreachable` | why it failed, empty if it didn't |
 
-with 8 services and 12 runs an hour, that's about 2,300 rows a day. rows are kept for 30 days, about 69,000 at most. once a day, the run between 00:00 and 00:05 utc deletes anything older.
+each entry in [services.json](../services.json), including a heartbeat, adds one row per recorded check, including failures. at 12 checks an hour that comes to 288 rows per entry per day. the [timer](../private/admin/src/index.ts) deletes rows older than 30 days on the first run between 00:00 and 00:05 UTC.
 
 two small tables sit beside it: `heartbeats`, when each job last reported, and `alerts`, which services the owner has been emailed about and haven't recovered since.
 
