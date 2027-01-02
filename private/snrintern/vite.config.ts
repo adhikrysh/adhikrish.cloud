@@ -22,6 +22,7 @@ function headers() {
     id: "/", name: "senior intern", start_url: "/daily", scope: "/", display: "standalone",
     icons: [{ src: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }]
   }));
+  copyFileSync(here("favicon.svg"), join(files, "favicon.svg"));
   copyFileSync(here("apple-touch-icon.png"), join(files, "apple-touch-icon.png")); // the home screen icon, at the path ios asks for
 }
 
