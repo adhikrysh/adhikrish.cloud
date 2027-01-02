@@ -52,8 +52,8 @@ function page(site: Site, { title, body, css = "", at, here, back, schema, searc
   return shell({ design: site.design, title: `${title} | senior intern`, nav: `<div class="tabs">${tabs}</div><div class="elsewhere">${side}</div>${LIT}${DRAG}`, head: title === "library" ? HEAD + '<meta name="referrer" content="no-referrer">' : HEAD,
     body: `${search ? `      <header class="top">${search}</header>\n` : ""}      <div class="${wide ? "wide" : "column"}">\n${body}\n      </div>${schema ? `\n      <a class="schema" href="/api/_tabs/${schema.slug}">schema</a>` : ""}${AHEAD}`,
     css: CSS + css })
-    // Replace the shared favicon so browsers never choose it over the home screen photo.
-    .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png">');
+    // Replace the shared favicon so browsers never choose it over the home screen icon.
+    .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/svg+xml" href="/favicon.svg">');
 }
 /** Let iOS keep the page below the opaque status bar, even while scrolling. */
 const HEAD = `${import.meta.env.RESUME_SCRIPT}<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
