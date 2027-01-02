@@ -25,7 +25,7 @@
     src: url('/assets/inter-latin-c940764593d0.woff2') format('woff2');
     unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
   }
-  /* The only sizes and colours on any page: the public site, admin and senior intern all use these and nothing else. */
+  /* Sizes and colours shared by the public site and uptime dashboard. */
   :root {
     --fs-title: 24px;   /* page titles */
     --fs-heading: 20px; /* write-up section headings */
@@ -211,13 +211,15 @@ their backups. everything on cloudflare fits inside the free plan.</p>
 <figcaption>schematic. the bottom row only exists while the thinkpad is on; the top row doesn't care.</figcaption>
 </figure>
 
-<p>all of it is one repo, <a
-href="https://github.com/adhikrysh/adhikrish.cloud" target="_blank"
-rel="noopener noreferrer">adhikrysh/adhikrish.cloud</a>.
-<code>public/</code> is this site, <code>private/</code> is the private
-apps and the server's compose files, and <code>design/</code> is the css
-both halves share. ci deploys each piece only when its own files
-change.</p>
+<p><a href="https://github.com/adhikrysh/adhikrish.cloud"
+target="_blank" rel="noopener noreferrer">adhikrysh/adhikrish.cloud</a>
+holds this site in <code>public/</code>, the uptime dashboard in
+<code>private/admin/</code> and the thinkpad’s compose files in
+<code>private/infra/</code>. <a
+href="https://github.com/adhikrysh/senior-intern" target="_blank"
+rel="noopener noreferrer">senior intern</a> has its own repo. the
+deployment workflow here picks the exact commit that runs on
+seniorintern.adhikrish.cloud.</p>
 <h2 id="no-open-ports">no open ports</h2>
 <p>no port is forwarded on the router and my home ip isn't in dns.
 <code>cloudflared</code> runs as a container on the thinkpad and keeps

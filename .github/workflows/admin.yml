@@ -15,15 +15,18 @@ jobs:
       run:
         working-directory: private/admin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - run: npm ci
       - run: npm run check
       - run: npm test
       # 1password is the source of truth for secrets; the service account can only read the ci vault.
-      - uses: 1password/load-secrets-action@v2
+      - uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           export-env: true
         env:

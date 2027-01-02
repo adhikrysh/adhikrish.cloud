@@ -114,11 +114,7 @@ timer
 
 this is the road the agent's requests take, through access, and placement applies to it.
 
-**senior intern is placed next to its database.** [`private/snrintern/cloudflare.config.ts`](../private/snrintern/cloudflare.config.ts):
-
-```ts
-placement: { region: "aws:us-west-1" },   // amazon's northern california region, next to the database's primary in SJC
-```
+**senior intern is placed next to its database.** the [deployment workflow](../.github/workflows/snrintern.yml) supplies `PLACEMENT_REGION` to [the worker configuration](https://github.com/adhikrysh/senior-intern/blob/main/cloudflare.config.ts).
 
 this matters more for the agent than for this page. every agent request runs several database queries, and each one is a short trip instead of a crossing from wherever the request came in.
 
@@ -144,7 +140,7 @@ the thinkpad isn't on cloudflare, so the only road is the public one through acc
 
 ### 4. a job that reports in: heartbeats
 
-a scheduled job has no page to probe. the [meeting backup](wispr.md)
+a scheduled job has no page to probe. the [meeting backup](https://github.com/adhikrysh/senior-intern/blob/main/src/wispr.ts)
 reports a completed scan to uptime. keep it out of the public site list.
 the owner still gets failure and recovery alerts.
 
@@ -248,7 +244,7 @@ the general lesson: check where each feature applies before building on it, and 
 
 ## what it costs
 
-each run sends one request per service, 8 every 5 minutes, about 2,300 a day, roughly 2% of the free plan's 100,000. senior intern's check adds one tiny database read per run. each run writes 8 rows, and old rows are deleted once a day after 30 days. deciding whether to email reads the newest two rows per service, every run. a page view is a few database reads.
+the [timer](../private/admin/src/index.ts) probes each service listed in [the catalog](../services.json) every five minutes, except jobs that report a heartbeat. it writes one result per service, including those jobs. senior intern's probe adds one database read. the timer removes results older than 30 days once a day and uses the latest two results per service for alerts.
 
 ## open questions
 
